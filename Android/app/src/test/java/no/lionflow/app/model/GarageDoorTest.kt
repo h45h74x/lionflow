@@ -21,7 +21,9 @@ class GarageDoorTest {
     }
 
     @Test fun commandIsWrittenLikePython() {
-        assertEquals("""["Admin", "pässword1", "info", "", ""]""", GateApi.command(user, pw, "info", "", ""))
+        // Non-ASCII letters go as \u escapes, as Python's json.dumps writes them.
+        val esc = "\\" + "u00e4"
+        assertEquals("[\"Admin\", \"p${esc}ssword1\", \"info\", \"\", \"\"]", GateApi.command(user, pw, "info", "", ""))
         assertEquals("""["a\"b\\c", "x"]""", GateApi.command("a\"b\\c", "x"))
     }
 
