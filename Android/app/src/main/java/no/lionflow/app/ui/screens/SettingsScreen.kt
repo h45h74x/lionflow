@@ -73,6 +73,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var showCarData by remember { mutableStateOf(false) }
     var editHome by remember { mutableStateOf<String?>(null) }
     var editGarage by remember { mutableStateOf(false) }
+    var editCarButtons by remember { mutableStateOf(false) }
     var askRestore by remember { mutableStateOf<android.net.Uri?>(null) }
     val restorer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) askRestore = uri }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -295,9 +296,11 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             LinkRow("Garage door", garageCfg.let { garageSummary() }, LfIcons.Garage, last = true) { editGarage = true }
         }
         if (editGarage) GarageSetup(vm, s) { editGarage = false }
+        if (editCarButtons) CarButtonsEditor(vm, ui, s) { editCarButtons = false }
 
         SectionTitle("Android Auto")
         GroupCard {
+            LinkRow("Buttons at the top right", "Which round buttons the start screen in the car has, and their order", LfIcons.Car) { editCarButtons = true }
             ToggleRow("Line up the video picture with the car's sound", "YouTube and NRK in the car. Android Auto plays sound a little late. This holds the picture back by about 0.4 seconds so they match. Turn it off if playback looks choppy", s.carVideoSync) { v -> set { it.copy(carVideoSync = v) } }
             ToggleRow("Plain lists in the car", "For cars whose screen can't be touched (a dial or a touchpad instead). Android Auto's own tiles and lists are shown in place of the screens LionFlow draws. Takes effect the next time the car connects", s.carPlain, showDivider = false) { v -> set { it.copy(carPlain = v) } }
         }

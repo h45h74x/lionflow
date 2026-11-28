@@ -43,7 +43,6 @@ object HomeLayout {
         Item("saved", "Saved routes"),
         Item("trips", "Previous trips"),
         Item("info", "Car Info"),
-        Item("garage", "Garage door button", "Next to the YouTube button", needs = "garage"),
         Item("speed", "Speed", "A line next to the battery"),
         Item("doors", "Doors and lock", "A line next to the battery"),
         Item("charging", "Charging state", "A line next to the battery", needs = "battery"),
@@ -52,6 +51,35 @@ object HomeLayout {
         Item("service", "Next service", "A line next to the battery"),
     )
     const val CAR_HIDDEN = "odometer,service"
+
+    /**
+     * The buttons at the top right of LionFlow's start screen in the car. [needs] "norway": NRK TV is only offered
+     * in Norway. Android Auto has room for [CAR_BUTTONS_MAX]: the first ones that are on are shown.
+     */
+    val CAR_BUTTONS = listOf(
+        Item("theme", "Light or dark look", "The sun or the moon"),
+        Item("refresh", "Refresh", "The screen also updates itself every 10 seconds"),
+        Item("garage", "Garage door", "Asks before anything moves", needs = "garage"),
+        Item("youtube", "YouTube", "While parked"),
+        Item("nrk", "NRK TV", "In Norway, while parked", needs = "norway"),
+        Item("plan", "Plan a trip", needs = "battery"),
+        Item("chargers", "Chargers and fuel stations"),
+        Item("trips", "Previous trips"),
+        Item("info", "Car Info"),
+    )
+    const val CAR_BUTTONS_HIDDEN = "plan,chargers,trips,info"
+    const val CAR_BUTTONS_MAX = 4
+
+    /**
+     * The car's top right buttons to show, in order: the ones that are on and [applies] to this car, at most [max].
+     * Not arranged by hand and too many: refresh gives way first, as the screen updates itself.
+     */
+    fun carButtons(s: AppSettings, max: Int = CAR_BUTTONS_MAX, applies: (Item) -> Boolean): List<String> {
+        val h = hidden(s.carButtonHidden)
+        val list = ordered(CAR_BUTTONS, s.carButtonOrder).filter { it.id !in h && applies(it) }.map { it.id }.toMutableList()
+        if (s.carButtonOrder.isEmpty() && list.size > max) list.remove("refresh")
+        return list.take(max)
+    }
 
     fun ids(csv: String): List<String> = csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     fun hidden(csv: String): Set<String> = ids(csv).toSet()

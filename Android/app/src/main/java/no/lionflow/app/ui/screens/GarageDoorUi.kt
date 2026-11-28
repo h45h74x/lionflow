@@ -85,7 +85,7 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
     var door by remember { mutableStateOf(saved?.door) }
     var connecting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var carButton by remember { mutableStateOf("garage" !in HomeLayout.hidden(s.carHidden)) }
+    var carButton by remember { mutableStateOf("garage" !in HomeLayout.hidden(s.carButtonHidden)) }
     var homeCard by remember { mutableStateOf(saved != null && "garage" !in HomeLayout.hidden(s.homeHidden)) }
     var confirmRemove by remember { mutableStateOf(false) }
     // Anything changed in the login means connecting again.
@@ -198,7 +198,7 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
                         }
                     }
                     Column(Modifier.clip(RoundedCornerShape(14.dp)).background(c.raised)) {
-                        ToggleRow("Button in Android Auto", "Next to the YouTube button. It asks before anything moves", carButton) { carButton = it }
+                        ToggleRow("Button in Android Auto", "At the top right, next to YouTube (the order is set under Android Auto). It asks before anything moves", carButton) { carButton = it }
                         ToggleRow("Card on Home", "Shows whether the door is open, and opens or closes it", homeCard, showDivider = false) { homeCard = it }
                     }
                 }
@@ -212,7 +212,7 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
             TextButton(enabled = doors != null && door != null, onClick = {
                 GarageDoor.save(config(), secrets())
                 vm.settings.update {
-                    it.copy(homeHidden = HomeLayout.toggle(it.homeHidden, "garage", homeCard), carHidden = HomeLayout.toggle(it.carHidden, "garage", carButton))
+                    it.copy(homeHidden = HomeLayout.toggle(it.homeHidden, "garage", homeCard), carButtonHidden = HomeLayout.toggle(it.carButtonHidden, "garage", carButton))
                 }
                 onClose()
             }) { Text("Save", color = if (doors != null) c.accentInk else c.muted) }

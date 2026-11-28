@@ -151,10 +151,46 @@ object GarageDoor {
         }
     }
 
+    /**
+     * ismartgate and Gogogate 2 have one button per door, like their remote, so the car shows one "Open / close"
+     * button for them instead of two.
+     */
+    val oneButton: Boolean get() = _config.value?.kind.let { it == "ismartgate" || it == "gogogate2" }
+
+    /** Presses the opener's one button: a closed door opens, an open one closes, a moving one stops. */
+    suspend fun toggle(): String {
+        val c = _config.value ?: return "No garage door is set up"
+        val gate = current() as? GateApi ?: return send(_state.value != DoorState.OPEN)
+        if (_busy.value) return "Wait a moment, the last command is still on its way"
+        _busy.value = true
+        return try {
+            val was = lock.withLock { gate.toggle(c.door) }
+            log("garage: button pressed, was ${was.name.lowercase()} (${c.kind})")
+            target = when (was) { DoorState.OPEN -> DoorState.CLOSED; DoorState.CLOSED -> DoorState.OPEN; else -> null }
+            targetUntil = System.currentTimeMillis() + 60_000L
+            when (target) {
+                DoorState.OPEN -> { _state.value = DoorState.OPENING; watch(); "Opening the garage door" }
+                DoorState.CLOSED -> { _state.value = DoorState.CLOSING; watch(); "Closing the garage door" }
+                else -> { lastRead = 0L; scope.launch { delay(5_000L); refresh(force = true) }; "Sent to the garage door" }
+            }
+        } catch (e: Exception) {
+            val msg = (e as? DoorException)?.message ?: e.message ?: e.javaClass.simpleName
+            log("garage: failed (${c.kind}): $msg")
+            msg
+        } finally {
+            _busy.value = false
+        }
+    }
+
     /** [send] in the background; [done] gets the text on the main thread (a screen may be gone by then). */
-    fun sendThen(open: Boolean, done: (String) -> Unit) {
+    fun sendThen(open: Boolean, done: (String) -> Unit) = later(done) { send(open) }
+
+    /** [toggle] in the background, the same way. */
+    fun toggleThen(done: (String) -> Unit) = later(done) { toggle() }
+
+    private fun later(done: (String) -> Unit, action: suspend () -> String) {
         scope.launch {
-            val msg = send(open)
+            val msg = action()
             withContext(Dispatchers.Main) { try { done(msg) } catch (_: Exception) {} }
         }
     }

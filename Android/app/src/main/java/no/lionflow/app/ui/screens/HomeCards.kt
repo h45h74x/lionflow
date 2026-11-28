@@ -429,3 +429,68 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
         },
     )
 }
+
+/**
+ * The buttons at the top right of LionFlow's start screen in Android Auto: which are there, and in what order.
+ * Android Auto has room for four; the first ones that are on are shown, and the rest are marked.
+ */
+@Composable
+fun CarButtonsEditor(vm: AppViewModel, ui: UiState, s: AppSettings, onClose: () -> Unit) {
+    val c = LocalLf.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val all = HomeLayout.CAR_BUTTONS
+    fun applies(i: HomeLayout.Item) = when (i.needs) {
+        "garage" -> no.lionflow.app.door.GarageDoor.configured
+        "norway" -> no.lionflow.app.car.Where.inNorway(ctx)
+        "battery" -> Caps.battery(ui.status)
+        else -> true
+    }
+    val hidden = HomeLayout.hidden(s.carButtonHidden)
+    val items = HomeLayout.ordered(all, s.carButtonOrder).filter { applies(it) }
+    val shown = HomeLayout.carButtons(s) { applies(it) }.toSet()
+
+    @Composable
+    fun arrow(up: Boolean, enabled: Boolean, id: String, name: String) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button) {
+                    vm.settings.update { it.copy(carButtonOrder = HomeLayout.move(all, it.carButtonOrder, id, up) { item -> applies(item) }) }
+                }
+                .semantics { contentDescription = tr(if (up) "Move up" else "Move down") + ": " + tr(name) },
+            contentAlignment = Alignment.Center,
+        ) { LfIcon(LfIcons.Chevron, if (enabled) c.text2 else c.line2, 16.dp, modifier = Modifier.rotate(if (up) -90f else 90f)) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose, containerColor = c.card,
+        title = { Text("Buttons at the top right", color = c.text) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                Text("Choose the buttons at the top right of LionFlow's start screen in the car, and their order: the first in the list is furthest left. Android Auto has room for four (two with plain lists).",
+                    style = Type.small, color = c.muted, modifier = Modifier.padding(bottom = 8.dp))
+                items.forEachIndexed { i, item ->
+                    if (i > 0) Divider()
+                    val on = item.id !in hidden
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        arrow(true, i > 0, item.id, item.title)
+                        arrow(false, i < items.size - 1, item.id, item.title)
+                        Spacer(Modifier.width(6.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title, style = Type.label.copy(fontSize = 14.sp), color = if (on) c.text else c.muted)
+                            when {
+                                on && item.id !in shown -> Text("No room: Android Auto shows four", style = Type.tiny, color = c.orangeInk)
+                                item.note.isNotEmpty() -> Text(item.note, style = Type.tiny, color = c.muted)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Toggle(on, item.title) { v -> vm.settings.update { it.copy(carButtonHidden = HomeLayout.toggle(it.carButtonHidden, item.id, v)) } }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done", color = c.accentInk) } },
+        dismissButton = {
+            TextButton(onClick = { vm.settings.update { it.copy(carButtonOrder = "", carButtonHidden = HomeLayout.CAR_BUTTONS_HIDDEN) } }) { Text("Reset", color = c.muted) }
+        },
+    )
+}

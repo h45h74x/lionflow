@@ -24,10 +24,11 @@ import no.lionflow.app.door.DoorState
 import no.lionflow.app.door.GarageDoor
 import no.lionflow.app.ui.l10n.tr
 
-/** Sends the command, says how it went, and goes back to where the button was. */
-private fun Screen.garage(open: Boolean) {
+/** Sends the command ([open] null: the opener's one button), says how it went, and goes back to where the button was. */
+private fun Screen.garage(open: Boolean?) {
     val ctx = carContext
-    GarageDoor.sendThen(open) { msg -> try { CarToast.makeText(ctx, tr(msg), CarToast.LENGTH_LONG).show() } catch (_: Exception) {} }
+    val say: (String) -> Unit = { msg -> try { CarToast.makeText(ctx, tr(msg), CarToast.LENGTH_LONG).show() } catch (_: Exception) {} }
+    if (open == null) GarageDoor.toggleThen(say) else GarageDoor.sendThen(open, say)
     try { screenManager.pop() } catch (_: Exception) {}
 }
 
@@ -37,7 +38,7 @@ private fun garageStatus(): Pair<String, Int> {
     return tr(text) to if (st == DoorState.OPEN) Tone.WARN else Tone.MUTED
 }
 
-/** The question after the garage button: open, close or cancel. Nothing moves before one is chosen. */
+/** The question after the garage button: open, close or cancel (open / close or cancel for one-button openers). Nothing moves before one is chosen. */
 internal class GarageScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     init {
         lifecycleScope.launch {
@@ -52,15 +53,16 @@ internal class GarageScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     override fun draw(c: Canvas, k: Kit, pressed: String?, hits: MutableList<Hit>) {
         val (status, tone) = garageStatus()
         val open = GarageDoor.state.value == DoorState.OPEN
-        GaragePaint.draw(c, k, GarageModel(tr("Garage door"), status, tone, listOf(
-            GarageModel.Choice("open", tr("Open"), main = !open),
-            GarageModel.Choice("close", tr("Close"), main = open),
-            GarageModel.Choice("cancel", tr("Cancel"), R.drawable.ic_car_close),
-        )), pressed, hits)
+        val cancel = GarageModel.Choice("cancel", tr("Cancel"), R.drawable.ic_car_close)
+        // ismartgate and Gogogate 2: one button, like their remote.
+        val choices = if (GarageDoor.oneButton) listOf(GarageModel.Choice("toggle", tr("Open / close"), R.drawable.ic_car_garage, main = true), cancel)
+        else listOf(GarageModel.Choice("open", tr("Open"), main = !open), GarageModel.Choice("close", tr("Close"), main = open), cancel)
+        GaragePaint.draw(c, k, GarageModel(tr("Garage door"), status, tone, choices), pressed, hits)
     }
 
     override fun tapped(key: String) {
         when (key) {
+            "toggle" -> garage(null)
             "open" -> garage(true)
             "close" -> garage(false)
             "cancel" -> goBack()
@@ -77,8 +79,12 @@ internal class GarageListScreen(ctx: CarContext) : Screen(ctx) {
 
     override fun onGetTemplate(): Template {
         val list = ItemList.Builder()
-        list.addItem(Row.Builder().setTitle(tr("Open")).setImage(carContext.icon(R.drawable.ic_car_garage)).setOnClickListener { garage(true) }.build())
-        list.addItem(Row.Builder().setTitle(tr("Close")).setImage(carContext.icon(R.drawable.ic_car_garage)).setOnClickListener { garage(false) }.build())
+        if (GarageDoor.oneButton) {
+            list.addItem(Row.Builder().setTitle(tr("Open / close")).setImage(carContext.icon(R.drawable.ic_car_garage)).setOnClickListener { garage(null) }.build())
+        } else {
+            list.addItem(Row.Builder().setTitle(tr("Open")).setImage(carContext.icon(R.drawable.ic_car_garage)).setOnClickListener { garage(true) }.build())
+            list.addItem(Row.Builder().setTitle(tr("Close")).setImage(carContext.icon(R.drawable.ic_car_garage)).setOnClickListener { garage(false) }.build())
+        }
         list.addItem(Row.Builder().setTitle(tr("Cancel")).setImage(carContext.icon(R.drawable.ic_car_close)).setOnClickListener { screenManager.pop() }.build())
         val status = garageStatus().first
         return ListTemplate.Builder().setTitle(tr("Garage door") + if (status.isNotBlank()) " · $status" else "")

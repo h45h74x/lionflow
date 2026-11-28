@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import no.lionflow.app.R
+import no.lionflow.app.data.HomeLayout
 import no.lionflow.app.door.GarageDoor
 import no.lionflow.app.car.ui.Hit
 import no.lionflow.app.car.ui.HomeModel
@@ -96,22 +97,25 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
 
     override val themeButton: Boolean get() = false
 
+    /** The buttons at the top right: which and in what order is chosen on the phone (Settings → Android Auto). */
     override fun buttons(): List<Btn> {
         val pal = CarTheme.refresh(carContext)
-        val out = ArrayList<Btn>()
-        // Sun in the dark look (switch to light), moon in the light look.
-        out += Btn(if (pal.dark) R.drawable.ic_car_sun else R.drawable.ic_car_moon) { CarTheme.toggle(carContext); invalidate(); redraw() }
-        val refresh = Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true); CarHub.loadTrips(carContext, force = true) }
-        out += refresh
-        // The garage door, just before YouTube (set up on the phone: Settings → Integrations).
-        if (GarageDoor.configured && "garage" !in no.lionflow.app.data.HomeLayout.hidden(CarHub.app(carContext).settings.value.carHidden)) {
-            out += Btn(R.drawable.ic_car_garage) { screenManager.push(GarageScreen(carContext, ui)) }
+        val s = CarHub.app(carContext).settings.value
+        val fuelOnly = CarHub.status.value?.energyType == "Fuel"
+        return HomeLayout.carButtons(s) { carButtonFits(carContext, it) }.map { id ->
+            when (id) {
+                // Sun in the dark look (switch to light), moon in the light look.
+                "theme" -> Btn(if (pal.dark) R.drawable.ic_car_sun else R.drawable.ic_car_moon) { CarTheme.toggle(carContext); invalidate(); redraw() }
+                "garage" -> Btn(R.drawable.ic_car_garage) { screenManager.push(GarageScreen(carContext, ui)) }
+                "youtube" -> Btn(R.drawable.ic_car_play, tint = CarColor.RED) { openVideo(VideoSite.YouTube) }
+                "nrk" -> Btn(custom = nrkBadge()) { openVideo(VideoSite.NrkTv) }
+                "plan" -> Btn(R.drawable.ic_car_search) { tapped("plan") }
+                "chargers" -> Btn(if (fuelOnly) R.drawable.ic_car_fuel else R.drawable.ic_car_charger) { tapped("chargers") }
+                "trips" -> Btn(R.drawable.ic_car_history) { tapped("trips") }
+                "info" -> Btn(R.drawable.ic_car_gauge) { tapped("info") }
+                else -> Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true); CarHub.loadTrips(carContext, force = true) }
+            }
         }
-        out += Btn(R.drawable.ic_car_play, tint = CarColor.RED) { openVideo(VideoSite.YouTube) }
-        if (Where.inNorway(carContext)) out += Btn(custom = nrkBadge()) { openVideo(VideoSite.NrkTv) }
-        // Android Auto shows at most four. This screen updates itself every 10 seconds, so refresh is the one to go.
-        if (out.size > 4) out.remove(refresh)
-        return out
     }
 
     override fun draw(c: Canvas, k: Kit, pressed: String?, hits: MutableList<Hit>) = HomePaint.draw(c, k, model(), pressed, hits)
@@ -191,4 +195,12 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         if ("service" !in hidden) st.kmToService?.let { lines += HomeModel.Line(R.drawable.ic_car_history, tr("Next service") + " · " + fmtDistance(it, s), Tone.TEXT) }
         return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", lines)
     }
+}
+
+/** Whether a top right button can be there for this car: the garage door once set up, NRK TV in Norway, planning for cars with a battery. */
+internal fun carButtonFits(ctx: CarContext, item: HomeLayout.Item): Boolean = when (item.needs) {
+    "garage" -> GarageDoor.configured
+    "norway" -> Where.inNorway(ctx)
+    "battery" -> CarHub.status.value?.energyType != "Fuel"
+    else -> true
 }

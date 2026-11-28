@@ -269,6 +269,13 @@ class CarPreviewTest {
             assertTrue("garage: open, close and cancel can be tapped", listOf("open", "close", "cancel").all { key -> g.any { it.key == key } })
         }
         shot("garage-wide-split-light-open", scenes[1], Palette.LIGHT, 1) { c, k, h -> GaragePaint.draw(c, k, garage(true), "close", h) }
+        val one = shot("garage-one-button-wide-split", scenes[1], Palette.DARK, 2) { c, k, h ->
+            GaragePaint.draw(c, k, GarageModel("Garage door", "Door is closed", Tone.MUTED, listOf(
+                GarageModel.Choice("toggle", "Open / close", R.drawable.ic_car_garage, main = true),
+                GarageModel.Choice("cancel", "Cancel", R.drawable.ic_car_close),
+            )), null, h)
+        }
+        assertTrue("one-button opener: open / close and cancel", listOf("toggle", "cancel").all { key -> one.any { it.key == key } })
         val split = scenes[1]; val full = scenes[0]; val hd = scenes[2]
         shot("home-wide-split-light", split, Palette.LIGHT, 4) { c, k, h -> HomePaint.draw(c, k, home(false, charging = true), "chargers", h) }
         shot("home-wide-full-light", full, Palette.LIGHT, 3) { c, k, h -> HomePaint.draw(c, k, home(false, 5), null, h) }

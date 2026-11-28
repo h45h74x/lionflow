@@ -195,12 +195,26 @@ class GateApi(host: String, private val user: String, private val password: Stri
 
     override suspend fun state(door: String): DoorState = info().firstOrNull { it.first.id == door }?.first?.state ?: DoorState.UNKNOWN
 
-    override suspend fun set(door: String, open: Boolean): Boolean {
+    /**
+     * Presses the opener's button once, like the remote: a closed door opens, an open one closes, a moving one stops.
+     * Returns where the door stood before.
+     */
+    suspend fun toggle(door: String): DoorState {
         val (d, code) = info().firstOrNull { it.first.id == door } ?: throw DoorException("The door isn't set up on the opener any more")
-        if (d.state == (if (open) DoorState.OPEN else DoorState.CLOSED)) return false
+        activate(door, code)
+        return d.state
+    }
+
+    private suspend fun activate(door: String, code: String) {
         val xml = request("activate", door, code)
         val result = Regex("<result>(.*?)</result>").find(xml)?.groupValues?.get(1)?.trim()
         if (result != null && !result.equals("OK", ignoreCase = true)) throw DoorException("The opener said: $result")
+    }
+
+    override suspend fun set(door: String, open: Boolean): Boolean {
+        val (d, code) = info().firstOrNull { it.first.id == door } ?: throw DoorException("The door isn't set up on the opener any more")
+        if (d.state == (if (open) DoorState.OPEN else DoorState.CLOSED)) return false
+        activate(door, code)
         return true
     }
 }

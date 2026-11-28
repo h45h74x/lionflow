@@ -194,20 +194,28 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
         }
         val s = app.settings.value
         val st = CarHub.status.value
-        // The strip holds at most two buttons, icons only. With YouTube and NRK TV both there, updating is on the doors tile.
-        val nrk = Where.inNorway(carContext)
+        // The strip holds at most two buttons, icons only: the first two chosen on the phone (Android Auto's own look
+        // here, so no sun / moon, and Car Info is LionFlow's own screen). Updating is also on the doors tile.
         val strip = ActionStrip.Builder()
-        if (!nrk) strip.addAction(Action.Builder().setIcon(carContext.icon(R.drawable.ic_car_refresh)).setOnClickListener { refreshAll() }.build())
-        strip.addAction(Action.Builder().setIcon(carContext.icon(R.drawable.ic_car_play, CarColor.RED)).setOnClickListener {
+        fun video(site: VideoSite) {
             guard.update()
-            if (guard.parked.value) screenManager.push(YouTubeScreen(carContext, ui))
+            if (guard.parked.value) screenManager.push(YouTubeScreen(carContext, ui, site))
             else CarToast.makeText(carContext, tr(guard.reason), CarToast.LENGTH_LONG).show()
-        }.build())
-        if (nrk) strip.addAction(Action.Builder().setIcon(nrkBadge()).setOnClickListener {
-            guard.update()
-            if (guard.parked.value) screenManager.push(YouTubeScreen(carContext, ui, VideoSite.NrkTv))
-            else CarToast.makeText(carContext, tr(guard.reason), CarToast.LENGTH_LONG).show()
-        }.build())
+        }
+        val chosen = no.lionflow.app.data.HomeLayout.carButtons(s, 2) { it.id != "theme" && it.id != "info" && carButtonFits(carContext, it) }
+        for (id in chosen.ifEmpty { listOf("refresh") }) {
+            val a = Action.Builder()
+            when (id) {
+                "garage" -> a.setIcon(carContext.icon(R.drawable.ic_car_garage)).setOnClickListener { screenManager.push(GarageListScreen(carContext)) }
+                "youtube" -> a.setIcon(carContext.icon(R.drawable.ic_car_play, CarColor.RED)).setOnClickListener { video(VideoSite.YouTube) }
+                "nrk" -> a.setIcon(nrkBadge()).setOnClickListener { video(VideoSite.NrkTv) }
+                "plan" -> a.setIcon(carContext.icon(R.drawable.ic_car_search)).setOnClickListener { screenManager.push(TripSearchScreen(carContext, ui)) }
+                "chargers" -> a.setIcon(carContext.icon(R.drawable.ic_car_charger)).setOnClickListener { screenManager.push(ChargersScreen(carContext, ui)) }
+                "trips" -> a.setIcon(carContext.icon(R.drawable.ic_car_history)).setOnClickListener { screenManager.push(TripsScreen(carContext)) }
+                else -> a.setIcon(carContext.icon(R.drawable.ic_car_refresh)).setOnClickListener { refreshAll() }
+            }
+            strip.addAction(a.build())
+        }
         val b = GridTemplate.Builder().setTitle(tr(CarHub.message.value ?: s.carName)).setHeaderAction(Action.APP_ICON).setActionStrip(strip.build())
         if (st == null) return b.setLoading(true).build()
 
@@ -234,7 +242,7 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
         val km = week?.sumOf { it.distanceKm } ?: 0.0
         tile(1, if (trips == null) "Trips" else "7 days: ${fmtDistance(km, s)}", if (trips == null) "Loading…" else "${week?.size ?: 0} trips",
             R.drawable.ic_car_history, lion) { screenManager.push(TripsScreen(carContext)) }
-        if (no.lionflow.app.door.GarageDoor.configured && "garage" !in no.lionflow.app.data.HomeLayout.hidden(s.carHidden)) {
+        if (no.lionflow.app.door.GarageDoor.configured && "garage" !in chosen && "garage" !in no.lionflow.app.data.HomeLayout.hidden(s.carButtonHidden)) {
             val door = no.lionflow.app.door.GarageDoor
             tile(2, "Garage door", door.label(door.state.value).ifEmpty { "Open or close" }, R.drawable.ic_car_garage) { screenManager.push(GarageListScreen(carContext)) }
         }
