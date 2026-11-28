@@ -1,7 +1,7 @@
 import SwiftUI
 import WatchConnectivity
 
-/// LionFlow on the Apple Watch: battery and range, where the car is, and lock, lights and pre-heating.
+/// LionFlow on the Apple Watch: battery and range, where the car is, lock, lights and pre-heating, and the garage door.
 /// The watch has no sign-in of its own. It asks LionFlow on the iPhone, which answers and sends the commands.
 @main
 struct LionFlowWatchApp: App {
@@ -115,6 +115,7 @@ private struct Ask: Identifiable {
 struct WatchScreen: View {
     @ObservedObject var model: WatchModel
     @State private var ask: Ask? = nil
+    @State private var garageMenu = false
 
     var body: some View {
         ScrollView {
@@ -131,12 +132,35 @@ struct WatchScreen: View {
                         .multilineTextAlignment(.center).padding(.horizontal, 6).padding(.vertical, 8)
                     Button(t("Refresh")) { model.refresh() }
                 }
+                // The garage door (set up on the phone), also when the car can't be read.
+                if let g = model.garage {
+                    Button { garageMenu = true } label: {
+                        VStack(spacing: 1) {
+                            Text(t("Garage door"))
+                            if !g.state.isEmpty { Text(g.state).font(.system(size: 12)).foregroundColor(grey) }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .disabled(model.busy)
+                }
                 if model.busy {
                     Text(t("Sending to the car…")).font(.system(size: 12)).foregroundColor(grey)
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 4)
+        }
+        // Open / close (or Open and Close) or Cancel: nothing moves before one is chosen.
+        .confirmationDialog(t("Garage door"), isPresented: $garageMenu, titleVisibility: .visible) {
+            if model.garage?.one != false {
+                Button(t("Open / close")) { model.command("garage:toggle") }
+            } else {
+                Button(t("Open")) { model.command("garage:open") }
+                Button(t("Close")) { model.command("garage:close") }
+            }
+            Button(t("Cancel"), role: .cancel) {}
+        } message: {
+            if let st = model.garage?.state, !st.isEmpty { Text(st) }
         }
         .alert(item: $ask) { a in
             Alert(title: Text(t(a.question)),

@@ -3,7 +3,7 @@ import Foundation
 /// What the home screens show, and in which order: the phone's cards and the watch's rows. Kept as plain lists of
 /// ids in the settings, so a part added later simply shows up at the end.
 enum HomeLayout {
-    /** `needs`: "battery" for parts only cars with a traction battery have, "fuel" for cars with a tank, "" for all. */
+    /** `needs`: "battery" for parts only cars with a traction battery have, "fuel" for cars with a tank, "garage" once a garage door is set up, "" for all. */
     struct Item: Equatable {
         let id: String
         let title: String
@@ -39,6 +39,13 @@ enum HomeLayout {
     ]
     static let watchHidden = "doors,odometer,outside,service"
 
+    /// The garage door's card and watch menu (once one is set up: Settings → Integrations). Kept apart from `phone`
+    /// and `watch`, which match the Android app's lists as they were when the shared test answers were made.
+    static let garagePhone = Item(id: "garage", title: "Garage door", note: "Open or close it from Home", needs: "garage")
+    static let garageWatch = Item(id: "garage", title: "Garage door", note: "Open or close it from the watch", needs: "garage")
+    static var phoneAll: [Item] { phone + [garagePhone] }
+    static var watchAll: [Item] { watch + [garageWatch] }
+
     /** Android Auto's tiles and lines. Kept so a backup from the Android app keeps its choice; iPhone has no in-car screen. */
     static let carHidden = "odometer,service"
 
@@ -64,7 +71,7 @@ enum HomeLayout {
     /** The phone's cards to draw, top to bottom. */
     static func phoneCards(_ s: AppSettings) -> [String] {
         let h = hidden(s.homeHidden)
-        return ordered(phone, s.homeOrder).map { $0.id }.filter { !h.contains($0) }
+        return ordered(phoneAll, s.homeOrder).map { $0.id }.filter { !h.contains($0) }
     }
 
     /** Moves `id` one step up or down among the parts that apply to this car, and returns the new order. */

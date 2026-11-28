@@ -28,6 +28,12 @@ struct WatchCar: Equatable {
     var extras: [WatchRow] = []
 }
 
+/** The garage door, when one is set up on the phone. `one`: a single Open / close button (ismartgate, Gogogate 2). */
+struct WatchGarage: Equatable {
+    var state: String
+    var one: Bool
+}
+
 /** The messages between the watch and the phone: the same paths and answers as the Android watch uses. */
 enum WatchWire {
     static let statusPath = "/lionflow/status"
@@ -69,6 +75,11 @@ enum WatchWire {
         return fallback
     }
 
+    static func garage(_ j: [String: Any]) -> WatchGarage? {
+        guard let g = j["garage"] as? [String: Any] else { return nil }
+        return WatchGarage(state: string(g, "state"), one: bool(g, "one"))
+    }
+
     static func car(_ j: [String: Any]) -> WatchCar {
         var locked: Bool? = nil
         if let v = j["locked"], !(v is NSNull) { locked = bool(j, "locked") }
@@ -93,6 +104,8 @@ final class WatchModel: ObservableObject {
     @Published private(set) var message: String? = nil
     @Published private(set) var busy = false
     @Published private(set) var noPhone = false
+    /** The garage door (set up on the phone), also when the car can't be read. */
+    @Published private(set) var garage: WatchGarage? = nil
 
     /** Sends a message to the phone. False when no phone can be reached right now. */
     var send: @MainActor (_ path: String, _ payload: String) -> Bool = { _, _ in false }
@@ -147,6 +160,7 @@ final class WatchModel: ObservableObject {
         switch path {
         case WatchWire.statusReply:
             busy = false
+            garage = WatchWire.garage(j)
             if j["error"] != nil {
                 message = WatchWire.string(j, "error")
                 return
@@ -176,6 +190,7 @@ enum WatchText {
             "Unlock the car?": "Låse opp bilen?", "Lock the car?": "Låse bilen?", "Flash the lights?": "Blinke med lysene?",
             "Start pre-heating?": "Starte forvarming?", "Yes": "Ja", "No": "Nei", "Sending to the car…": "Sender til bilen…",
             "Updated %s": "Oppdatert %s", "Switch car": "Bytt bil",
+            "Garage door": "Garasjeport", "Open / close": "Åpne / lukk", "Open": "Åpne", "Close": "Lukk", "Cancel": "Avbryt",
         ],
         "fr": [
             "Battery": "Batterie", "Fuel": "Carburant", "Range": "Autonomie", "Today": "Aujourd'hui", "Yesterday": "Hier",
@@ -185,6 +200,7 @@ enum WatchText {
             "Unlock the car?": "Déverrouiller la voiture ?", "Lock the car?": "Verrouiller la voiture ?",
             "Flash the lights?": "Faire clignoter les feux ?", "Start pre-heating?": "Lancer le préchauffage ?", "Yes": "Oui", "No": "Non",
             "Sending to the car…": "Envoi à la voiture…", "Updated %s": "Mis à jour %s", "Switch car": "Changer de voiture",
+            "Garage door": "Porte de garage", "Open / close": "Ouvrir / fermer", "Open": "Ouvrir", "Close": "Fermer", "Cancel": "Annuler",
         ],
         "de": [
             "Battery": "Batterie", "Fuel": "Kraftstoff", "Range": "Reichweite", "Today": "Heute", "Yesterday": "Gestern",
@@ -194,6 +210,7 @@ enum WatchText {
             "Unlock the car?": "Auto entriegeln?", "Lock the car?": "Auto verriegeln?", "Flash the lights?": "Lichthupe betätigen?",
             "Start pre-heating?": "Vorklimatisierung starten?", "Yes": "Ja", "No": "Nein",
             "Sending to the car…": "Wird an das Auto gesendet…", "Updated %s": "Aktualisiert %s", "Switch car": "Auto wechseln",
+            "Garage door": "Garagentor", "Open / close": "Öffnen / schließen", "Open": "Öffnen", "Close": "Schließen", "Cancel": "Abbrechen",
         ],
         "es": [
             "Battery": "Batería", "Fuel": "Combustible", "Range": "Autonomía", "Today": "Hoy", "Yesterday": "Ayer",
@@ -203,6 +220,7 @@ enum WatchText {
             "Unlock the car?": "¿Desbloquear el coche?", "Lock the car?": "¿Bloquear el coche?", "Flash the lights?": "¿Encender las luces?",
             "Start pre-heating?": "¿Iniciar el preacondicionamiento?", "Yes": "Sí", "No": "No",
             "Sending to the car…": "Enviando al coche…", "Updated %s": "Actualizado %s", "Switch car": "Cambiar de coche",
+            "Garage door": "Puerta del garaje", "Open / close": "Abrir / cerrar", "Open": "Abrir", "Close": "Cerrar", "Cancel": "Cancelar",
         ],
         "fi": [
             "Battery": "Akku", "Fuel": "Polttoaine", "Range": "Toimintamatka", "Today": "Tänään", "Yesterday": "Eilen",
@@ -212,6 +230,7 @@ enum WatchText {
             "Unlock the car?": "Avataanko auton lukitus?", "Lock the car?": "Lukitaanko auto?", "Flash the lights?": "Vilkutetaanko valoja?",
             "Start pre-heating?": "Aloitetaanko esilämmitys?", "Yes": "Kyllä", "No": "Ei",
             "Sending to the car…": "Lähetetään autolle…", "Updated %s": "Päivitetty %s", "Switch car": "Vaihda autoa",
+            "Garage door": "Autotallin ovi", "Open / close": "Avaa / sulje", "Open": "Avaa", "Close": "Sulje", "Cancel": "Peruuta",
         ],
         "da": [
             "Battery": "Batteri", "Fuel": "Brændstof", "Range": "Rækkevidde", "Today": "I dag", "Yesterday": "I går",
@@ -221,6 +240,7 @@ enum WatchText {
             "Unlock the car?": "Låse bilen op?", "Lock the car?": "Låse bilen?", "Flash the lights?": "Blinke med lygterne?",
             "Start pre-heating?": "Starte forvarmning?", "Yes": "Ja", "No": "Nej",
             "Sending to the car…": "Sender til bilen…", "Updated %s": "Opdateret %s", "Switch car": "Skift bil",
+            "Garage door": "Garageport", "Open / close": "Åbn / luk", "Open": "Åbn", "Close": "Luk", "Cancel": "Annuller",
         ],
     ]
 

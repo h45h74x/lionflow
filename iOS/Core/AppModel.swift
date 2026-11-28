@@ -99,6 +99,8 @@ final class AppServices {
             remote.forget()
             api.signOut()
         }
+        let log = remote
+        GarageDoor.shared.start(defaults, secrets) { log.addLog($0) }
     }
 }
 

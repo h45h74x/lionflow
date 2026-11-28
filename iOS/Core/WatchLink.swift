@@ -60,11 +60,13 @@ final class WatchLink: @unchecked Sendable {
     func handle(_ path: String, _ payload: String, reply: @escaping @Sendable (String, JSONObject) -> Void) async {
         switch path {
         case Self.statusPath:
-            reply(Self.statusReply, await status())
+            reply(Self.statusReply, await withGarage(await status()))
         case Self.cmdPath:
-            if payload == "nextcar" {
+            if payload.hasPrefix("garage:") {
+                await garage(String(payload.dropFirst(7)), reply)
+            } else if payload == "nextcar" {
                 await switchToNextCar()
-                reply(Self.statusReply, await status())
+                reply(Self.statusReply, await withGarage(await status()))
             } else {
                 await command(payload, reply)
             }
@@ -128,6 +130,30 @@ final class WatchLink: @unchecked Sendable {
         } catch {
             return JSONObject().put("error", tr(Http.describe(error)))
         }
+    }
+
+    /// The garage door for the watch, when one is set up (setting it up checks the login) and not turned off under
+    /// Settings → Home screens → Watch. It works without the car, so it goes along even when the car can't be read.
+    /// "one": ismartgate / Gogogate 2, one Open / close button.
+    func withGarage(_ j: JSONObject) async -> JSONObject {
+        let door = GarageDoor.shared
+        guard door.configured, !HomeLayout.hidden(services.settings.value.watchHidden).contains("garage") else { return j.put("garage", JSONValue.null) }
+        await door.refresh()
+        return j.put("garage", JSONObject().put("state", tr(GarageDoor.label(door.state))).put("one", door.oneButton))
+    }
+
+    /** Opens, closes or presses the button of the garage door, and tells the watch how it went. */
+    private func garage(_ what: String, _ reply: @escaping @Sendable (String, JSONObject) -> Void) async {
+        let door = GarageDoor.shared
+        let text: String
+        switch what {
+        case "toggle": text = await door.toggle()
+        case "open": text = await door.send(true)
+        case "close": text = await door.send(false)
+        default: return
+        }
+        services.remote.addLog("watch: garage \(what)")
+        reply(Self.cmdReply, JSONObject().put("text", tr(text)).put("final", true))
     }
 
     /** Where the car is: a saved place ("Home", a charger's name) or the street address. */

@@ -108,7 +108,7 @@ private struct EditSheet<Content: View>: View {
 
 /** Which of the Settings tab's sheets is open. */
 private enum SettingsSheet: String, Identifiable {
-    case name, battery, language, log, feedback, carData, homePhone, homeWatch
+    case name, battery, language, log, feedback, carData, homePhone, homeWatch, garage
     var id: String { rawValue }
 }
 
@@ -131,6 +131,7 @@ struct SettingsView: View {
             look
             profile
             homeScreens
+            integrations
             units
             security
             data
@@ -174,6 +175,7 @@ struct SettingsView: View {
         case .carData: CarDataSheet { sheet = nil }
         case .homePhone: HomeEditor(target: "phone") { sheet = nil }
         case .homeWatch: HomeEditor(target: "watch") { sheet = nil }
+        case .garage: GarageSetupSheet { sheet = nil }
         }
     }
 
@@ -283,6 +285,15 @@ struct SettingsView: View {
             ToggleRow(title: "Note when the car is being driven", subtitle: "At the top of Home", on: s.bannerDriving) { v in model.update { $0.bannerDriving = v } }
             ToggleRow(title: "Note when privacy mode is on", subtitle: "It blocks remote commands and can hide where the car is", on: s.bannerPrivacy) { v in model.update { $0.bannerPrivacy = v } }
             ToggleRow(title: "Note when fog lights are left on", subtitle: "While the car is parked", on: s.bannerFog, showDivider: false) { v in model.update { $0.bannerFog = v } }
+        }
+    }
+
+    @ObservedObject private var garageObserver = GarageObserver.shared
+
+    @ViewBuilder private var integrations: some View {
+        SectionTitle("Integrations")
+        GroupCard {
+            LinkRow(title: "Garage door", subtitle: garageSummary(), icon: garageIcon, last: true, translateSubtitle: false) { sheet = .garage }
         }
     }
 

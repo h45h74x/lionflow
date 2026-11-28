@@ -55,6 +55,12 @@ targets:
         LSApplicationQueriesSchemes:
           - mailto
         NSLocationWhenInUseUsageDescription: LionFlow shows where you are on the map, to find chargers near you and the way to your car. Your position is not sent to LionFlow or anyone else.
+        # Garage door openers on the home network (an ismartgate or Gogogate 2 at its IP address, Home Assistant at
+        # http://homeassistant.local:8123) and some remote ones only speak plain HTTP.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: LionFlow talks to your garage door opener or Home Assistant on your home network, to open and close the garage door.
         NSFaceIDUsageDescription: LionFlow can ask for Face ID before it unlocks your car or opens the app.
         # The widget's buttons open the app with lionflow://refresh.
         CFBundleURLTypes:

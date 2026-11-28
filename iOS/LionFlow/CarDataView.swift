@@ -228,12 +228,13 @@ struct HomeEditor: View {
     let target: String
     let onClose: () -> Void
 
-    private var all: [HomeLayout.Item] { target == "watch" ? HomeLayout.watch : HomeLayout.phone }
+    private var all: [HomeLayout.Item] { target == "watch" ? HomeLayout.watchAll : HomeLayout.phoneAll }
 
     private func applies(_ i: HomeLayout.Item) -> Bool {
         switch i.needs {
         case "battery": return Caps.battery(model.ui.status)
         case "fuel": return Caps.fuel(model.ui.status)
+        case "garage": return GarageDoor.shared.configured
         default: return true
         }
     }
