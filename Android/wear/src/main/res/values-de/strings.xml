@@ -23,4 +23,9 @@
     <string name="sending">Wird an das Auto gesendet…</string>
     <string name="updated" formatted="false">Aktualisiert %s</string>
     <string name="switch_car">Auto wechseln</string>
+    <string name="garage_door">Garagentor</string>
+    <string name="open_close">Öffnen / schließen</string>
+    <string name="open">Öffnen</string>
+    <string name="close">Schließen</string>
+    <string name="cancel">Abbrechen</string>
 </resources>

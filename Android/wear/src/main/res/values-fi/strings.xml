@@ -23,4 +23,9 @@
     <string name="sending">Lähetetään autolle…</string>
     <string name="updated" formatted="false">Päivitetty %s</string>
     <string name="switch_car">Vaihda autoa</string>
+    <string name="garage_door">Autotallin ovi</string>
+    <string name="open_close">Avaa / sulje</string>
+    <string name="open">Avaa</string>
+    <string name="close">Sulje</string>
+    <string name="cancel">Peruuta</string>
 </resources>

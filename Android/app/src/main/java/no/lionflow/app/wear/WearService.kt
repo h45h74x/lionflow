@@ -37,12 +37,13 @@ class WearService : WearableListenerService() {
         // Runs on a background thread; the watch waits for the answer.
         runBlocking {
             when (e.path) {
-                "/lionflow/status" -> reply(e.sourceNodeId, "/lionflow/status/reply", status())
+                "/lionflow/status" -> reply(e.sourceNodeId, "/lionflow/status/reply", withGarage(status()))
                 "/lionflow/cmd" -> {
                     val cmd = String(e.data)
-                    if (cmd == "nextcar") {
+                    if (cmd.startsWith("garage:")) garage(e.sourceNodeId, cmd.removePrefix("garage:"))
+                    else if (cmd == "nextcar") {
                         no.lionflow.app.model.Garage.next(app)?.let { no.lionflow.app.model.Garage.activate(app, it) }
-                        reply(e.sourceNodeId, "/lionflow/status/reply", status())
+                        reply(e.sourceNodeId, "/lionflow/status/reply", withGarage(status()))
                     } else command(e.sourceNodeId, cmd)
                 }
             }
@@ -95,6 +96,34 @@ class WearService : WearableListenerService() {
         } catch (ex: Exception) {
             JSONObject().put("error", tr(Http.describe(ex)))
         }
+    }
+
+    /** The garage door works without the car, so it goes along even when the car can't be read. */
+    private suspend fun withGarage(j: JSONObject): JSONObject =
+        j.put("garage", garageJson(no.lionflow.app.data.HomeLayout.hidden(app.settings.value.watchHidden)) ?: JSONObject.NULL)
+
+    /**
+     * The garage door for the watch, when one is set up (and working: setting it up checks the login) and not turned
+     * off under Settings → Home screens → Watch. [one]: ismartgate / Gogogate 2, one Open / close button.
+     */
+    private suspend fun garageJson(hidden: Set<String>): JSONObject? {
+        val door = no.lionflow.app.door.GarageDoor
+        if (!door.configured || "garage" in hidden) return null
+        door.refresh()
+        return JSONObject().put("state", tr(door.label(door.state.value))).put("one", door.oneButton)
+    }
+
+    /** Opens, closes or presses the button of the garage door, and tells the watch how it went. */
+    private suspend fun garage(node: String, what: String) {
+        val door = no.lionflow.app.door.GarageDoor
+        val text = when (what) {
+            "toggle" -> door.toggle()
+            "open" -> door.send(true)
+            "close" -> door.send(false)
+            else -> return
+        }
+        app.remote.addLog("watch: garage $what")
+        reply(node, "/lionflow/cmd/reply", JSONObject().put("text", tr(text)).put("final", true))
     }
 
     /** Where the car is: a saved place ("Parked at Home") or the street address. */

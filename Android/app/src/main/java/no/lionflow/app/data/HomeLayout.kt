@@ -34,6 +34,7 @@ object HomeLayout {
         Item("odometer", "Odometer"),
         Item("outside", "Outside temperature"),
         Item("service", "Next service"),
+        Item("garage", "Garage door", "Open or close it from the watch", needs = "garage"),
     )
     const val WATCH_HIDDEN = "doors,odometer,outside,service"
 

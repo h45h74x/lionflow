@@ -24,4 +24,9 @@
     <string name="updated" formatted="false">Updated %s</string>
     <color name="launcher_bg">#121417</color>
     <string name="switch_car">Switch car</string>
+    <string name="garage_door">Garage door</string>
+    <string name="open_close">Open / close</string>
+    <string name="open">Open</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
 </resources>

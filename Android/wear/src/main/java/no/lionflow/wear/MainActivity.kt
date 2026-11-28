@@ -59,6 +59,9 @@ data class CarState(
     val extras: List<Pair<String, String>> = emptyList(),
 )
 
+/** The garage door, when one is set up on the phone. [one]: a single Open / close button (ismartgate, Gogogate 2). */
+data class GarageInfo(val state: String, val one: Boolean)
+
 /**
  * Talks to LionFlow on the phone through the Wear OS Data Layer. Your Peugeot sign-in never leaves
  * the phone; Wear OS only connects apps with the same package and signing key.
@@ -68,6 +71,7 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
     val message = MutableStateFlow<String?>(null)
     val busy = MutableStateFlow(false)
     val noPhone = MutableStateFlow(false)
+    val garage = MutableStateFlow<GarageInfo?>(null)
     private val messages = Wearable.getMessageClient(app)
 
     init {
@@ -110,6 +114,7 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
         when (e.path) {
             "/lionflow/status/reply" -> {
                 busy.value = false
+                garage.value = j.optJSONObject("garage")?.let { GarageInfo(it.optString("state"), it.optBoolean("one")) }
                 if (j.has("error")) { message.value = j.optString("error"); return }
                 state.value = CarState(
                     j.optString("name"), j.optString("battery"), j.optString("range"), j.optBoolean("fuel"),
@@ -143,7 +148,9 @@ fun WearApp(vm: WearVm = viewModel()) {
     val msg by vm.message.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val noPhone by vm.noPhone.collectAsStateWithLifecycle()
+    val garage by vm.garage.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf<String?>(null) }
+    var garageMenu by remember { mutableStateOf(false) }
     val list = rememberScalingLazyListState()
 
     Scaffold(timeText = { TimeText() }, positionIndicator = { PositionIndicator(scalingLazyListState = list) }) {
@@ -212,6 +219,16 @@ fun WearApp(vm: WearVm = viewModel()) {
                 item { Text(stringResource(R.string.updated, s.updated), fontSize = 11.sp, color = Color(0xFF9A9EA6)) }
                 item { Chip(label = { Text(stringResource(R.string.refresh)) }, onClick = { vm.refresh() }, enabled = !busy, colors = ChipDefaults.secondaryChipColors()) }
             }
+            // The garage door (set up on the phone), also when the car can't be read.
+            garage?.let { g ->
+                item {
+                    Chip(
+                        label = { Text(stringResource(R.string.garage_door)) },
+                        secondaryLabel = if (g.state.isNotBlank()) ({ Text(g.state) }) else null,
+                        onClick = { garageMenu = true }, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             if (busy) item { Text(stringResource(R.string.sending), fontSize = 12.sp, color = Color(0xFF9A9EA6)) }
         }
     }
@@ -227,5 +244,20 @@ fun WearApp(vm: WearVm = viewModel()) {
         )
     }
 
-    LaunchedEffect(Unit) { }
+    // Open / close (or Open and Close) or Cancel: nothing moves before one is chosen.
+    Dialog(showDialog = garageMenu, onDismissRequest = { garageMenu = false }) {
+        val g = garage
+        val now = g?.state?.takeIf { it.isNotBlank() }
+        Alert(title = { Text(stringResource(R.string.garage_door), textAlign = TextAlign.Center) }, message = if (now != null) ({ Text(now, textAlign = TextAlign.Center) }) else null) {
+            fun choose(cmd: String) { garageMenu = false; vm.command("garage:$cmd") }
+            if (g?.one != false) item {
+                Chip(label = { Text(stringResource(R.string.open_close), color = Ink, fontWeight = FontWeight.SemiBold) }, onClick = { choose("toggle") },
+                    colors = ChipDefaults.chipColors(backgroundColor = Lime), modifier = Modifier.fillMaxWidth())
+            } else {
+                item { Chip(label = { Text(stringResource(R.string.open), color = Ink, fontWeight = FontWeight.SemiBold) }, onClick = { choose("open") }, colors = ChipDefaults.chipColors(backgroundColor = Lime), modifier = Modifier.fillMaxWidth()) }
+                item { Chip(label = { Text(stringResource(R.string.close)) }, onClick = { choose("close") }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth()) }
+            }
+            item { Chip(label = { Text(stringResource(R.string.cancel)) }, onClick = { garageMenu = false }, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth()) }
+        }
+    }
 }

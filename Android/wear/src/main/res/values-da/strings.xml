@@ -23,4 +23,9 @@
     <string name="sending">Sender til bilen…</string>
     <string name="updated" formatted="false">Opdateret %s</string>
     <string name="switch_car">Skift bil</string>
+    <string name="garage_door">Garageport</string>
+    <string name="open_close">Åbn / luk</string>
+    <string name="open">Åbn</string>
+    <string name="close">Luk</string>
+    <string name="cancel">Annuller</string>
 </resources>
