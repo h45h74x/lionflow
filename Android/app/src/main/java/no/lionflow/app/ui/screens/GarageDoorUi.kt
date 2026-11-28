@@ -251,15 +251,18 @@ fun GarageCard(vm: AppViewModel) {
             PrimaryButton(if (busy) "…" else "Open / close", enabled = !busy) { ask = true }
         }
     }
-    if (ask) GarageAsk(state, onClose = { ask = false }) { open ->
+    if (ask) GarageAsk(state, GarageDoor.oneButton, onClose = { ask = false }) { open ->
         ask = false
-        GarageDoor.sendThen(open) { vm.toastText(it) }
+        if (open == null) GarageDoor.toggleThen { vm.toastText(it) } else GarageDoor.sendThen(open) { vm.toastText(it) }
     }
 }
 
-/** Open, close or cancel: asked before anything moves. */
+/**
+ * Open, close or cancel: asked before anything moves. With [oneButton] (ismartgate, Gogogate 2) there is one
+ * "Open / close" button, like the opener's remote; [onChoice] then gets null.
+ */
 @Composable
-fun GarageAsk(state: DoorState, onClose: () -> Unit, onChoice: (Boolean) -> Unit) {
+fun GarageAsk(state: DoorState, oneButton: Boolean, onClose: () -> Unit, onChoice: (Boolean?) -> Unit) {
     val c = LocalLf.current
     AlertDialog(
         onDismissRequest = onClose, containerColor = c.card,
@@ -272,7 +275,8 @@ fun GarageAsk(state: DoorState, onClose: () -> Unit, onChoice: (Boolean) -> Unit
                     DoorState.CLOSED -> "The door is closed. What do you want to do?"
                     else -> "Do you want to open or close the garage door?"
                 }, style = Type.small, color = c.muted)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (oneButton) PrimaryButton("Open / close", Modifier.fillMaxWidth()) { onChoice(null) }
+                else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (state == DoorState.OPEN) {
                         PrimaryButton("Close", Modifier.weight(1f)) { onChoice(false) }
                         SecondaryButton("Open", Modifier.weight(1f)) { onChoice(true) }
