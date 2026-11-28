@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
@@ -46,6 +47,8 @@ import kotlin.math.sin
  * way, and each screen is saved as a picture (app/build/car-previews/real-*.png).
  */
 @RunWith(RobolectricTestRunner::class)
+// The app brings Conscrypt for Android (old phones), which has no library for the test computer.
+@ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = [34], application = CarRealScreensTest.CarApp::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CarRealScreensTest {

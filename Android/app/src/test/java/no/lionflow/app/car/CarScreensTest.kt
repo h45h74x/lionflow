@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 
 /**
@@ -32,6 +33,8 @@ import org.robolectric.annotation.GraphicsMode
  * surface can be lent out and taken back.
  */
 @RunWith(RobolectricTestRunner::class)
+// The app brings Conscrypt for Android (old phones), which has no library for the test computer.
+@ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = [34], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CarScreensTest {
