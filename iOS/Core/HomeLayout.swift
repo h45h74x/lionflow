@@ -71,6 +71,12 @@ enum HomeLayout {
     /** The phone's cards to draw, top to bottom. */
     static func phoneCards(_ s: AppSettings) -> [String] {
         let h = hidden(s.homeHidden)
+        return ordered(phone, s.homeOrder).map { $0.id }.filter { !h.contains($0) }
+    }
+
+    /** `phoneCards` with the parts that came later (the garage door), which is what Home draws. */
+    static func phoneCardsAll(_ s: AppSettings) -> [String] {
+        let h = hidden(s.homeHidden)
         return ordered(phoneAll, s.homeOrder).map { $0.id }.filter { !h.contains($0) }
     }
 

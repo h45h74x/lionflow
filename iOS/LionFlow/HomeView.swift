@@ -146,7 +146,7 @@ struct HomeView: View {
     /// left, the rest on the right.
     @ViewBuilder private func cards(left: Bool?) -> some View {
         let leftIds: Set<String> = ["battery", "lock", "actions", "parked", "charging"]
-        ForEach(HomeLayout.phoneCards(model.prefs).filter { left == nil || leftIds.contains($0) == left! }, id: \.self) { id in
+        ForEach(HomeLayout.phoneCardsAll(model.prefs).filter { left == nil || leftIds.contains($0) == left! }, id: \.self) { id in
             switch id {
             case "warnings": WarningsCard()
             case "battery": BatteryCard()
