@@ -84,3 +84,21 @@ final class GarageDoorTests: XCTestCase {
         XCTAssertNil(watch.garage)
     }
 }
+
+/** The watch's rows come in the order chosen on the phone. */
+final class WatchOrderTests: XCTestCase {
+    @MainActor func testTheWatchFollowsThePhonesOrder() {
+        let watch = WatchModel()
+        watch.receive(WatchWire.statusReply, #"{"name":"Car","battery":"50 %","order":["place","garage","lock"],"extras":[{"id":"doors","label":"Doors","value":"Locked"}]}"#)
+        XCTAssertEqual(Array(watch.state?.order.prefix(4) ?? []), ["place", "garage", "lock", "distance"])
+        XCTAssertEqual(watch.state?.extras.first?.id, "doors")
+        // An older phone app sends no order.
+        watch.receive(WatchWire.statusReply, #"{"name":"Car","battery":"50 %"}"#)
+        XCTAssertEqual(watch.state?.order, WatchCar.defaultOrder)
+    }
+
+    func testMovingAWatchRowKeepsTheRest() {
+        XCTAssertEqual(HomeLayout.ids(HomeLayout.move(HomeLayout.watchAll, "", "place", up: true, applies: { _ in true })).prefix(5),
+                       ["distance", "lock", "flash", "place", "preheat"])
+    }
+}

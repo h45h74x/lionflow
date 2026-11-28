@@ -277,10 +277,10 @@ final class WatchTests: XCTestCase {
         let car = try XCTUnwrap(watch.state)
         XCTAssertEqual(car.hide, ["distance", "flash"])
         XCTAssertEqual(car.extras, [
-            WatchRow(label: "Doors", value: "Locked"),
-            WatchRow(label: "Odometer", value: "8,334 mi"),
-            WatchRow(label: "Outside", value: "40°F"),
-            WatchRow(label: "Next service", value: "5,095 mi · 142 days"),
+            WatchRow(label: "Doors", value: "Locked", id: "doors"),
+            WatchRow(label: "Odometer", value: "8,334 mi", id: "odometer"),
+            WatchRow(label: "Outside", value: "40°F", id: "outside"),
+            WatchRow(label: "Next service", value: "5,095 mi · 142 days", id: "service"),
         ])
     }
 
