@@ -126,23 +126,14 @@ struct WatchScreen: View {
                     Button("⇄ " + t("Switch car")) { model.nextCar() }.disabled(model.busy)
                 }
                 if let car = model.state {
-                    CarRows(car: car, model: model, ask: $ask)
+                    CarRows(car: car, model: model, ask: $ask, garageMenu: $garageMenu)
                 } else {
                     Text(model.noPhone ? t("Open LionFlow on your phone. The watch gets its data from there.") : (model.message ?? t("Getting car status…")))
                         .multilineTextAlignment(.center).padding(.horizontal, 6).padding(.vertical, 8)
                     Button(t("Refresh")) { model.refresh() }
                 }
-                // The garage door (set up on the phone), also when the car can't be read.
-                if let g = model.garage {
-                    Button { garageMenu = true } label: {
-                        VStack(spacing: 1) {
-                            Text(t("Garage door"))
-                            if !g.state.isEmpty { Text(g.state).font(.system(size: 12)).foregroundColor(grey) }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .disabled(model.busy)
-                }
+                // The garage door (set up on the phone) also when the car can't be read; with the car, it is among its rows.
+                if model.state == nil, let g = model.garage { GarageButton(garage: g, busy: model.busy) { garageMenu = true } }
                 if model.busy {
                     Text(t("Sending to the car…")).font(.system(size: 12)).foregroundColor(grey)
                 }
@@ -175,8 +166,9 @@ private struct CarRows: View {
     let car: WatchCar
     @ObservedObject var model: WatchModel
     @Binding var ask: Ask?
+    @Binding var garageMenu: Bool
 
-    private var locked: Bool { car.locked != false }
+    var locked: Bool { car.locked != false }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -187,6 +179,21 @@ private struct CarRows: View {
                     Text(car.status).font(.system(size: 12)).foregroundColor(grey).multilineTextAlignment(.center)
                 }
             }
+            if let m = model.message {
+                Text(m).font(.system(size: 12)).foregroundColor(lime).multilineTextAlignment(.center).padding(.horizontal, 6)
+            }
+            // The rows in the order chosen on the phone (Settings → Home screens → Watch).
+            ForEach(car.order, id: \.self) { id in row(id) }
+            Text(WatchText.updated(car.updated)).font(.system(size: 11)).foregroundColor(grey)
+            Button(t("Refresh")) { model.refresh() }.disabled(model.busy)
+        }
+    }
+}
+
+extension CarRows {
+    @ViewBuilder func row(_ id: String) -> some View {
+        switch id {
+        case "distance":
             if !car.hide.contains("distance") {
                 HStack {
                     Distance(value: car.today, label: t("Today"))
@@ -194,43 +201,47 @@ private struct CarRows: View {
                 }
                 .padding(.vertical, 4)
             }
-            if let m = model.message {
-                Text(m).font(.system(size: 12)).foregroundColor(lime).multilineTextAlignment(.center).padding(.horizontal, 6)
-            }
-            Actions(car: car, locked: locked, busy: model.busy, ask: $ask)
-            if !car.hide.contains("place") {
-                InfoRow(label: t("Car is at"), value: car.place.trimmingCharacters(in: .whitespaces).isEmpty ? "—" : car.place, lines: 3)
-            }
-            ForEach(Array(car.extras.enumerated()), id: \.offset) { row in
-                InfoRow(label: row.element.label, value: row.element.value, lines: 2)
-            }
-            Text(WatchText.updated(car.updated)).font(.system(size: 11)).foregroundColor(grey)
-            Button(t("Refresh")) { model.refresh() }.disabled(model.busy)
-        }
-    }
-}
-
-private struct Actions: View {
-    let car: WatchCar
-    let locked: Bool
-    let busy: Bool
-    @Binding var ask: Ask?
-
-    var body: some View {
-        VStack(spacing: 8) {
+        case "lock":
             if !car.hide.contains("lock") {
                 Button { ask = Ask(cmd: locked ? "unlock" : "lock") } label: {
                     Text(t(locked ? "Unlock" : "Lock")).fontWeight(.semibold).foregroundColor(ink).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).tint(lime).disabled(busy)
+                .buttonStyle(.borderedProminent).tint(lime).disabled(model.busy)
             }
-            if !car.hide.contains("flash") {
-                Button(t("Flash lights")) { ask = Ask(cmd: "lights") }.disabled(busy)
+        case "flash":
+            if !car.hide.contains("flash") { Button(t("Flash lights")) { ask = Ask(cmd: "lights") }.disabled(model.busy) }
+        case "preheat":
+            if !car.fuel && !car.hide.contains("preheat") { Button(t("Pre-heat")) { ask = Ask(cmd: "preheat") }.disabled(model.busy) }
+        case "place":
+            if !car.hide.contains("place") {
+                InfoRow(label: t("Car is at"), value: car.place.trimmingCharacters(in: .whitespaces).isEmpty ? "—" : car.place, lines: 3)
             }
-            if !car.fuel && !car.hide.contains("preheat") {
-                Button(t("Pre-heat")) { ask = Ask(cmd: "preheat") }.disabled(busy)
+        case "garage":
+            if let g = model.garage { GarageButton(garage: g, busy: model.busy) { garageMenu = true } }
+        default:
+            // More rows chosen on the phone. An older phone app sends them without ids: then they come where the doors would be.
+            ForEach(Array(car.extras.enumerated()).filter { $0.element.id == id || ($0.element.id.isEmpty && id == "doors") }, id: \.offset) { r in
+                InfoRow(label: r.element.label, value: r.element.value, lines: 2)
             }
         }
+    }
+}
+
+/** The garage door's row: opens the question. */
+private struct GarageButton: View {
+    let garage: WatchGarage
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Text(t("Garage door"))
+                if !garage.state.isEmpty { Text(garage.state).font(.system(size: 12)).foregroundColor(grey) }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .disabled(busy)
     }
 }
 

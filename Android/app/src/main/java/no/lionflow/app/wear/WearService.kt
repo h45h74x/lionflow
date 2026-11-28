@@ -67,7 +67,7 @@ class WearService : WearableListenerService() {
             val (today, yesterday) = if ("distance" in hidden) null to null else try { distances(v) } catch (_: Exception) { null to null }
             val extras = org.json.JSONArray()
             fun extra(id: String, label: String, value: String?) {
-                if (id !in hidden && !value.isNullOrBlank()) extras.put(JSONObject().put("label", tr(label)).put("value", value))
+                if (id !in hidden && !value.isNullOrBlank()) extras.put(JSONObject().put("id", id).put("label", tr(label)).put("value", value))
             }
             extra("doors", "Doors", no.lionflow.app.car.CarHub.doorsLine(st))
             extra("odometer", "Odometer", st.odometerKm?.let { fmtDistance(it, s) })
@@ -99,8 +99,12 @@ class WearService : WearableListenerService() {
     }
 
     /** The garage door works without the car, so it goes along even when the car can't be read. */
-    private suspend fun withGarage(j: JSONObject): JSONObject =
-        j.put("garage", garageJson(no.lionflow.app.data.HomeLayout.hidden(app.settings.value.watchHidden)) ?: JSONObject.NULL)
+    private suspend fun withGarage(j: JSONObject): JSONObject {
+        val s = app.settings.value
+        // The order of the watch's rows, as chosen on the phone (Settings → Home screens → Watch).
+        val order = org.json.JSONArray(no.lionflow.app.data.HomeLayout.ordered(no.lionflow.app.data.HomeLayout.WATCH, s.watchOrder).map { it.id })
+        return j.put("order", order).put("garage", garageJson(no.lionflow.app.data.HomeLayout.hidden(s.watchHidden)) ?: JSONObject.NULL)
+    }
 
     /**
      * The garage door for the watch, when one is set up (and working: setting it up checks the login) and not turned

@@ -55,9 +55,15 @@ data class CarState(
     val place: String, val today: String, val yesterday: String, val updated: String, val status: String, val cars: Int = 1,
     /** Parts the user turned off on the phone: distance, lock, flash, preheat, place. */
     val hide: Set<String> = emptySet(),
-    /** More rows chosen on the phone (doors, odometer …): label to value. */
+    /** More rows chosen on the phone (doors, odometer …): label to value, by id ("" from an older phone app). */
     val extras: List<Pair<String, String>> = emptyList(),
+    val extraIds: List<String> = emptyList(),
+    /** The order of the rows, chosen on the phone. */
+    val order: List<String> = DEFAULT_ORDER,
 )
+
+/** The rows' order when the phone app is older and doesn't send one. */
+val DEFAULT_ORDER = listOf("distance", "lock", "flash", "preheat", "place", "doors", "odometer", "outside", "service", "garage")
 
 /** The garage door, when one is set up on the phone. [one]: a single Open / close button (ismartgate, Gogogate 2). */
 data class GarageInfo(val state: String, val one: Boolean)
@@ -122,6 +128,8 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
                     j.optString("place"), j.optString("today"), j.optString("yesterday"), j.optString("updated"), j.optString("status"), j.optInt("cars", 1),
                     hide = j.optJSONArray("hide")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet(),
                     extras = j.optJSONArray("extras")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("label") to it.optString("value") } } ?: emptyList(),
+                    extraIds = j.optJSONArray("extras")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("id") } } ?: emptyList(),
+                    order = j.optJSONArray("order")?.let { a -> (0 until a.length()).map { a.optString(it) } }?.takeIf { it.isNotEmpty() }?.let { o -> o + DEFAULT_ORDER.filter { it !in o } } ?: DEFAULT_ORDER,
                 )
             }
             "/lionflow/cmd/reply" -> {
@@ -130,6 +138,15 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
             }
         }
     }
+}
+
+@Composable
+private fun GarageChip(g: GarageInfo, busy: Boolean, onClick: () -> Unit) {
+    Chip(
+        label = { Text(stringResource(R.string.garage_door)) },
+        secondaryLabel = if (g.state.isNotBlank()) ({ Text(g.state) }) else null,
+        onClick = onClick, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 class MainActivity : ComponentActivity() {
@@ -175,60 +192,56 @@ fun WearApp(vm: WearVm = viewModel()) {
                         if (s.status.isNotBlank()) Text(s.status, fontSize = 12.sp, color = Color(0xFF9A9EA6), textAlign = TextAlign.Center)
                     }
                 }
-                // Distance today / yesterday
-                if ("distance" !in s.hide) item {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(s.today, fontWeight = FontWeight.SemiBold); Text(stringResource(R.string.today), fontSize = 11.sp, color = Color(0xFF9A9EA6))
-                        }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(s.yesterday, fontWeight = FontWeight.SemiBold); Text(stringResource(R.string.yesterday), fontSize = 11.sp, color = Color(0xFF9A9EA6))
+                msg?.let { m -> item { Text(m, color = Lime, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp)) } }
+                val locked = s.locked != false
+                // The rows in the order chosen on the phone (Settings → Home screens → Watch).
+                for (id in s.order) when (id) {
+                    "distance" -> if ("distance" !in s.hide) item {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(s.today, fontWeight = FontWeight.SemiBold); Text(stringResource(R.string.today), fontSize = 11.sp, color = Color(0xFF9A9EA6))
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(s.yesterday, fontWeight = FontWeight.SemiBold); Text(stringResource(R.string.yesterday), fontSize = 11.sp, color = Color(0xFF9A9EA6))
+                            }
                         }
                     }
-                }
-                msg?.let { m -> item { Text(m, color = Lime, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 10.dp)) } }
-                // Actions
-                val locked = s.locked != false
-                if ("lock" !in s.hide) item {
-                    Chip(
-                        label = { Text(stringResource(if (locked) R.string.unlock else R.string.lock), color = Ink, fontWeight = FontWeight.SemiBold) },
-                        onClick = { confirm = if (locked) "unlock" else "lock" }, enabled = !busy,
-                        colors = ChipDefaults.chipColors(backgroundColor = Lime), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if ("flash" !in s.hide) item { Chip(label = { Text(stringResource(R.string.flash)) }, onClick = { confirm = "lights" }, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth()) }
-                if (!s.fuel && "preheat" !in s.hide) item { Chip(label = { Text(stringResource(R.string.preheat)) }, onClick = { confirm = "preheat" }, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth()) }
-                // Where the car is (address only)
-                if ("place" !in s.hide) item {
-                    Chip(
-                        label = { Text(stringResource(R.string.find_car), fontSize = 11.sp) },
-                        secondaryLabel = { Text(s.place.ifBlank { "—" }, maxLines = 3) },
-                        onClick = {}, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                // More rows chosen on the phone (doors, odometer, outside temperature, next service)
-                s.extras.forEach { (label, value) ->
-                    item {
+                    "lock" -> if ("lock" !in s.hide) item {
                         Chip(
-                            label = { Text(label, fontSize = 11.sp) },
-                            secondaryLabel = { Text(value, maxLines = 2) },
+                            label = { Text(stringResource(if (locked) R.string.unlock else R.string.lock), color = Ink, fontWeight = FontWeight.SemiBold) },
+                            onClick = { confirm = if (locked) "unlock" else "lock" }, enabled = !busy,
+                            colors = ChipDefaults.chipColors(backgroundColor = Lime), modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    "flash" -> if ("flash" !in s.hide) item { Chip(label = { Text(stringResource(R.string.flash)) }, onClick = { confirm = "lights" }, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth()) }
+                    "preheat" -> if (!s.fuel && "preheat" !in s.hide) item { Chip(label = { Text(stringResource(R.string.preheat)) }, onClick = { confirm = "preheat" }, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth()) }
+                    // Where the car is (address only)
+                    "place" -> if ("place" !in s.hide) item {
+                        Chip(
+                            label = { Text(stringResource(R.string.find_car), fontSize = 11.sp) },
+                            secondaryLabel = { Text(s.place.ifBlank { "—" }, maxLines = 3) },
                             onClick = {}, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                    "garage" -> garage?.let { g -> item { GarageChip(g, busy) { garageMenu = true } } }
+                    // More rows chosen on the phone (doors, odometer, outside temperature, next service). An older
+                    // phone app sends them without ids: then they all come where the doors would be.
+                    else -> s.extras.indices.filter { s.extraIds.getOrNull(it).orEmpty().let { x -> x == id || (x.isEmpty() && id == "doors") } }.forEach { i ->
+                        val (label, value) = s.extras[i]
+                        item {
+                            Chip(
+                                label = { Text(label, fontSize = 11.sp) },
+                                secondaryLabel = { Text(value, maxLines = 2) },
+                                onClick = {}, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
                 item { Text(stringResource(R.string.updated, s.updated), fontSize = 11.sp, color = Color(0xFF9A9EA6)) }
                 item { Chip(label = { Text(stringResource(R.string.refresh)) }, onClick = { vm.refresh() }, enabled = !busy, colors = ChipDefaults.secondaryChipColors()) }
             }
-            // The garage door (set up on the phone), also when the car can't be read.
-            garage?.let { g ->
-                item {
-                    Chip(
-                        label = { Text(stringResource(R.string.garage_door)) },
-                        secondaryLabel = if (g.state.isNotBlank()) ({ Text(g.state) }) else null,
-                        onClick = { garageMenu = true }, enabled = !busy, colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
+            // The garage door (set up on the phone) also when the car can't be read; with the car, it is among its rows.
+            if (st == null) garage?.let { g -> item { GarageChip(g, busy) { garageMenu = true } } }
             if (busy) item { Text(stringResource(R.string.sending), fontSize = 12.sp, color = Color(0xFF9A9EA6)) }
         }
     }

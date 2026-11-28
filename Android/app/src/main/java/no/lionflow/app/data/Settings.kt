@@ -66,6 +66,9 @@ data class AppSettings(
     val homeHidden: String = HomeLayout.PHONE_HIDDEN,
     val watchHidden: String = HomeLayout.WATCH_HIDDEN,
     val carHidden: String = HomeLayout.CAR_HIDDEN,
+    /** The order of Android Auto's tiles and lines, and of the watch's rows (empty: as they come). */
+    val carOrder: String = "",
+    val watchOrder: String = "",
     /** The buttons at the top right of Android Auto's start screen: their order (empty: not arranged by hand) and which are off. */
     val carButtonOrder: String = "",
     val carButtonHidden: String = HomeLayout.CAR_BUTTONS_HIDDEN,
@@ -135,6 +138,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         homeHidden = p.getString("homeHidden", HomeLayout.PHONE_HIDDEN) ?: HomeLayout.PHONE_HIDDEN,
         watchHidden = p.getString("watchHidden", HomeLayout.WATCH_HIDDEN) ?: HomeLayout.WATCH_HIDDEN,
         carHidden = p.getString("carHidden", HomeLayout.CAR_HIDDEN) ?: HomeLayout.CAR_HIDDEN,
+        carOrder = p.getString("carOrder", "") ?: "",
+        watchOrder = p.getString("watchOrder", "") ?: "",
         carButtonOrder = p.getString("carButtonOrder", "") ?: "",
         carButtonHidden = p.getString("carButtonHidden", HomeLayout.CAR_BUTTONS_HIDDEN) ?: HomeLayout.CAR_BUTTONS_HIDDEN,
         bannerDriving = p.getBoolean("bannerDriving", true),
@@ -204,6 +209,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putString("homeHidden", s.homeHidden)
             .putString("watchHidden", s.watchHidden)
             .putString("carHidden", s.carHidden)
+            .putString("carOrder", s.carOrder)
+            .putString("watchOrder", s.watchOrder)
             .putString("carButtonOrder", s.carButtonOrder)
             .putString("carButtonHidden", s.carButtonHidden)
             .putBoolean("bannerDriving", s.bannerDriving)

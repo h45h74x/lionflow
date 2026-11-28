@@ -246,7 +246,11 @@ struct HomeEditor: View {
     private func arrow(_ up: Bool, _ enabled: Bool, _ item: HomeLayout.Item) -> some View {
         Button(action: {
             let list = all
-            model.update { $0.homeOrder = HomeLayout.move(list, $0.homeOrder, item.id, up: up, applies: { applies($0) }) }
+            let watch = target == "watch"
+            model.update {
+                if watch { $0.watchOrder = HomeLayout.move(list, $0.watchOrder, item.id, up: up, applies: { applies($0) }) }
+                else { $0.homeOrder = HomeLayout.move(list, $0.homeOrder, item.id, up: up, applies: { applies($0) }) }
+            }
         }) {
             LfIcon(LfIcons.chevron, enabled ? c.text2 : c.line2, 16).rotationEffect(.degrees(up ? -90 : 90))
                 .frame(width: 34, height: 34).contentShape(Circle())
@@ -260,21 +264,19 @@ struct HomeEditor: View {
         let s = model.prefs
         let hiddenCsv = target == "watch" ? s.watchHidden : s.homeHidden
         let hidden = HomeLayout.hidden(hiddenCsv)
-        let items = (target == "phone" ? HomeLayout.ordered(all, s.homeOrder) : all).filter { applies($0) }
+        let items = HomeLayout.ordered(all, target == "watch" ? s.watchOrder : s.homeOrder).filter { applies($0) }
         VStack(alignment: .leading, spacing: 0) {
             T(target == "watch" ? "On the watch" : "Home screen").font(LfType.stat).foregroundColor(c.text).padding(.bottom, 8)
-            T(target == "watch" ? "Choose what the watch shows. It changes the next time the watch updates." : "Choose the cards on Home, and move them with the arrows.")
+            T(target == "watch" ? "Choose what the watch shows, and move it with the arrows. It changes the next time the watch updates." : "Choose the cards on Home, and move them with the arrows.")
                 .font(LfType.small).foregroundColor(c.muted).padding(.bottom, 8)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                         if i > 0 { LfDivider() }
                         HStack(spacing: 0) {
-                            if target == "phone" {
-                                arrow(true, i > 0, item)
-                                arrow(false, i < items.count - 1, item)
-                                Spacer().frame(width: 6)
-                            }
+                            arrow(true, i > 0, item)
+                            arrow(false, i < items.count - 1, item)
+                            Spacer().frame(width: 6)
                             VStack(alignment: .leading, spacing: 0) {
                                 T(item.title).font(.system(size: 14, weight: .semibold)).foregroundColor(hidden.contains(item.id) ? c.muted : c.text)
                                 if !item.note.isEmpty { T(item.note).font(LfType.tiny).foregroundColor(c.muted) }
@@ -294,6 +296,7 @@ struct HomeEditor: View {
                     model.update {
                         if target == "watch" {
                             $0.watchHidden = HomeLayout.watchHidden
+                            $0.watchOrder = ""
                         } else {
                             $0.homeHidden = HomeLayout.phoneHidden
                             $0.homeOrder = ""

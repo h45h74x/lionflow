@@ -369,7 +369,13 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
     fun applies(i: HomeLayout.Item) = when (i.needs) { "battery" -> Caps.battery(st); "fuel" -> Caps.fuel(st); "garage" -> no.lionflow.app.door.GarageDoor.configured; else -> true }
     val hiddenCsv = when (target) { "watch" -> s.watchHidden; "car" -> s.carHidden; else -> s.homeHidden }
     val hidden = HomeLayout.hidden(hiddenCsv)
-    val items = (if (target == "phone") HomeLayout.ordered(all, s.homeOrder) else all).filter { applies(it) }
+    val order = when (target) { "watch" -> s.watchOrder; "car" -> s.carOrder; else -> s.homeOrder }
+    val items = HomeLayout.ordered(all, order).filter { applies(it) }
+    fun setOrder(a: AppSettings, id: String, up: Boolean): AppSettings = when (target) {
+        "watch" -> a.copy(watchOrder = HomeLayout.move(all, a.watchOrder, id, up) { item -> applies(item) })
+        "car" -> a.copy(carOrder = HomeLayout.move(all, a.carOrder, id, up) { item -> applies(item) })
+        else -> a.copy(homeOrder = HomeLayout.move(all, a.homeOrder, id, up) { item -> applies(item) })
+    }
     fun setHidden(csv: String) = vm.settings.update {
         when (target) { "watch" -> it.copy(watchHidden = csv); "car" -> it.copy(carHidden = csv); else -> it.copy(homeHidden = csv) }
     }
@@ -378,7 +384,7 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
     fun arrow(up: Boolean, enabled: Boolean, id: String, name: String) {
         Box(
             Modifier.size(34.dp).clip(CircleShape)
-                .clickable(enabled = enabled, role = Role.Button) { vm.settings.update { it.copy(homeOrder = HomeLayout.move(all, it.homeOrder, id, up) { item -> applies(item) }) } }
+                .clickable(enabled = enabled, role = Role.Button) { vm.settings.update { setOrder(it, id, up) } }
                 .semantics { contentDescription = tr(if (up) "Move up" else "Move down") + ": " + tr(name) },
             contentAlignment = Alignment.Center,
         ) { LfIcon(LfIcons.Chevron, if (enabled) c.text2 else c.line2, 16.dp, modifier = Modifier.rotate(if (up) -90f else 90f)) }
@@ -391,8 +397,8 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Text(
                     when (target) {
-                        "watch" -> "Choose what the watch shows. It changes the next time the watch updates."
-                        "car" -> "Choose the tiles and the lines next to the battery on LionFlow's start screen in the car."
+                        "watch" -> "Choose what the watch shows, and move it with the arrows. It changes the next time the watch updates."
+                        "car" -> "Choose the tiles and the lines next to the battery on LionFlow's start screen in the car, and move them with the arrows."
                         else -> "Choose the cards on Home, and move them with the arrows."
                     },
                     style = Type.small, color = c.muted, modifier = Modifier.padding(bottom = 8.dp),
@@ -400,11 +406,9 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
                 items.forEachIndexed { i, item ->
                     if (i > 0) Divider()
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (target == "phone") {
-                            arrow(true, i > 0, item.id, item.title)
-                            arrow(false, i < items.size - 1, item.id, item.title)
-                            Spacer(Modifier.width(6.dp))
-                        }
+                        arrow(true, i > 0, item.id, item.title)
+                        arrow(false, i < items.size - 1, item.id, item.title)
+                        Spacer(Modifier.width(6.dp))
                         Column(Modifier.weight(1f)) {
                             Text(item.title, style = Type.label.copy(fontSize = 14.sp), color = if (item.id in hidden) c.muted else c.text)
                             if (item.note.isNotEmpty()) Text(item.note, style = Type.tiny, color = c.muted)
@@ -420,8 +424,8 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
             TextButton(onClick = {
                 vm.settings.update {
                     when (target) {
-                        "watch" -> it.copy(watchHidden = HomeLayout.WATCH_HIDDEN)
-                        "car" -> it.copy(carHidden = HomeLayout.CAR_HIDDEN)
+                        "watch" -> it.copy(watchHidden = HomeLayout.WATCH_HIDDEN, watchOrder = "")
+                        "car" -> it.copy(carHidden = HomeLayout.CAR_HIDDEN, carOrder = "")
                         else -> it.copy(homeHidden = HomeLayout.PHONE_HIDDEN, homeOrder = "")
                     }
                 }

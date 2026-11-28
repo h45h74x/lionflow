@@ -8,6 +8,8 @@ import Combine
 struct WatchRow: Equatable {
     var label: String
     var value: String
+    /** "doors", "odometer" …; "" from an older phone app. */
+    var id: String = ""
 }
 
 /** What the phone sends back. Texts arrive already formatted in your language and units. */
@@ -26,6 +28,11 @@ struct WatchCar: Equatable {
     /** Parts the user turned off on the phone: distance, lock, flash, preheat, place. */
     var hide: Set<String> = []
     var extras: [WatchRow] = []
+    /** The order of the rows, chosen on the phone. */
+    var order: [String] = WatchCar.defaultOrder
+
+    /** The rows' order when the phone app is older and doesn't send one. */
+    static let defaultOrder = ["distance", "lock", "flash", "preheat", "place", "doors", "odometer", "outside", "service", "garage"]
 }
 
 /** The garage door, when one is set up on the phone. `one`: a single Open / close button (ismartgate, Gogogate 2). */
@@ -89,11 +96,13 @@ enum WatchWire {
         }
         var extras: [WatchRow] = []
         for v in j["extras"] as? [Any] ?? [] {
-            if let o = v as? [String: Any] { extras.append(WatchRow(label: string(o, "label"), value: string(o, "value"))) }
+            if let o = v as? [String: Any] { extras.append(WatchRow(label: string(o, "label"), value: string(o, "value"), id: string(o, "id"))) }
         }
+        var order = (j["order"] as? [Any] ?? []).compactMap { $0 as? String }
+        order += WatchCar.defaultOrder.filter { !order.contains($0) }
         return WatchCar(name: string(j, "name"), battery: string(j, "battery"), range: string(j, "range"), fuel: bool(j, "fuel"),
                         locked: locked, place: string(j, "place"), today: string(j, "today"), yesterday: string(j, "yesterday"),
-                        updated: string(j, "updated"), status: string(j, "status"), cars: int(j, "cars", 1), hide: hide, extras: extras)
+                        updated: string(j, "updated"), status: string(j, "status"), cars: int(j, "cars", 1), hide: hide, extras: extras, order: order)
     }
 }
 

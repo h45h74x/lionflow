@@ -94,7 +94,7 @@ final class WatchLink: @unchecked Sendable {
             let extras = JSONArray()
             func extra(_ id: String, _ label: String, _ value: String?) {
                 guard !hidden.contains(id), let value = value, !value.allSatisfy({ $0.isWhitespace }) else { return }
-                extras.put(JSONObject().put("label", tr(label)).put("value", value))
+                extras.put(JSONObject().put("id", id).put("label", tr(label)).put("value", value))
             }
             extra("doors", "Doors", doorsLine(st))
             extra("odometer", "Odometer", st.odometerKm.map { fmtDistance($0, s) })
@@ -137,6 +137,8 @@ final class WatchLink: @unchecked Sendable {
     /// "one": ismartgate / Gogogate 2, one Open / close button.
     func withGarage(_ j: JSONObject) async -> JSONObject {
         let door = GarageDoor.shared
+        // The order of the watch's rows, as chosen on the phone (Settings → Home screens → Watch).
+        _ = j.put("order", JSONArray(HomeLayout.ordered(HomeLayout.watchAll, services.settings.value.watchOrder).map { $0.id }))
         guard door.configured, !HomeLayout.hidden(services.settings.value.watchHidden).contains("garage") else { return j.put("garage", JSONValue.null) }
         await door.refresh()
         return j.put("garage", JSONObject().put("state", tr(GarageDoor.label(door.state))).put("one", door.oneButton))

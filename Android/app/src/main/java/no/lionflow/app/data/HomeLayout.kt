@@ -82,6 +82,18 @@ object HomeLayout {
         return list.take(max)
     }
 
+    /**
+     * Where `id` stands in [all] arranged by [order], as a number to sort by. Ids not in [all] (parts that can't be
+     * chosen) go right after [anchor], or at the end.
+     */
+    fun rank(all: List<Item>, order: String, id: String, anchor: String? = null): Double {
+        val list = ordered(all, order)
+        val i = list.indexOfFirst { it.id == id }
+        if (i >= 0) return i.toDouble()
+        val a = anchor?.let { x -> list.indexOfFirst { it.id == x } } ?: -1
+        return if (a >= 0) a + 0.5 else 1e6
+    }
+
     fun ids(csv: String): List<String> = csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
     fun hidden(csv: String): Set<String> = ids(csv).toSet()
 

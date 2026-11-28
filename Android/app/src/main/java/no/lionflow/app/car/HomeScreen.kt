@@ -150,9 +150,11 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val weekKm = trips?.filter { (it.startMillis ?: 0L) >= System.currentTimeMillis() - 7 * 86_400_000L }?.sumOf { it.distanceKm }
         if ("trips" !in hidden) tiles += HomeModel.Tile("trips", tr("Previous trips"), if (weekKm == null) tr("Loading…") else tr("7 days: ${fmtDistance(weekKm, s)}"), R.drawable.ic_car_history)
         if ("info" !in hidden) tiles += HomeModel.Tile("info", tr("Car Info"), st?.odometerKm?.let { fmtDistance(it, s) } ?: tr("Details from the car"), R.drawable.ic_car_gauge)
-        if (several) tiles += HomeModel.Tile("switch", tr("Switch car"), s.carName, R.drawable.ic_car_switch)
+        // In the order chosen on the phone; "Switch car" stays last.
+        val arranged = tiles.sortedBy { no.lionflow.app.data.HomeLayout.rank(no.lionflow.app.data.HomeLayout.CAR, s.carOrder, it.key) }.toMutableList()
+        if (several) arranged += HomeModel.Tile("switch", tr("Switch car"), s.carName, R.drawable.ic_car_switch)
 
-        return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), tiles)
+        return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged)
     }
 
     private fun gauge(st: VehicleStatus, s: no.lionflow.app.data.AppSettings): HomeModel.Gauge {
@@ -162,8 +164,17 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val pct = if (fuelOnly) st.fuelPct ?: st.batteryPct else live.pct ?: st.batteryPct
         val range = if (fuelOnly) st.fuelRangeKm ?: st.rangeKm else live.rangeKm ?: st.rangeKm
         val hidden = no.lionflow.app.data.HomeLayout.hidden(s.carHidden)
-        val lines = ArrayList<HomeModel.Line>()
+        // Each line with the part it belongs to, to put them in the order chosen on the phone. The fuel and
+        // pre-heating lines can't be chosen: they follow charging and the outside temperature.
+        val tagged = ArrayList<Pair<Double, HomeModel.Line>>()
+        fun rank(id: String, anchor: String? = null) = no.lionflow.app.data.HomeLayout.rank(no.lionflow.app.data.HomeLayout.CAR, s.carOrder, id, anchor)
+        val lines = object {
+            var id = "speed"
+            var anchor: String? = null
+            operator fun plusAssign(l: HomeModel.Line) { tagged += rank(id, anchor) to l }
+        }
         // How fast the car is going right now, from the car itself (else the phone's GPS). First, so it is never cut off.
+        lines.id = "speed"
         if ("speed" !in hidden) (ui.guard.speed.value ?: 0f.takeIf { ui.guard.parked.value })?.let { v ->
             val miles = s.distanceUnit == "mi"
             val shown = (v * (if (miles) 2.23694f else 3.6f)).roundToInt()
@@ -172,28 +183,36 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val doors = HomeModel.Line(R.drawable.ic_car_lock, CarHub.doorsLine(st), if (st.openDoors.isNotEmpty() || st.locked == false) Tone.WARN else Tone.TEXT)
         val showDoors = "doors" !in hidden
         val showCharging = "charging" !in hidden
-        if (fuelOnly) { if (showDoors) lines += doors }
+        fun doorsLine() { lines.id = "doors"; lines += doors }
+        if (fuelOnly) { if (showDoors) doorsLine() }
         else when {
             st.isCharging -> {
                 if (showCharging) {
+                    lines.id = "charging"
                     lines += HomeModel.Line(R.drawable.ic_car_bolt, tr("Charging") + (ChargePower.label(st)?.let { " · $it" } ?: ""), Tone.GOOD)
                     st.remainingMinutes?.takeIf { it > 0 }?.let { lines += HomeModel.Line(R.drawable.ic_car_history, tr("Full in") + " " + carDuration(it.toDouble()), Tone.GOOD) }
                 }
-                if (showDoors) lines += doors
+                if (showDoors) doorsLine()
             }
             else -> {
-                if (showDoors) lines += doors
+                if (showDoors) doorsLine()
+                lines.id = "charging"
                 if (showCharging) lines += HomeModel.Line(R.drawable.ic_car_bolt, tr(when { st.chargingStatus == "Finished" -> "Charging complete"; st.plugged -> "Plugged in"; else -> "Not plugged in" }),
                     if (st.plugged || st.chargingStatus == "Finished") Tone.GOOD else Tone.TEXT)
             }
         }
         // A plug-in hybrid: the tank in one short line (its range is in Car Info).
+        lines.id = "fuel"; lines.anchor = "charging"
         if (!fuelOnly && st.fuelPct != null) lines += HomeModel.Line(R.drawable.ic_car_fuel, tr("Fuel") + " ${st.fuelPct.roundToInt()} %", Tone.TEXT)
+        lines.id = "outside"; lines.anchor = null
         if ("outside" !in hidden) st.outsideTempC?.let { lines += HomeModel.Line(R.drawable.ic_car_climate, fmtTemp(it, s) + " " + tr("outside"), Tone.TEXT) }
+        lines.id = "preheat"; lines.anchor = "outside"
         if (st.preconditioningOn) lines += HomeModel.Line(R.drawable.ic_car_climate, tr("Pre-heating"), Tone.WARN)
+        lines.id = "odometer"; lines.anchor = null
         if ("odometer" !in hidden) st.odometerKm?.let { lines += HomeModel.Line(R.drawable.ic_car_gauge, fmtDistance(it, s), Tone.TEXT) }
+        lines.id = "service"
         if ("service" !in hidden) st.kmToService?.let { lines += HomeModel.Line(R.drawable.ic_car_history, tr("Next service") + " · " + fmtDistance(it, s), Tone.TEXT) }
-        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", lines)
+        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second })
     }
 }
 

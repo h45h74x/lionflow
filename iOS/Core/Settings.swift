@@ -55,6 +55,8 @@ struct AppSettings: Equatable {
     var homeOrder = ""
     var homeHidden = HomeLayout.phoneHidden
     var watchHidden = HomeLayout.watchHidden
+    /** The order of the watch's rows (empty: as they come). */
+    var watchOrder = ""
     var carHidden = HomeLayout.carHidden
     /** Notes at the top of Home: the car is being driven, privacy mode is on, fog lights left on. */
     var bannerDriving = true
@@ -68,7 +70,7 @@ struct AppSettings: Equatable {
         ("theme", \.theme), ("dist", \.distanceUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
         ("carName", \.carName), ("smartMode", \.smartMode), ("chargerSource", \.chargerSource), ("language", \.language), ("timeFormat", \.timeFormat),
         ("routeBtAddr", \.routeBtAddr), ("routeBtName", \.routeBtName), ("homeOrder", \.homeOrder), ("homeHidden", \.homeHidden),
-        ("watchHidden", \.watchHidden), ("carHidden", \.carHidden),
+        ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
     ]
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
         ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
