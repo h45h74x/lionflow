@@ -256,6 +256,15 @@ final class StellantisApi: @unchecked Sendable {
         vehicle.parseStatus(status, maintenance, settings.mildHybridOverride(vehicle.vin))
     }
 
+    /** Only where the car is (and which way it points): small and quick, for following the car while it drives. */
+    func lastPosition(_ v: Vehicle) async throws -> JSONObject? {
+        let pos = try await authed { (token: String) -> JSONObject? in
+            try await self.object("\(Self.API)/connectedcar/v4/user/vehicles/\(v.id)/lastPosition?\(self.clientQuery())", self.carHeaders(token))
+        }
+        guard let p = pos, p.optJSONObject("geometry")?.optJSONArray("coordinates") != nil else { return nil }
+        return p
+    }
+
     func readStatus(_ vehicle: Vehicle) async throws -> VehicleStatus { parseStatus(vehicle, try await status(vehicle)) }
 
     /// A status with only the kind of energy filled in, for a car the server has no live status for: the app still
@@ -283,10 +292,7 @@ final class StellantisApi: @unchecked Sendable {
         // Some cars (seen on an Opel Mokka-e) leave the position out of the status: it has its own address.
         if j.optJSONObject("lastPosition")?.optJSONObject("geometry") == nil {
             do {
-                let pos = try await authed { (token: String) -> JSONObject? in
-                    try await self.object("\(Self.API)/connectedcar/v4/user/vehicles/\(v.id)/lastPosition?\(self.clientQuery())", self.carHeaders(token))
-                }
-                if let pos = pos, pos.optJSONObject("geometry")?.optJSONArray("coordinates") != nil { j.put("lastPosition", pos) }
+                if let pos = try await lastPosition(v) { j.put("lastPosition", pos) }
             } catch let e as AuthExpiredException { throw e } catch {}
         }
         // Some petrol cars send no energy data at all: at least say which kind of car it is, so it shows as one.

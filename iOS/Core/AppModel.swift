@@ -911,6 +911,21 @@ final class AppModel: ObservableObject {
     /// is opened (signing out throws the saved sign-in away for good).
     private var inBackground = false
 
+    /** Just the car's position and heading, for the map while the car drives (the rest comes with `refresh`). */
+    func refreshPosition() async {
+        if isDemo { return }
+        guard let v = ui.vehicle, let pos = try? await api.lastPosition(v),
+              let c = pos.optJSONObject("geometry")?.optJSONArray("coordinates") else { return }
+        let lon = c.optDouble(0), lat = c.optDouble(1)
+        if lat.isNaN || lon.isNaN { return }
+        let h = pos.optJSONObject("properties")?.optDouble("heading") ?? .nan
+        guard var st = ui.status else { return }
+        st.lat = lat
+        st.lon = lon
+        if !h.isNaN, h >= 0, h <= 360 { st.heading = h }
+        ui.status = st
+    }
+
     func refresh() {
         if ui.refreshing { return }
         if isDemo {

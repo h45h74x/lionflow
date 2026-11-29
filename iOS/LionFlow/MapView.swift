@@ -276,6 +276,18 @@ struct MapView: View {
         }
         .onAppear(perform: start)
         .onChange(of: ui.status?.lat) { _ in if focus == nil { start() } }
+        // While the map is on show: the car's position as often as it is worth asking while the car drives (every
+        // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
+        .task {
+            var n = 0
+            while !Task.isCancelled {
+                if UIApplication.shared.applicationState == .active {
+                    if n % 6 == 0 { model.refresh() } else if model.ui.status?.moving == true { await model.refreshPosition() }
+                    n += 1
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
     }
 
     /** The tapped charger, or the car. */

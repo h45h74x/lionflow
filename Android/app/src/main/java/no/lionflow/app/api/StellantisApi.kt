@@ -425,15 +425,20 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         }
         // Some cars (seen on an Opel Mokka-e) leave the position out of the status: it has its own address.
         if (j.optJSONObject("lastPosition")?.optJSONObject("geometry") == null) try {
-            val pos = authed { token ->
-                val url = "$API/connectedcar/v4/user/vehicles/${v.id}/lastPosition?${clientQuery()}"
-                Http.json(carHeaders(Request.Builder().url(url), token).get().build()) as? JSONObject
-            }
-            if (pos?.optJSONObject("geometry")?.optJSONArray("coordinates") != null) j.put("lastPosition", pos)
+            lastPosition(v)?.let { j.put("lastPosition", it) }
         } catch (e: AuthExpiredException) { throw e } catch (_: Exception) { }
         // Some petrol cars send no energy data at all: at least say which kind of car it is, so it shows as one.
         if (!j.has("energies") && !j.has("energy")) blankStatus(v).optJSONArray("energies")?.let { j.put("energies", it) }
         return j
+    }
+
+    /** Only where the car is (and which way it points): small and quick, for following the car while it drives. */
+    suspend fun lastPosition(v: Vehicle): JSONObject? {
+        val pos = authed { token ->
+            val url = "$API/connectedcar/v4/user/vehicles/${v.id}/lastPosition?${clientQuery()}"
+            Http.json(carHeaders(Request.Builder().url(url), token).get().build()) as? JSONObject
+        }
+        return pos?.takeIf { it.optJSONObject("geometry")?.optJSONArray("coordinates") != null }
     }
 
     /** Warnings the car itself has reported. Empty when there are none, or when the car doesn't share them. */

@@ -46,6 +46,7 @@ import no.lionflow.app.ui.l10n.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -181,6 +182,19 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         val st = styleLoaded ?: return@LaunchedEffect
         try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null) } catch (_: Exception) { }
     }
+    // While the map is on show: the car's position as often as it is worth asking while the car drives (every
+    // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
+    LaunchedEffect(Unit) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var n = 0
+            while (true) {
+                if (n % 6 == 0) vm.refresh() else if (vm.ui.value.status?.moving == true) vm.refreshPosition()
+                n++
+                kotlinx.coroutines.delay(5_000L)
+            }
+        }
+    }
+
     LaunchedEffect(is3d) {
         map?.let { m ->
             m.animateCamera(CameraUpdateFactory.newCameraPosition(

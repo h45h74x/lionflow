@@ -673,6 +673,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var alertsVin = ""
     private val alertsOff = HashSet<String>()
 
+    /** Just the car's position and heading, for the map while the car drives (the rest comes with [refresh]). */
+    suspend fun refreshPosition() {
+        if (isDemo) return
+        val v = _ui.value.vehicle ?: return
+        val pos = try { api.lastPosition(v) } catch (_: Exception) { null } ?: return
+        val c = pos.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return
+        val lon = c.optDouble(0); val lat = c.optDouble(1)
+        if (lat.isNaN() || lon.isNaN()) return
+        val heading = pos.optJSONObject("properties")?.optDouble("heading")?.takeIf { it in 0.0..360.0 }
+        _ui.update { s -> s.copy(status = s.status?.let { it.copy(lat = lat, lon = lon, heading = heading ?: it.heading) }) }
+    }
+
     fun refresh() {
         if (_ui.value.refreshing) return
         if (isDemo) {
