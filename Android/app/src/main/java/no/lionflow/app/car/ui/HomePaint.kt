@@ -201,9 +201,12 @@ object HomePaint {
         val tp = k.text(5.3f, ink, Kit.bold)
         val sp = k.text(3.8f, soft, Kit.medium)
         if (stacked) {
-            val br = 6.6f * u
-            k.badge(c, r.left + pad + br, r.top + pad + br, br, t.icon, badgeFill, iconInk)
-            k.chevron(c, r.right - pad - 1.2f * u, r.top + pad + br, 3.4f * u, 0, soft)
+            // A lower tile gets a smaller icon, so it stays clear of the text under it.
+            val br = min(6.6f * u, (r.height() - pad * 2 - 13.6f * u) / 2f)
+            if (br >= 3f * u) {
+                k.badge(c, r.left + pad + br, r.top + pad + br, br, t.icon, badgeFill, iconInk)
+                k.chevron(c, r.right - pad - 1.2f * u, r.top + pad + br, min(3.4f * u, br * 0.7f), 0, soft)
+            }
             val maxW = r.width() - pad * 2
             c.drawText(k.fit(t.title, tp, maxW, 0.78f), r.left + pad, r.bottom - pad - 6.8f * u, tp)
             c.drawText(k.fit(t.sub, sp, maxW, 0.86f), r.left + pad, r.bottom - pad - 0.9f * u, sp)
