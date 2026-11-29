@@ -55,7 +55,10 @@ class MainActivity : FragmentActivity(), Platform {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
 
-        setContent { LionFlowRoot(vm, this) }
+        setContent {
+            // While the app runs in Android Auto, the phone shows only a note (Android Auto's rules for driving).
+            if (no.lionflow.app.ui.rememberInCar()) no.lionflow.app.ui.InCarScreen() else LionFlowRoot(vm, this)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
