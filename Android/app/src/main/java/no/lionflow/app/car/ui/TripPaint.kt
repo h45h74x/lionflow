@@ -2,7 +2,10 @@ package no.lionflow.app.car.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Shader
 import android.graphics.Path
 import android.graphics.RectF
 import kotlin.math.max
@@ -71,7 +74,16 @@ class TripModel(
     val map: Bitmap? = null, val credit: String = "",
     /** How fast the car goes now (whole km/h or mph), when known. */
     val speed: Int? = null, val speedUnit: String = "km/h",
+    /** Zoomed in on the car (null: the whole route). */
+    val follow: Follow? = null,
 ) {
+    /**
+     * The map close around the car. [view] is the area of the map picture (its box is the picture's own pixels);
+     * [carX], [carY] where the car is in it; [heading] which way it drives (degrees from north); [tilt] for 3D,
+     * where the map is laid down in front of the car and turned so the way ahead points up.
+     */
+    class Follow(val view: MapView, val carX: Float, val carY: Float, val heading: Float, val tilt: Boolean)
+
     class Stop(val lat: Double, val lon: Double, val km: Double, val passed: Boolean, val next: Boolean, val pct: Double?, val about: Boolean)
     companion object {
         const val READY = 0
@@ -111,6 +123,35 @@ object TripPaint {
         if (route.width() < 10f * u) { route.left = map.left + 3f * u; route.right = map.right - 3f * u }
         if (route.height() < 10f * u) { route.top = map.top + 4f * u; route.bottom = max(route.top + 2f * u, panel.top - 3f * u) }
         return TripLayout(card, map, route, panel, !wide)
+    }
+
+    /**
+     * From the map picture's pixels to the screen, close around the car: in 2D north up with the car in the middle;
+     * in 3D turned so the way ahead points up and laid back, so what is ahead gets smaller towards the top.
+     */
+    fun followMatrix(box: RectF, f: TripModel.Follow): Matrix {
+        val mtx = Matrix()
+        mtx.setTranslate(-f.carX, -f.carY)
+        if (!f.tilt) { mtx.postTranslate(box.centerX(), box.centerY()); return mtx }
+        mtx.postRotate(-f.heading)
+        val (src, dst) = tiltQuad(box)
+        mtx.postConcat(Matrix().apply { setPolyToPoly(src, 0, dst, 0, 4) })
+        return mtx
+    }
+
+    /** The ground around the car (picture pixels, the car at 0,0) and where it lands on the screen in 3D. */
+    private fun tiltQuad(box: RectF): Pair<FloatArray, FloatArray> {
+        val w = box.width(); val h = box.height()
+        val a = w * 1.25f; val far = h * 2.6f; val near = h * 0.62f
+        val top = box.top + h * 0.04f; val bottom = box.bottom + h * 0.08f; val cx = box.centerX()
+        return floatArrayOf(-a, -far, a, -far, a, near, -a, near) to
+            floatArrayOf(cx - w * 0.62f, top, cx + w * 0.62f, top, cx + w * 1.25f, bottom, cx - w * 1.25f, bottom)
+    }
+
+    /** How far from the car (in picture pixels) the map picture must reach, so the screen stays covered as it turns. */
+    fun followReach(box: RectF, tilt: Boolean): Float {
+        val w = box.width().toDouble(); val h = box.height().toDouble()
+        return if (tilt) (Math.hypot(w * 1.25, h * 2.6) * 1.04).toFloat() else (Math.hypot(w / 2, h / 2) * 1.35).toFloat()
     }
 
     /** The map area that goes with [l] for a route: ask for a map picture of exactly this. */
@@ -299,6 +340,19 @@ object TripPaint {
     private fun map(c: Canvas, k: Kit, l: TripLayout, m: TripModel) {
         val u = k.u; val pal = k.pal
         val box = l.map
+        val n = min(m.lat.size, m.lon.size)
+        val f = m.follow
+        if (f != null) followMap(c, k, l, m, f) else overviewMap(c, k, l, m)
+        // The speed, in a round dial at the top left of the map.
+        val sr = min(10.6f * u, min(box.width(), box.height()) * 0.17f)
+        m.speed?.let { v -> speedDial(c, k, box.left + 2.4f * u + sr, box.top + 2.4f * u + sr, sr, v, m.speedUnit) }
+        bottomLine(c, k, l, m, m.at.coerceIn(0, n - 1), if (pal.dark) pal.accent else pal.accentInk)
+    }
+
+    /** The whole route fitted into the map. */
+    private fun overviewMap(c: Canvas, k: Kit, l: TripLayout, m: TripModel) {
+        val u = k.u; val pal = k.pal
+        val box = l.map
         val rad = 3.6f * u
         val view = view(l, m.lat, m.lon)
         val n = min(m.lat.size, m.lon.size)
@@ -383,10 +437,110 @@ object TripPaint {
             c.drawCircle(cx, cy, 1.8f * u, k.fill(pal.orange))
         }
 
-        // The speed, in a small round dial at the top left of the map.
-        m.speed?.let { v -> speedDial(c, k, box.left + 2.4f * u + 7.6f * u, box.top + 2.4f * u + 7.6f * u, 7.6f * u, v, m.speedUnit) }
+    }
 
-        // The line at the bottom: start → stops → end, with the car on it.
+    /**
+     * The map close around the car, as it drives: north up in 2D; in 3D laid back with the way ahead up. The route
+     * is drawn on the map (so it lies on the ground in 3D); the marks stand upright on top.
+     */
+    private fun followMap(c: Canvas, k: Kit, l: TripLayout, m: TripModel, f: TripModel.Follow) {
+        val u = k.u; val pal = k.pal
+        val box = l.map
+        val rad = 3.6f * u
+        val n = min(m.lat.size, m.lon.size)
+        val view = f.view
+        val mtx = followMatrix(box, f)
+        val at = m.at.coerceIn(0, n - 1)
+        val line = if (pal.dark) pal.accent else pal.accentInk
+
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(box, rad, rad, Path.Direction.CW) })
+        c.drawRect(box, k.fill(if (pal.dark) 0xFF0B0C0E.toInt() else 0xFFE3E6EA.toInt()))
+        c.save()
+        c.concat(mtx)
+        val pic = m.map
+        if (pic != null) c.drawBitmap(pic, null, view.box, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        else c.drawRect(view.box, k.fill(pal.card))
+        c.drawRect(view.box, k.fill(Kit.alpha(pal.bg, if (pal.dark) 0.16f else 0.08f)))
+        // The route near the car: every point inside the picture (with a little room), so bends stay sharp up close.
+        val margin = view.box.width() * 0.1f
+        val inside = RectF(view.box.left - margin, view.box.top - margin, view.box.right + margin, view.box.bottom + margin)
+        fun path(from: Int, to: Int): Path {
+            val p = Path()
+            var drawing = false
+            for (i in from..to) {
+                val x = view.x(m.lon[i]); val y = view.y(m.lat[i])
+                if (inside.contains(x, y)) { if (drawing) p.lineTo(x, y) else { p.moveTo(x, y); drawing = true } }
+                else if (drawing) { p.lineTo(x, y); drawing = false }
+            }
+            return p
+        }
+        val wide = if (f.tilt) 1.4f else 1f
+        if (at > 0) {
+            val driven = path(0, at)
+            c.drawPath(driven, k.stroke(Kit.alpha(pal.bg, 0.55f), 2.4f * u * wide))
+            c.drawPath(driven, k.stroke(pal.driven, 1.4f * u * wide))
+        }
+        if (at < n - 1) {
+            val ahead = path(at, n - 1)
+            c.drawPath(ahead, k.stroke(Kit.alpha(if (pal.dark) pal.bg else 0xFFFFFFFF.toInt(), 0.75f), 3f * u * wide))
+            c.drawPath(ahead, k.stroke(line, 1.6f * u * wide))
+        }
+        c.restore()
+        // In 3D, the far edge fades into the background, like the horizon.
+        if (f.tilt) {
+            val fadeH = box.height() * 0.26f
+            c.drawRect(RectF(box.left, box.top, box.right, box.top + fadeH), Paint().apply {
+                shader = LinearGradient(0f, box.top, 0f, box.top + fadeH, pal.bg, Kit.alpha(pal.bg, 0f), Shader.TileMode.CLAMP)
+            })
+        }
+        c.restore()
+
+        // Marks upright on the screen, where their place on the map ends up.
+        val pt = FloatArray(2)
+        fun onScreen(lat: Double, lon: Double): Pair<Float, Float>? {
+            pt[0] = view.x(lon); pt[1] = view.y(lat)
+            mtx.mapPoints(pt)
+            val x = pt[0]; val y = pt[1]
+            val keep = 2f * u
+            return if (x in box.left + keep..box.right - keep && y in box.top + box.height() * (if (f.tilt) 0.1f else 0f) + keep..l.panel.top - keep) x to y else null
+        }
+        for (s in m.stops) onScreen(s.lat, s.lon)?.let { (sx, sy) ->
+            k.bolt(c, sx, sy, 3f * u, if (s.passed) pal.driven else pal.accent, if (s.passed) pal.card else pal.onAccent)
+            val pct = s.pct
+            if (!s.passed && pct != null) {
+                val text = (if (s.about) "≈" else "") + "${pct.coerceIn(0.0, 100.0).roundToInt()}%"
+                if (s.next) k.pill(c, text, sx, sy - 6.8f * u, 3.3f, k.level(pct), pal.onAccent, null)
+                else k.pill(c, text, sx, sy - 6.8f * u, 3.3f, pal.card, pal.text, pal.line)
+            }
+        }
+        onScreen(m.lat[n - 1], m.lon[n - 1])?.let { (ex, ey) ->
+            c.drawCircle(ex, ey, 2.9f * u, k.fill(pal.bg))
+            c.drawCircle(ex, ey, 2.4f * u, k.fill(pal.text))
+            c.drawCircle(ex, ey, 1f * u, k.fill(pal.bg))
+        }
+
+        // The car: an arrow the way it drives (up in 3D, where the map turns instead).
+        pt[0] = f.carX; pt[1] = f.carY
+        mtx.mapPoints(pt)
+        val cx = pt[0]; val cy = pt[1]
+        val r = 3.8f * u
+        c.drawCircle(cx, cy, r * 1.9f, k.fill(Kit.alpha(pal.orange, 0.22f)))
+        c.save()
+        c.rotate(if (f.tilt) 0f else f.heading, cx, cy)
+        val arrow = Path().apply {
+            moveTo(cx, cy - r * 1.25f); lineTo(cx + r, cy + r); lineTo(cx, cy + r * 0.45f); lineTo(cx - r, cy + r); close()
+        }
+        c.drawPath(arrow, k.fill(0xFFFFFFFF.toInt()))
+        c.drawPath(arrow, k.stroke(pal.orange, 0.7f * u))
+        c.restore()
+        if (pic == null) c.drawRoundRect(RectF(box.left + 0.5f, box.top + 0.5f, box.right - 0.5f, box.bottom - 0.5f), rad, rad, k.stroke(pal.line, max(1f, 0.18f * u)))
+    }
+
+    /** The line at the bottom: start → stops → end, with the car on it. */
+    private fun bottomLine(c: Canvas, k: Kit, l: TripLayout, m: TripModel, at: Int, line: Int) {
+        val u = k.u; val pal = k.pal
+        val pic = m.map
         val panel = l.panel
         c.drawRoundRect(panel, 3f * u, 3f * u, k.fill(Kit.alpha(pal.card, 0.94f)))
         c.drawRoundRect(panel, 3f * u, 3f * u, k.stroke(pal.line, max(1f, 0.18f * u)))

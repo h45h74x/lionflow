@@ -15,7 +15,11 @@ class HomeModel(
     val gauge: Gauge?,
     val waiting: String,
     val tiles: List<Tile>,
+    /** The speed in a dial as big as the battery's (null: not shown). */
+    val speed: Speed? = null,
 ) {
+    /** [value] in whole km/h or mph (null: not known yet); the dial fills up to [top]. */
+    class Speed(val value: Int?, val unit: String, val top: Float)
     class Gauge(
         /** Battery (or fuel) level, 0–100. */
         val pct: Double?,
@@ -39,31 +43,69 @@ object HomePaint {
         if (body.width() < 20f * u || body.height() < 20f * u) return
         val gap = 2.2f * u
         val wide = body.width() >= body.height() * 1.2f
-        val gauge: RectF; val grid: RectF
+        val sp = m.speed
+        val gauge: RectF; val grid: RectF; var dial: RectF? = null
         if (wide) {
-            val gw = (body.width() * 0.28f).coerceIn(42f * u, 64f * u)
+            // With the speed: battery on the left, speed on the right, the same size, and the tiles between them.
+            val gw = if (sp != null) (body.width() * 0.25f).coerceIn(40f * u, 60f * u) else (body.width() * 0.28f).coerceIn(42f * u, 64f * u)
             gauge = RectF(body.left, body.top, body.left + gw, body.bottom)
-            grid = RectF(gauge.right + gap, body.top, body.right, body.bottom)
+            if (sp != null) dial = RectF(body.right - gw, body.top, body.right, body.bottom)
+            grid = RectF(gauge.right + gap, body.top, (dial?.left ?: (body.right + gap)) - gap, body.bottom)
         } else {
+            // Tall screen: battery and speed side by side at the top, the same size.
             val gh = (body.height() * 0.30f).coerceIn(34f * u, 52f * u)
-            gauge = RectF(body.left, body.top, body.right, body.top + gh)
+            if (sp != null) {
+                val half = (body.width() - gap) / 2f
+                gauge = RectF(body.left, body.top, body.left + half, body.top + gh)
+                dial = RectF(gauge.right + gap, body.top, body.right, body.top + gh)
+            } else gauge = RectF(body.left, body.top, body.right, body.top + gh)
             grid = RectF(body.left, gauge.bottom + gap, body.right, body.bottom)
         }
-        drawGauge(c, k, gauge, m, pressed == GAUGE)
+        val ringR = drawGauge(c, k, gauge, m, pressed == GAUGE)
         hits += Hit(gauge, GAUGE)
+        if (sp != null) dial?.let { drawSpeed(c, k, it, sp, ringR) }
         drawTiles(c, k, grid, m.tiles, pressed, hits)
     }
 
-    private fun drawGauge(c: Canvas, k: Kit, r: RectF, m: HomeModel, pressed: Boolean) {
+    /** The battery's ring radius on a card like [r] (the speed dial uses the same, so both are as big). */
+    private fun ringRadius(k: Kit, r: RectF): Float {
+        val u = k.u; val pad = 3.4f * u
+        val beside = r.width() > r.height() * 1.45f
+        return if (beside) min(r.height() * 0.5f - pad - 1.2f * u, r.width() * 0.2f) else min(r.width() * 0.5f - pad - 1.6f * u, r.height() * 0.27f)
+    }
+
+    /** The speed: a dial open at the bottom like a speedometer, the number large in it and the unit under it. */
+    private fun drawSpeed(c: Canvas, k: Kit, r: RectF, sp: HomeModel.Speed, batteryR: Float?) {
+        val u = k.u; val pal = k.pal
+        k.card(c, r, 3.6f * u)
+        // As big as the battery's ring when there is room; the card may be narrower when the battery's lines sit beside it.
+        val ringR = min(batteryR ?: ringRadius(k, r), min(r.width(), r.height()) * 0.5f - 3.4f * u)
+        if (ringR < 4f * u) return
+        val cx = r.centerX(); val cy = r.centerY() + ringR * 0.06f
+        val sw = ringR * 0.17f
+        val oval = RectF(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
+        c.drawArc(oval, 135f, 270f, false, k.stroke(pal.raised, sw))
+        val v = sp.value
+        val sweep = 270f * ((v ?: 0) / sp.top).coerceIn(0f, 1f)
+        if (sweep > 0.5f) c.drawArc(oval, 135f, sweep, false, k.stroke(pal.accentInk, sw))
+        val num = v?.toString() ?: "–"
+        val np = k.text(0f, pal.text, Kit.bold, Paint.Align.CENTER).apply { textSize = ringR * (if ((v ?: 0) >= 100) 0.66f else 0.74f) }
+        c.drawText(num, cx, cy + ringR * 0.16f, np)
+        val up = k.text(0f, pal.muted, Kit.medium, Paint.Align.CENTER).apply { textSize = ringR * 0.25f }
+        c.drawText(sp.unit, cx, cy + ringR * 0.56f, up)
+    }
+
+    /** Draws the battery card; returns the ring's radius (null while waiting). */
+    private fun drawGauge(c: Canvas, k: Kit, r: RectF, m: HomeModel, pressed: Boolean): Float? {
         val u = k.u; val pal = k.pal
         k.card(c, r, 3.6f * u, pressed = pressed)
         val g = m.gauge
-        if (g == null) { k.message(c, r, m.waiting); return }
+        if (g == null) { k.message(c, r, m.waiting); return null }
         val pad = 3.4f * u
         val step = 6.6f * u; val ic = 4.6f * u
         // The ring beside the lines on a low, wide card; above them otherwise.
         val beside = r.width() > r.height() * 1.45f
-        val ringR = if (beside) min(r.height() * 0.5f - pad - 1.2f * u, r.width() * 0.2f) else min(r.width() * 0.5f - pad - 1.6f * u, r.height() * 0.27f)
+        val ringR = ringRadius(k, r)
         val sw = ringR * 0.17f
         val ringBox = ringR * 2f + sw
         val lines = if (beside) g.lines else g.lines.take((((r.height() - pad * 2f - ringBox - 3f * u) / step).toInt()).coerceAtLeast(0))
@@ -111,6 +153,7 @@ object HomePaint {
             c.drawText(k.fit(ln.text, lp, right - tx, 0.8f), tx, k.mid(lp, y), lp)
             y += step
         }
+        return ringR
     }
 
     private fun drawTiles(c: Canvas, k: Kit, grid: RectF, tiles: List<HomeModel.Tile>, pressed: String?, hits: MutableList<Hit>) {

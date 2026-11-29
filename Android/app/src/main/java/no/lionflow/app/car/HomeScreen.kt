@@ -71,7 +71,9 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                 launch { while (true) { delay(10_000L); CarHub.refresh(carContext, force = true); CarHub.askCar(carContext) } }   // fresh numbers while it shows
                 launch { CarHub.live.collect { redraw() } }   // battery and range straight from the car
                 // The speed is read again every 5 seconds (that also keeps "reported … ago" right).
-                launch { while (true) { ui.guard.update(); redraw(); delay(5_000L) } }
+                // The speed dial follows live, as on the trip screen.
+                launch { while (true) { ui.guard.update(); redraw(); delay(1_000L) } }
+                launch { ui.guard.speed.collect { redraw() } }
             }
         }
     }
@@ -154,7 +156,13 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val arranged = tiles.sortedBy { no.lionflow.app.data.HomeLayout.rank(no.lionflow.app.data.HomeLayout.CAR, s.carOrder, it.key) }.toMutableList()
         if (several) arranged += HomeModel.Tile("switch", tr("Switch car"), s.carName, R.drawable.ic_car_switch)
 
-        return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged)
+        // The speed in its own dial, as big as the battery (unless turned off under Home screens → Android Auto).
+        val miles = s.distanceUnit == "mi"
+        val speed = if ("speed" in no.lionflow.app.data.HomeLayout.hidden(s.carHidden)) null else HomeModel.Speed(
+            (ui.guard.speed.value ?: 0f.takeIf { ui.guard.parked.value })?.let { v -> (v * (if (miles) 2.23694f else 3.6f)).roundToInt() },
+            if (miles) "mph" else "km/h", if (miles) 80f else 130f,
+        )
+        return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed)
     }
 
     private fun gauge(st: VehicleStatus, s: no.lionflow.app.data.AppSettings): HomeModel.Gauge {
@@ -174,12 +182,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             operator fun plusAssign(l: HomeModel.Line) { tagged += rank(id, anchor) to l }
         }
         // How fast the car is going right now, from the car itself (else the phone's GPS). First, so it is never cut off.
-        lines.id = "speed"
-        if ("speed" !in hidden) (ui.guard.speed.value ?: 0f.takeIf { ui.guard.parked.value })?.let { v ->
-            val miles = s.distanceUnit == "mi"
-            val shown = (v * (if (miles) 2.23694f else 3.6f)).roundToInt()
-            lines += HomeModel.Line(R.drawable.ic_car_gauge, "$shown ${if (miles) "mph" else "km/h"}", Tone.TEXT)
-        }
+        // (The speed has its own dial beside the tiles.)
         val doors = HomeModel.Line(R.drawable.ic_car_lock, CarHub.doorsLine(st), if (st.openDoors.isNotEmpty() || st.locked == false) Tone.WARN else Tone.TEXT)
         val showDoors = "doors" !in hidden
         val showCharging = "charging" !in hidden

@@ -57,6 +57,7 @@ fun RouteMap(points: List<Triple<Double, Double, Long>>, modifier: Modifier = Mo
                 m.uiSettings.isCompassEnabled = false
                 val url = if (dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/positron"
                 m.setStyle(Style.Builder().fromUri(url)) { st ->
+                    no.lionflow.app.ui.map.MapLook.apply(st, dark)
                     st.addSource(GeoJsonSource("route-src", line))
                     st.addLayer(LineLayer("route", "route-src").withProperties(
                         PropertyFactory.lineColor("#2F7CF6"), PropertyFactory.lineWidth(5f),

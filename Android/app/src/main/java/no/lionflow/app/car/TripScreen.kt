@@ -83,7 +83,11 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
                         val key = Triple(planner.busy, planner.plan, planner.error)
                         val waiting = planner.plan == null && planner.error == null
                         if (waiting) phase = (phase + 0.07f) % 1f
-                        if (key != seen || waiting) { seen = key; redraw() }
+                        if (key != seen || waiting) {
+                            // The plan has come: the zoom and 3D buttons go on the map.
+                            if (key != seen && planner.plan != null) invalidate()
+                            seen = key; redraw()
+                        }
                         delay(if (waiting) 90L else 300L)
                     }
                 }
@@ -93,15 +97,111 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
 
     override fun shown() { if (mapKey != null && mapPic == null && mapJob == null) startMap() }
 
-    override fun buttons() = listOf(Btn(R.drawable.ic_car_refresh) {
-        if (planner != null && planner.plan == null && planner.error != null) planner.go()
-        else {
-            savedId?.let { SavedRoutes.resetProgress(carContext, it) }
-            CarHub.refresh(carContext, force = true)
+    override fun buttons(): List<Btn> {
+        val refresh = Btn(R.drawable.ic_car_refresh) {
+            if (planner != null && planner.plan == null && planner.error != null) planner.go()
+            else {
+                savedId?.let { SavedRoutes.resetProgress(carContext, it) }
+                CarHub.refresh(carContext, force = true)
+            }
         }
-    })
+        // A trip planned here: its choices (route, round trip, battery levels) and saving it, as on the phone.
+        val p = planner
+        return if (p != null && p.plan != null) listOf(Btn(R.drawable.ic_car_tune) { screenManager.push(TripOptionsScreen(carContext, p)) }, refresh) else listOf(refresh)
+    }
 
     override fun tapped(key: String) { if (key == TripPaint.RETRY) planner?.go() }
+
+    // ---------------- zoom and 3D ----------------
+
+    /** 0: the whole route; 1–4: closer and closer around the car, following it. */
+    private var zoom = 0
+    private var tilt = false
+    /** How far from the car to the top and bottom edge of the map, in metres, at each zoom. */
+    private val reach = doubleArrayOf(0.0, 9000.0, 3000.0, 1000.0, 350.0)
+
+    override fun mapButtons(): List<Btn> {
+        if (route() == null) return emptyList()
+        return listOf(
+            Btn(R.drawable.ic_car_plus) { if (zoom < reach.size - 1) { zoom++; mapChanged() } },
+            Btn(R.drawable.ic_car_minus) { if (zoom > 0) { zoom--; if (zoom == 0) tilt = false; mapChanged() } },
+            // 3D follows the car close up; back to 2D keeps the zoom.
+            Btn(if (tilt) R.drawable.ic_car_2d else R.drawable.ic_car_3d) { tilt = !tilt; if (tilt && zoom == 0) zoom = 2; mapChanged() },
+        )
+    }
+
+    private fun mapChanged() { mapKey = null; followPic = null; invalidate(); redraw() }
+
+    /** Which way the car drives: the GPS heading while it moves, else along the route ahead. */
+    private var heading = 0f
+
+    private fun bearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+        val p1 = Math.toRadians(lat1); val p2 = Math.toRadians(lat2); val dl = Math.toRadians(lon2 - lon1)
+        val y = Math.sin(dl) * Math.cos(p2); val x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)
+        return ((Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0).toFloat()
+    }
+
+    private fun updateHeading(r: SavedRoutes.Saved, at: Int, fix: android.location.Location?) {
+        val target = if (fix != null && fix.hasBearing() && fix.speed > 2f) fix.bearing else {
+            // Along the route: towards a point some 60 m ahead.
+            val n = minOf(r.lat.size, r.lon.size)
+            var j = at + 1
+            while (j < n - 1 && no.lionflow.app.model.ChargeLog.distanceM(r.lat[at], r.lon[at], r.lat[j], r.lon[j]) < 60.0) j++
+            if (j < n) bearing(r.lat[at], r.lon[at], r.lat[j], r.lon[j]) else heading
+        }
+        // Turned a part of the way each time, so the map doesn't jump.
+        var d = ((target - heading + 540f) % 360f) - 180f
+        if (kotlin.math.abs(d) < 2f) d = 0f
+        heading = (heading + d * 0.5f + 360f) % 360f
+    }
+
+    /** The map picture close around the car, with the area it shows. */
+    private var followPic: Bitmap? = null
+    private var followView: MapView? = null
+    private var followJob: kotlinx.coroutines.Job? = null
+    private var followFor: String? = null
+
+    /** The area around [lat], [lon] for a picture reaching [r] picture pixels from it, at the zoom now, for [map]. */
+    private fun followArea(lat: Double, lon: Double, r: Float, map: android.graphics.RectF): MapView {
+        // Picture pixels per mercator unit: [reach] metres from the car to the top edge of the map.
+        val metresPerUnit = 40_075_016.7 * Math.cos(Math.toRadians(lat))
+        val perUnit = (map.height() / 2.0) / (reach[zoom] / metresPerUnit)
+        val span = 2.0 * r / perUnit
+        val cx = MapView.mx(lon); val cy = MapView.my(lat)
+        return MapView(android.graphics.RectF(0f, 0f, 2f * r, 2f * r), MapView.lon(cx - span / 2), MapView.lon(cx + span / 2), MapView.lat(cy - span / 2), MapView.lat(cy + span / 2))
+    }
+
+    /** The view close around the car, and a new map picture when the car has come far from the middle of the last one. */
+    private fun follow(r: SavedRoutes.Saved, lat: Double, lon: Double, k: Kit): TripModel.Follow {
+        val map = TripPaint.layout(k).map
+        val reachPx = TripPaint.followReach(map, tilt)
+        val key = "$zoom:$tilt:${map.width().toInt()}x${map.height().toInt()}:${k.pal.dark}"
+        var v = followView
+        if (v == null || followFor != key) { v = followArea(lat, lon, reachPx, map); followView = v; followFor = key; followPic = null; fetchFollow(v, k.pal.dark, key) }
+        else {
+            // Moved a quarter of the way to the edge: a picture around where the car is now.
+            val dx = v.x(lon) - v.box.centerX(); val dy = v.y(lat) - v.box.centerY()
+            if (Math.hypot(dx.toDouble(), dy.toDouble()) > reachPx * 0.25 && followJob == null) fetchFollow(followArea(lat, lon, reachPx, map), k.pal.dark, key)
+        }
+        val shown = followView ?: v
+        return TripModel.Follow(shown, shown.x(lon), shown.y(lat), heading, tilt)
+    }
+
+    private fun fetchFollow(v: MapView, dark: Boolean, key: String) {
+        if (!showing) return
+        followJob?.cancel()
+        val app = carContext.applicationContext
+        // A big picture is fetched a bit less sharp: it is turned and laid back anyway.
+        val scale = maxOf(1f, v.box.width() / 1400f)
+        followJob = lifecycleScope.launch {
+            val pic = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CarMap.picture(app, v, dark, scale) } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Throwable) { ui.log("follow map", e); null }
+            followJob = null
+            if (followFor != key) return@launch
+            if (pic != null) { followPic = pic; followView = v; redraw() }
+        }
+    }
 
     private fun clock(ms: Long): String = java.text.SimpleDateFormat(TimeFmt.pattern("HH:mm"), L10n.locale).format(java.util.Date(ms))
 
@@ -153,6 +253,9 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             else -> { note = null; noteTone = Tone.MUTED }
         }
 
+        updateHeading(r, live.at, fix)
+        val follow = if (zoom > 0 && lat != null && lon != null) follow(r, lat, lon, k) else null
+
         val stops = r.stops.map { sp ->
             val passed = sp.idx <= live.at
             val isNext = sp === next
@@ -186,7 +289,8 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             stops = stops, endPct = live.pctAtEnd,
             // A round trip ends where it started: no name at the end of the line then.
             destName = if (r.name.trimEnd().endsWith("⇄")) "" else r.name.substringAfterLast("→ ").trim(), totalLabel = fmtDistance(r.totalKm, s),
-            map = mapPic, credit = CarMap.CREDIT,
+            map = if (follow != null) followPic else mapPic, credit = CarMap.CREDIT,
+            follow = follow,
         )
     }
 

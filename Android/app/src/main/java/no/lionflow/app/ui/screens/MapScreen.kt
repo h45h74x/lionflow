@@ -165,7 +165,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 val center = ui.myLat?.let { LatLng(it, ui.myLon ?: 0.0) } ?: ui.status?.lat?.let { LatLng(it, ui.status?.lon ?: 0.0) } ?: LatLng(59.91, 10.75)
                 m.cameraPosition = CameraPosition.Builder().target(center).zoom(13.0).build()
             }
-            m.setStyle(Style.Builder().fromUri(styleUrl)) { st -> styleLoaded = st }
+            m.setStyle(Style.Builder().fromUri(styleUrl)) { st -> no.lionflow.app.ui.map.MapLook.apply(st, styleUrl == STYLE_DARK); styleLoaded = st }
         }
     }
     LaunchedEffect(Unit) {
@@ -592,7 +592,7 @@ private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui
             val layer = FillExtrusionLayer("lf-3d", sourceId).apply {
                 sourceLayer = "building"
                 setProperties(
-                    PropertyFactory.fillExtrusionColor(android.graphics.Color.parseColor(if (dark) "#2A2E35" else "#D7DBE0")),
+                    PropertyFactory.fillExtrusionColor(android.graphics.Color.parseColor(if (dark) "#353A43" else "#D7DBE0")),
                     PropertyFactory.fillExtrusionHeight(Expression.coalesce(Expression.get("render_height"), Expression.literal(8))),
                     PropertyFactory.fillExtrusionBase(Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0))),
                     PropertyFactory.fillExtrusionOpacity(0.85f),

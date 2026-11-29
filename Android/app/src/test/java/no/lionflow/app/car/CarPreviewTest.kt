@@ -22,6 +22,7 @@ import no.lionflow.app.car.ui.ListPaint
 import no.lionflow.app.car.ui.Palette
 import no.lionflow.app.car.ui.Stage
 import no.lionflow.app.car.ui.Tone
+import no.lionflow.app.car.ui.MapView
 import no.lionflow.app.car.ui.TripModel
 import no.lionflow.app.car.ui.TripPaint
 import org.junit.Assert.assertEquals
@@ -131,6 +132,7 @@ class CarPreviewTest {
             "E-5008", if (nb) "Bilen rapporterte 4 min siden" else "Car reported 4 min ago", Tone.MUTED,
             if (loading) null else HomeModel.Gauge(if (charging) 64.0 else 79.0, "312 km", lines),
             if (nb) "Henter bilens status…" else "Getting the car's status…", all.take(tiles),
+            speed = HomeModel.Speed(if (loading) null else 87, "km/h", 130f),
         )
     }
 
@@ -237,6 +239,24 @@ class CarPreviewTest {
         )
     }
 
+    /** The trip close around the car, in 2D or 3D, on [map] standing for the map picture. */
+    private fun followTrip(nb: Boolean, tilt: Boolean, dark: Boolean): TripModel {
+        val base = trip(nb, 150)
+        val (la, lo, _) = road()
+        val pic = fakeMap(1400, 1400, dark)
+        // A small area round the car, like the closest zoom levels.
+        val cLat = la[150]; val cLon = lo[150]
+        val view = MapView(RectF(0f, 0f, 1400f, 1400f), cLon - 0.04, cLon + 0.04, cLat + 0.02, cLat - 0.02)
+        return TripModel(
+            base.title, base.status, base.statusTone, base.state, big = base.big, bigUnit = base.bigUnit, eta = base.eta,
+            nowPct = base.nowPct, nowLabel = base.nowLabel, thenPct = base.thenPct, thenLabel = base.thenLabel,
+            stopTitle = base.stopTitle, stopSub = base.stopSub, stopLive = base.stopLive,
+            lat = base.lat, lon = base.lon, km = base.km, at = base.at, showCar = true, stops = base.stops, destName = base.destName,
+            totalLabel = base.totalLabel, map = pic, credit = base.credit, speed = 87,
+            follow = TripModel.Follow(view, view.x(cLon), view.y(cLat), 35f, tilt),
+        )
+    }
+
     /** Something map-like to draw the route on (the real map comes from the network in the car). */
     private fun fakeMap(w: Int, h: Int, dark: Boolean): Bitmap {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -277,6 +297,9 @@ class CarPreviewTest {
         }
         assertTrue("one-button opener: open / close and cancel", listOf("toggle", "cancel").all { key -> one.any { it.key == key } })
         val split = scenes[1]; val full = scenes[0]; val hd = scenes[2]
+        shot("trip-follow-2d-wide-split", split, Palette.DARK, 3) { c, k, h -> TripPaint.draw(c, k, followTrip(false, false, true), null, h) }
+        shot("trip-follow-3d-wide-split", split, Palette.DARK, 3) { c, k, h -> TripPaint.draw(c, k, followTrip(false, true, true), null, h) }
+        shot("trip-follow-3d-light-full", full, Palette.LIGHT, 3) { c, k, h -> TripPaint.draw(c, k, followTrip(true, true, false), null, h) }
         shot("home-wide-split-light", split, Palette.LIGHT, 4) { c, k, h -> HomePaint.draw(c, k, home(false, charging = true), "chargers", h) }
         shot("home-wide-full-light", full, Palette.LIGHT, 3) { c, k, h -> HomePaint.draw(c, k, home(false, 5), null, h) }
         shot("home-wide-split-5", split, Palette.DARK, 2) { c, k, h -> HomePaint.draw(c, k, home(true, 5, charging = true), null, h) }

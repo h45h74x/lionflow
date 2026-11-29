@@ -120,6 +120,9 @@ internal abstract class DrawnScreen(ctx: CarContext, protected val ui: CarUi) : 
     init { lifecycle.addObserver(this) }
 
     protected abstract fun buttons(): List<Btn>
+
+    /** Buttons over the map, at the side (zoom, 3D), for screens that show one. At most four. */
+    protected open fun mapButtons(): List<Btn> = emptyList()
     protected abstract fun draw(c: Canvas, k: Kit, pressed: String?, hits: MutableList<Hit>)
     protected abstract fun tapped(key: String)
 
@@ -195,7 +198,18 @@ internal abstract class DrawnScreen(ctx: CarContext, protected val ui: CarUi) : 
             strip.addAction(a.build())
         }
         val t = NavigationTemplate.Builder().setActionStrip(strip.build())
-        if (full && swipes) t.setMapActionStrip(ActionStrip.Builder().addAction(Action.PAN).build())
+        val onMap = if (full) try { mapButtons().take(4) } catch (e: Exception) { ui.log("map buttons of ${javaClass.simpleName}", e); emptyList() } else emptyList()
+        if (onMap.isNotEmpty()) {
+            val m = ActionStrip.Builder()
+            for (b in onMap) {
+                val a = Action.Builder().setIcon(b.custom ?: carContext.icon(if (b.icon != 0) b.icon else R.drawable.ic_car_refresh, b.tint ?: if (light) ink else null))
+                if (light) a.setBackgroundColor(CarColor.createCustom(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt()))
+                a.setOnClickListener { ui.safe("map button") { b.run() } }
+                a.setFlags(Action.FLAG_IS_PERSISTENT)
+                m.addAction(a.build())
+            }
+            t.setMapActionStrip(m.build())
+        } else if (full && swipes) t.setMapActionStrip(ActionStrip.Builder().addAction(Action.PAN).build())
         return t.build()
     }
 }
