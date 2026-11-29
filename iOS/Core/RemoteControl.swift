@@ -96,6 +96,8 @@ final class RemoteControl: @unchecked Sendable {
     private var wakeWaiters: [String: () -> Void] = [:]
     private var finals: [String: (CommandResult) -> Void] = [:]
     private var services: [String: String] = [:]
+    /** Requests that stop pre-heating, by correlation id. */
+    private var stopping: Set<String> = []
     private var reasons: [String: String] = [:]
     private var peugeotReasons: [String: String] = [:]
     private var wakeIds: Set<String> = []
@@ -260,12 +262,23 @@ final class RemoteControl: @unchecked Sendable {
             return
         }
         let reason = data.optString("reason")
-        let finalCode = (code == "400" && reason.contains("no.matching.service.key")) ? "not_compatible" : code
+        var finalCode = (code == "400" && reason.contains("no.matching.service.key")) ? "not_compatible" : code
         if finalCode != "0" && finalCode != "1" {
             let service = locked { services[id] }
             if let d = Self.describeRespData(service, data.optJSONObject("resp_data")) { locked { reasons[id] = d } }
             let own = reason.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
             if !own.allSatisfy({ $0.isWhitespace }) { locked { peugeotReasons[id] = own } }
+            // Asked to stop pre-heating that isn't running: it is off, which is what was wanted.
+            let alreadyOff: Bool = locked {
+                guard reasons[id] == "Pre-heating wasn't running", stopping.remove(id) != nil else { return false }
+                reasons[id] = nil
+                peugeotReasons[id] = nil
+                return true
+            }
+            if alreadyOff {
+                addLog("stop pre-heating: the car says it wasn't running")
+                finalCode = "0"
+            }
         }
         if let w = locked({ pending[id] }), !w.isCompleted {
             w.complete(finalCode)
@@ -376,6 +389,7 @@ final class RemoteControl: @unchecked Sendable {
                     self.progress[id] = tracker.onProgress
                     self.finals[id] = tracker.onFinal
                     self.services[id] = service
+                    if service == "/ThermalPrecond" && params.optString("asap") == "deactivate" { self.stopping.insert(id) }
                 }
             }
             locked { lastWake = nowMillis() }     // any command wakes the car too
@@ -563,6 +577,29 @@ final class RemoteControl: @unchecked Sendable {
 
     func preconditioning(_ on: Bool, _ programs: JSONObject, _ t: Tracker = Tracker()) async -> CommandResult {
         await send("/ThermalPrecond", JSONObject().put("asap", on ? "activate" : "deactivate").put("programs", programs), t)
+    }
+
+    /// After "stop pre-heating": checks that the car has stopped. Some cars (seen on an E-5008) now and then take the
+    /// stop but keep pre-heating; then it is sent once more. False when the car still reports pre-heating after that.
+    func confirmPreconditioningStopped(sentAt: Int64, programs: @escaping @Sendable () async -> JSONObject) async -> Bool {
+        for round in 0...1 {
+            try? await Task.sleep(nanoseconds: 80_000_000_000)
+            guard let v = try? await api.currentVehicle() else { return true }
+            guard let st = try? await api.readStatus(v) else { return true }
+            if !st.preconditioningOn { return true }
+            let fresh = (st.updatedAtMillis ?? 0) > sentAt + 15_000
+            if round == 0 {
+                addLog("stop pre-heating: the car still reports pre-heating (\(fresh ? "new" : "older") report), sending stop again")
+                if case .failed(let why) = await preconditioning(false, await programs()) {
+                    addLog("stop pre-heating again failed: \(why)")
+                    return false
+                }
+            } else {
+                addLog("stop pre-heating: still on after a second stop (\(fresh ? "new" : "older") report)")
+                return !fresh
+            }
+        }
+        return true
     }
 
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */

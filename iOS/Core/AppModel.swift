@@ -1110,7 +1110,22 @@ final class AppModel: ObservableObject {
             return s
         }) { p in
             guard let st = self.ui.status else { return .failed("No status yet") }
-            return await self.remote.preconditioning(on, st.programsJson(), p)
+            let sentAt = nowMillis()
+            let r = await self.remote.preconditioning(on, st.programsJson(), p)
+            // Make sure it really stopped; sent once more if the car keeps going.
+            var failed = false
+            if case .failed = r { failed = true }
+            if !on, !failed {
+                Task { @MainActor in
+                    let stopped = await self.remote.confirmPreconditioningStopped(sentAt: sentAt) { @MainActor in (self.ui.status ?? st).programsJson() }
+                    if !stopped {
+                        self.holdPrecond = nil
+                        self.toast(tr("The car still reports pre-heating. Try again, or stop it in the car."))
+                    }
+                    self.refresh()
+                }
+            }
+            return r
         }
     }
 
