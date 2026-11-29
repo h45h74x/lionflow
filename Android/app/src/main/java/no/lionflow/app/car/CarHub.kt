@@ -184,7 +184,15 @@ object CarHub {
     }
 
     fun preheat(ctx: Context, on: Boolean) = command(ctx, if (on) "Pre-heating" else "Stop pre-heating") { rc, st, t ->
-        rc.preconditioning(on, st?.programsJson() ?: JSONObject(), t)
+        val sentAt = System.currentTimeMillis()
+        val r = rc.preconditioning(on, st?.programsJson() ?: JSONObject(), t)
+        // Make sure it really stopped; sent once more if the car keeps going.
+        if (!on && r !is CommandResult.Failed) scope.launch {
+            if (!rc.confirmPreconditioningStopped(sentAt) { status.value?.programsJson() ?: st?.programsJson() ?: JSONObject() })
+                say(no.lionflow.app.ui.l10n.tr("The car still reports pre-heating. Try again, or stop it in the car."))
+            refresh(ctx, force = true)
+        }
+        r
     }
 
     fun charge(ctx: Context, start: Boolean) = command(ctx, if (start) "Charge now" else "Stop charging") { rc, st, t ->

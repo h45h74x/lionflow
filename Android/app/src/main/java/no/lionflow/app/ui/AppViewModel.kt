@@ -829,7 +829,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun preconditioningSend(on: Boolean) = runCommand(if (on) "Pre-heating" else "Stop pre-heating", { holdPrecond = on to System.currentTimeMillis() + 300_000; it.copy(preconditioningOn = on) }) { p ->
         val st = _ui.value.status ?: return@runCommand CommandResult.Failed("No status yet")
-        remote.preconditioning(on, st.programsJson(), p)
+        val sentAt = System.currentTimeMillis()
+        val r = remote.preconditioning(on, st.programsJson(), p)
+        // Make sure it really stopped; sent once more if the car keeps going.
+        if (!on && r !is CommandResult.Failed) viewModelScope.launch {
+            val stopped = remote.confirmPreconditioningStopped(sentAt) { (_ui.value.status ?: st).programsJson() }
+            if (!stopped) {
+                holdPrecond = null
+                toast(no.lionflow.app.ui.l10n.L10n.tr("The car still reports pre-heating. Try again, or stop it in the car."))
+            }
+            refresh()
+        }
+        r
     }
 
     /** Saves pre-heating schedules to the car (its 4 program slots), keeping pre-heating on/off as it is. */

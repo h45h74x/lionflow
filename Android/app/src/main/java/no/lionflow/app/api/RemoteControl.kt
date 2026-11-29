@@ -182,10 +182,15 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     return
                 }
                 val reason = data.optString("reason")
-                val finalCode = if (code == "400" && reason.contains("no.matching.service.key")) "not_compatible" else code
+                var finalCode = if (code == "400" && reason.contains("no.matching.service.key")) "not_compatible" else code
                 if (finalCode != "0" && finalCode != "1") {
                     describeRespData(services[id], data.optJSONObject("resp_data"))?.let { reasons[id] = it }
                     reason.trim('[', ']').ifBlank { null }?.let { peugeotReasons[id] = it }
+                    // Asked to stop pre-heating that isn't running: it is off, which is what was wanted.
+                    if (reasons[id] == "Pre-heating wasn't running" && stopping.remove(id)) {
+                        addLog("stop pre-heating: the car says it wasn't running")
+                        reasons.remove(id); peugeotReasons.remove(id); finalCode = "0"
+                    }
                 }
                 val w = pending[id]
                 if (w != null && !w.isCompleted) w.complete(finalCode)
@@ -259,6 +264,9 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
 
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
 
+    /** Requests that stop pre-heating, by correlation id. */
+    private val stopping: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+
     private suspend fun send(service: String, params: JSONObject, tracker: Tracker, retried: Boolean = false): CommandResult = lock.withLock {
         try {
             if (client?.isConnected != true || retried) tracker.onProgress("Connecting…")
@@ -282,6 +290,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     progress[id] = tracker.onProgress
                     finals[id] = tracker.onFinal
                     services[id] = service
+                    if (service == "/ThermalPrecond" && params.optString("asap") == "deactivate") stopping += id
                 }
                 lastWake = System.currentTimeMillis() // any command wakes the car too
                 tracker.onProgress("Sent — waiting for the car…")
@@ -424,6 +433,29 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
 
     suspend fun preconditioning(on: Boolean, programs: JSONObject, t: Tracker = Tracker()) =
         send("/ThermalPrecond", JSONObject().put("asap", if (on) "activate" else "deactivate").put("programs", programs), t)
+
+    /**
+     * After "stop pre-heating": checks that the car has stopped. Some cars (seen on an E-5008) now and then take the
+     * stop but keep pre-heating; then it is sent once more. False when the car still reports pre-heating after that.
+     */
+    suspend fun confirmPreconditioningStopped(sentAt: Long, programs: () -> JSONObject): Boolean {
+        for (round in 0..1) {
+            delay(80_000)
+            val v = try { api.currentVehicle() } catch (_: Exception) { null } ?: return true
+            val st = try { api.readStatus(v) } catch (_: Exception) { return true }
+            if (!st.preconditioningOn) return true
+            val fresh = (st.updatedAtMillis ?: 0L) > sentAt + 15_000L
+            if (round == 0) {
+                addLog("stop pre-heating: the car still reports pre-heating (${if (fresh) "new" else "older"} report), sending stop again")
+                val r = preconditioning(false, programs())
+                if (r is CommandResult.Failed) { addLog("stop pre-heating again failed: ${r.reason}"); return false }
+            } else {
+                addLog("stop pre-heating: still on after a second stop (${if (fresh) "new" else "older"} report)")
+                return !fresh
+            }
+        }
+        return true
+    }
 
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */
     suspend fun chargeLimit(daily: Boolean, t: Tracker = Tracker()) =
