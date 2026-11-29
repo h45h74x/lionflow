@@ -175,7 +175,8 @@ object HomePaint {
         val th = ((grid.height() - gap * (rows - 1)) / rows).coerceAtMost(48f * u)
         // Tall tiles have the icon at the top and the text at the bottom; low ones the icon to the left of the text.
         // All tiles of a grid the same way, also the first one when it is wider.
-        val stacked = th >= 31f * u && tw < th * 2.6f
+        // Narrow tiles (between the battery and the speed) also stack, so the text gets the whole width.
+        val stacked = (th >= 31f * u || (th >= 24f * u && tw < 46f * u)) && tw < th * 2.6f
         var col = 0; var row = 0
         tiles.forEachIndexed { i, t ->
             val span = if (i == 0) 1 + spare else 1
