@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="no.lionflow.app.car.CarPreviewTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-11-29T10:02:06" hostname="runnervm3lb7s" time="1.851">
+  <properties/>
+  <testcase name="navigateRequests" classname="no.lionflow.app.car.CarPreviewTest" time="0.043"/>
+  <testcase name="pictures" classname="no.lionflow.app.car.CarPreviewTest" time="1.808"/>
+  <system-out><![CDATA[car pictures in /home/runner/work/lionflow/lionflow/Android/app/build/car-previews: 59
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

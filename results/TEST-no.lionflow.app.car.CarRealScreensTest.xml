@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="no.lionflow.app.car.CarRealScreensTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-29T10:02:08" hostname="runnervm3lb7s" time="1.123">
+  <properties/>
+  <testcase name="throughTheRealScreens" classname="no.lionflow.app.car.CarRealScreensTest" time="1.123"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
