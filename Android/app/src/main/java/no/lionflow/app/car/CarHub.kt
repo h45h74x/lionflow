@@ -351,7 +351,7 @@ object CarHub {
         if (now - at < 60_000L || now - askedAt < 90_000L) return
         askedAt = now
         scope.launch {
-            val sent = app.remote.preWake(minIntervalMs = 90_000L) {
+            val sent = app.remote.preWake(minIntervalMs = 90_000L, spare12V = false) {  // the car is on while Android Auto runs
                 scope.launch { delay(6_000L); refresh(ctx, force = true); delay(15_000L); refresh(ctx, force = true) }
             }
             if (sent) app.remote.addLog("Android Auto: asked the car for a fresh status")

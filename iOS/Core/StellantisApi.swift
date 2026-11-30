@@ -253,7 +253,8 @@ final class StellantisApi: @unchecked Sendable {
     func isMildHybrid(_ vehicle: Vehicle) -> Bool { vehicle.isMildHybrid(settings.mildHybridOverride(vehicle.vin)) }
 
     func parseStatus(_ vehicle: Vehicle, _ status: JSONObject, _ maintenance: JSONObject? = nil) -> VehicleStatus {
-        vehicle.parseStatus(status, maintenance, settings.mildHybridOverride(vehicle.vin))
+        Battery12.note(status)
+        return vehicle.parseStatus(status, maintenance, settings.mildHybridOverride(vehicle.vin))
     }
 
     /** Only where the car is (and which way it points): small and quick, for following the car while it drives. */

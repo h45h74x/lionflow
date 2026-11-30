@@ -33,6 +33,7 @@ open class LionFlowApp : Application() {
         secure.profile = settings.activeAccount
         api = StellantisApi(this, secure, settings)
         remote = RemoteControl(api, secure)
+        remote.low12V = { no.lionflow.app.model.Battery12.lowNow(this) }
         no.lionflow.app.model.ChargePower.init(this, settings, api.cachedVehicle()?.vin)
         no.lionflow.app.model.ChargeLog.init(this, api.cachedVehicle()?.vin)
         no.lionflow.app.door.GarageDoor.init(this) { remote.addLog(it) }

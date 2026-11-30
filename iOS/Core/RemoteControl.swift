@@ -108,6 +108,9 @@ final class RemoteControl: @unchecked Sendable {
     // asking so often: piling up requests doesn't help and can keep the car's queue busy.
     private var wakePauseUntil: Int64 = 0
     private var wakePauseMs: Int64 = 0
+    private var lowLogged: Int64 = 0
+    /// The 12 V battery's last reading when it is low (see `Battery12`), else nil.
+    var low12V: @Sendable () -> Double? = { nil }
 
     init(_ api: StellantisApi, _ secure: SecureStore) {
         self.api = api
@@ -487,18 +490,25 @@ final class RemoteControl: @unchecked Sendable {
 
     /// Sends a wake-up to the car without waiting for it, so it is already awake when a real command arrives.
     /// Skipped if a wake-up (or any command) went out within `minIntervalMs`. `onAwake` runs when the car confirms
-    /// it is awake.
+    /// it is awake. `spare12V`: skip it while the 12 V battery is low. Off when the user asked for it.
     @discardableResult
-    func preWake(minIntervalMs: Int64, force: Bool = false, onAwake: @escaping () -> Void = {}) async -> Bool {
+    func preWake(minIntervalMs: Int64, force: Bool = false, spare12V: Bool? = nil, onAwake: @escaping () -> Void = {}) async -> Bool {
         if !isSetUp { return false }
         let now = nowMillis()
+        let low = (spare12V ?? !force) ? low12V() : nil
+        var logLow = false
         let skip: Bool = locked {
             if now - lastWake < minIntervalMs { return true }
             // `force`: the user asked for it (the refresh button), so the pause after unanswered wake-ups doesn't apply.
             if !force && now < wakePauseUntil { return true }
+            if low != nil {
+                if now - lowLogged > 30 * 60_000 { lowLogged = now; logLow = true }
+                return true
+            }
             lastWake = now
             return false
         }
+        if logLow, let v = low { addLog("12 V battery low (\(Battery12.label(v))) · automatic wake-ups paused") }
         if skip { return false }
         do {
             try await gate.withLock { () -> Void in

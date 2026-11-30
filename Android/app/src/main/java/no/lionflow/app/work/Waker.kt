@@ -30,12 +30,15 @@ object Waker {
         try { nm.notify(20, n) } catch (_: SecurityException) { }
     }
 
-    /** Sends the wake-up and waits (briefly) until the car answers. False if remote control isn't set up. */
-    suspend fun wake(app: LionFlowApp): Boolean {
+    /**
+     * Sends the wake-up and waits (briefly) until the car answers. False if remote control isn't set up, or if
+     * [spare12V] and the 12 V battery is low.
+     */
+    suspend fun wake(app: LionFlowApp, spare12V: Boolean = false): Boolean {
         if (!app.remote.isSetUp) return false
         app.remote.warmUp()
         val awake = CompletableDeferred<Unit>()
-        val sent = app.remote.preWake(0L) { awake.complete(Unit) }
+        val sent = app.remote.preWake(0L, spare12V = spare12V) { awake.complete(Unit) }
         if (sent) withTimeoutOrNull(25_000) { awake.await() }
         return sent
     }
@@ -43,7 +46,7 @@ object Waker {
     /** Wake, read the status, update the widget. */
     suspend fun wakeAndRefresh(app: LionFlowApp) {
         val vehicle = app.api.cachedVehicle() ?: return
-        wake(app)
+        wake(app, spare12V = true)
         val st = no.lionflow.app.model.ChargePower.record(app.api.readStatus(vehicle))
         no.lionflow.app.widget.WidgetData.save(app, st)
         app.remote.disconnect()
@@ -66,6 +69,13 @@ class WakeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val s = app.settings.value
         if (!app.api.isSignedIn || !app.remote.isSetUp) return Result.success()
         if (s.bgWakeHours <= 0) return Result.success()
+        // Don't drain a weak 12 V battery further: no wake-up (and no notice) until a reading shows it has recovered.
+        app.remote.low12V()?.let { v ->
+            app.remote.addLog("12 V battery low (${no.lionflow.app.model.Battery12.label(v)}) · background wake-up skipped")
+            // A plain read doesn't wake the car, and picks up a recovered battery.
+            try { app.api.cachedVehicle()?.let { car -> no.lionflow.app.widget.WidgetData.save(app, no.lionflow.app.model.ChargePower.record(app.api.readStatus(car))) } } catch (_: Exception) { }
+            return Result.success()
+        }
         Waker.headsUp(app, "Waking your car to update LionFlow")
         return try { Waker.wakeAndRefresh(app); Result.success() } catch (e: Exception) { Result.success() }
     }

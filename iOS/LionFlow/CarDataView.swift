@@ -3,12 +3,7 @@ import SwiftUI
 // The "Car data" card on Home, the sheet with everything the car reports, and the editor for what Home shows.
 
 /** The 12 V battery as the car shares it: volts on most cars, a level on some. */
-func battery12(_ st: VehicleStatus) -> String? {
-    guard let b = st.raw.optJSONObject("battery"), b.has("voltage"), !b.isNull("voltage") else { return nil }
-    let v = b.optDouble("voltage")
-    if v.isNaN { return nil }
-    return v > 30 ? "\(v.roundToInt) %" : Fmt.fixed(v, 1) + " V"
-}
+func battery12(_ st: VehicleStatus) -> String? { Battery12.reading(st.raw).map(Battery12.label) }
 
 /** A few of the car's numbers, and the way in to all of them. */
 struct CarDataCard: View {

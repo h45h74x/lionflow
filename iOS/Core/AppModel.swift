@@ -86,6 +86,7 @@ final class AppServices {
         secure.profile = settings.activeAccount
         api = StellantisApi(secure, settings)
         remote = RemoteControl(api, secure)
+        remote.low12V = { Battery12.lowNow() }
         self.demo = demo
         self.demoLog = demoLog
         self.cacheDir = cacheDir

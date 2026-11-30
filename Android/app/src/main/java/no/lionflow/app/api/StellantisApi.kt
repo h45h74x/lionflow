@@ -396,8 +396,10 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     fun isMildHybrid(vehicle: Vehicle): Boolean =
         vehicle.isMildHybrid(settings.mildHybridOverride(vehicle.vin))
 
-    fun parseStatus(vehicle: Vehicle, status: JSONObject, maintenance: JSONObject? = null): VehicleStatus =
-        vehicle.parseStatus(status, maintenance, settings.mildHybridOverride(vehicle.vin))
+    fun parseStatus(vehicle: Vehicle, status: JSONObject, maintenance: JSONObject? = null): VehicleStatus {
+        no.lionflow.app.model.Battery12.note(ctx, status)
+        return vehicle.parseStatus(status, maintenance, settings.mildHybridOverride(vehicle.vin))
+    }
 
     suspend fun readStatus(vehicle: Vehicle): VehicleStatus = parseStatus(vehicle, status(vehicle))
 

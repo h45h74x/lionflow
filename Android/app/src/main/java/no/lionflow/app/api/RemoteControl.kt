@@ -65,6 +65,9 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     // asking so often: piling up requests doesn't help and can keep the car's queue busy.
     @Volatile private var wakePauseUntil = 0L
     @Volatile private var wakePauseMs = 0L
+    /** The 12 V battery's last reading when it is low (see [no.lionflow.app.model.Battery12]), else null. */
+    @Volatile var low12V: () -> Double? = { null }
+    @Volatile private var lowLogged = 0L
 
     val isSetUp: Boolean get() = secure.get(K_OTP) != null
 
@@ -366,13 +369,21 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
      * Sends a wake-up to the car without waiting for it, so it is already awake when a
      * real command arrives. Skipped if a wake-up (or any command) went out within [minIntervalMs].
      * [onAwake] runs when the car confirms it is awake.
+     * [spare12V]: skip it while the 12 V battery is low. Off when the user asked for it, or the car is on anyway.
      */
-    suspend fun preWake(minIntervalMs: Long, force: Boolean = false, onAwake: () -> Unit = {}): Boolean {
+    suspend fun preWake(minIntervalMs: Long, force: Boolean = false, spare12V: Boolean = !force, onAwake: () -> Unit = {}): Boolean {
         if (!isSetUp) return false
         val now = System.currentTimeMillis()
         if (now - lastWake < minIntervalMs) return false
         // [force]: the user asked for it (the refresh button), so the pause after unanswered wake-ups doesn't apply.
         if (!force && now < wakePauseUntil) return false
+        if (spare12V) low12V()?.let { v ->
+            if (now - lowLogged > 30 * 60_000L) {
+                lowLogged = now
+                addLog("12 V battery low (${no.lionflow.app.model.Battery12.label(v)}) · automatic wake-ups paused")
+            }
+            return false
+        }
         lastWake = now
         return try {
             lock.withLock {
