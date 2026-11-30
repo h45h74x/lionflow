@@ -25,6 +25,9 @@ final class Deferred<T>: @unchecked Sendable {
 
     var isCompleted: Bool { lock.lock(); defer { lock.unlock() }; return value != nil }
 
+    /** The value if it has come, without waiting. */
+    var peek: T? { lock.lock(); defer { lock.unlock() }; return value }
+
     /** The first value wins; later ones are ignored. */
     func complete(_ v: T) {
         lock.lock()
@@ -96,6 +99,9 @@ final class RemoteControl: @unchecked Sendable {
     private var wakeWaiters: [String: () -> Void] = [:]
     private var finals: [String: (CommandResult) -> Void] = [:]
     private var services: [String: String] = [:]
+    // First tries that the car has received (903): an answer that follows within seconds lands here too, so a "500"
+    // can be sent again instead of shown as a failure.
+    private var quick: [String: Deferred<String>] = [:]
     /** Requests that stop pre-heating, by correlation id. */
     private var stopping: Set<String> = []
     private var reasons: [String: String] = [:]
@@ -284,8 +290,23 @@ final class RemoteControl: @unchecked Sendable {
             }
         }
         if let w = locked({ pending[id] }), !w.isCompleted {
+            locked { quick[id] = nil }
             w.complete(finalCode)
-        } else {
+            return
+        }
+        let q = locked { quick.removeValue(forKey: id) }
+        q?.complete(finalCode)
+        if q != nil && finalCode == "500" {
+            // Sent again by `sendOnce`; this answer isn't the last word.
+            locked {
+                finals[id] = nil
+                services[id] = nil
+                reasons[id] = nil
+                peugeotReasons[id] = nil
+            }
+            return
+        }
+        do {
             let done: ((CommandResult) -> Void, String?, String?)? = locked {
                 guard let f = finals.removeValue(forKey: id) else { return nil }
                 return (f, reasons.removeValue(forKey: id), peugeotReasons.removeValue(forKey: id))
@@ -386,9 +407,12 @@ final class RemoteControl: @unchecked Sendable {
         while true {
             attempt += 1
             let waiter = Deferred<String>()
+            let early = Deferred<String>()
+            let first = attempt == 1
             let correlation = try await publish(c, service, params) { id in
                 self.locked {
                     self.pending[id] = waiter
+                    if first { self.quick[id] = early }
                     self.progress[id] = tracker.onProgress
                     self.finals[id] = tracker.onFinal
                     self.services[id] = service
@@ -402,6 +426,19 @@ final class RemoteControl: @unchecked Sendable {
                 pending[correlation] = nil
                 progress[correlation] = nil
             }
+            if code == "903" && attempt == 1 {
+                // Peugeot's server sometimes answers "500" a second after the car got it, and the same command
+                // goes through when sent again a few seconds later. Give it a moment before calling it delivered.
+                let got = await early.wait(timeoutMs: 5_000)
+                locked { quick[correlation] = nil }
+                if (got ?? early.peek) == "500" {
+                    addLog("\(service): Peugeot's server answered 500 · sending again in 8 s")
+                    tracker.onProgress("Peugeot's server hiccuped — trying again…")
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    continue
+                }
+            }
+            locked { quick[correlation] = nil }
             if code == "903" {
                 // Delivered: stop making the user wait. The final answer (if any) goes to tracker.onFinal.
                 DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(180)) { [weak self] in
@@ -422,6 +459,13 @@ final class RemoteControl: @unchecked Sendable {
                 // No answer in time: often the car was waking up or briefly out of coverage. That attempt woke it; try once more.
                 tracker.onProgress("Car didn't answer — trying again…")
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
+                continue
+            }
+            if code == "500" && attempt == 1 {
+                // Peugeot's server had a hiccup; the same command usually goes through a few seconds later.
+                addLog("\(service): Peugeot's server answered 500 · sending again in 8 s")
+                tracker.onProgress("Peugeot's server hiccuped — trying again…")
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
                 continue
             }
             if code == "502" && attempt == 1 {

@@ -794,7 +794,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toast("Set up remote control first (Settings › Security)")
             return
         }
-        if (_ui.value.commandInProgress != null) return
+        _ui.value.commandInProgress?.let { busy ->
+            remote.addLog("$label: not sent, $busy is still running")
+            toast(no.lionflow.app.ui.l10n.L10n.tr("Wait until {0} is done").replace("{0}", no.lionflow.app.ui.l10n.L10n.tr(busy)))
+            return
+        }
+        remote.addLog("▶ $label")
         viewModelScope.launch {
             _ui.update { it.copy(commandInProgress = label, commandProgress = "Sending…") }
             val tracker = Tracker(
@@ -803,7 +808,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 onFinal = { r ->
                     when (r) {
                         is CommandResult.Failed -> { holdPrecond = null; holdLock = null; remote.addLog("$label failed: ${r.reason}"); toast("$label didn't go through: ${r.reason}") }
-                        else -> {}
+                        else -> remote.addLog("$label: done (the car confirmed)")
                     }
                     viewModelScope.launch { delay(2_000); refresh() }
                 },
@@ -813,6 +818,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 is CommandResult.Success, is CommandResult.Delivered -> {
                     // Show the result straight away; the real status follows.
                     _ui.update { s -> s.copy(commandInProgress = null, commandProgress = null, status = s.status?.let(optimistic)) }
+                    remote.addLog(if (r is CommandResult.Delivered) "$label: the car got it" else "$label: done")
                     toast(if (r is CommandResult.Delivered) "$label — the car got it" else "$label — done")
                     refreshSoon()
                 }

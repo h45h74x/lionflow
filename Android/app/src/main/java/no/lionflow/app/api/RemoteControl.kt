@@ -48,6 +48,9 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private val wakeWaiters = ConcurrentHashMap<String, () -> Unit>()
     private val finals = ConcurrentHashMap<String, (CommandResult) -> Unit>()
     private val services = ConcurrentHashMap<String, String>()
+    // First tries that the car has received (903): an answer that follows within seconds lands here too, so a "500"
+    // can be sent again instead of shown as a failure.
+    private val quick = ConcurrentHashMap<String, CompletableDeferred<String>>()
     private val reasons = ConcurrentHashMap<String, String>()
     private val peugeotReasons = ConcurrentHashMap<String, String>()
     private val wakeIds = ConcurrentHashMap.newKeySet<String>()
@@ -196,8 +199,15 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     }
                 }
                 val w = pending[id]
-                if (w != null && !w.isCompleted) w.complete(finalCode)
-                else finals.remove(id)?.invoke(mapCode(finalCode, reasons.remove(id), peugeotReasons.remove(id)))
+                if (w != null && !w.isCompleted) { quick.remove(id); w.complete(finalCode); return }
+                val q = quick.remove(id)
+                q?.complete(finalCode)
+                if (q != null && finalCode == "500") {
+                    // Sent again by [send]; this answer isn't the last word.
+                    finals.remove(id); services.remove(id); reasons.remove(id); peugeotReasons.remove(id)
+                    return
+                }
+                finals.remove(id)?.invoke(mapCode(finalCode, reasons.remove(id), peugeotReasons.remove(id)))
             }
         })
         c.connect(opts)
@@ -288,8 +298,10 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
             while (true) {
                 attempt++
                 val waiter = CompletableDeferred<String>()
+                val early = CompletableDeferred<String>()
                 val correlation = publish(c, service, params) { id ->
                     pending[id] = waiter
+                    if (attempt == 1) quick[id] = early
                     progress[id] = tracker.onProgress
                     finals[id] = tracker.onFinal
                     services[id] = service
@@ -300,6 +312,19 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 val code = withTimeoutOrNull(90_000) { waiter.await() }
                 pending.remove(correlation)
                 progress.remove(correlation)
+                if (code == "903" && attempt == 1) {
+                    // Peugeot's server sometimes answers "500" a second after the car got it, and the same command
+                    // goes through when sent again a few seconds later. Give it a moment before calling it delivered.
+                    withTimeoutOrNull(5_000) { early.await() }
+                    quick.remove(correlation)
+                    if (early.isCompleted && early.await() == "500") {
+                        addLog("$service: Peugeot's server answered 500 · sending again in 8 s")
+                        tracker.onProgress("Peugeot's server hiccuped — trying again…")
+                        delay(8_000)
+                        continue
+                    }
+                }
+                quick.remove(correlation)
                 if (code == "903") {
                     // Delivered: stop making the user wait. The final answer (if any) goes to tracker.onFinal.
                     scope.launch { delay(3 * 60_000); finals.remove(correlation); services.remove(correlation); reasons.remove(correlation) }
@@ -314,6 +339,13 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     // No answer in time — often the car was waking up or briefly out of coverage. That attempt woke it; try once more.
                     tracker.onProgress("Car didn't answer — trying again…")
                     delay(5_000)
+                    continue
+                }
+                if (code == "500" && attempt == 1) {
+                    // Peugeot's server had a hiccup; the same command usually goes through a few seconds later.
+                    addLog("$service: Peugeot's server answered 500 · sending again in 8 s")
+                    tracker.onProgress("Peugeot's server hiccuped — trying again…")
+                    delay(8_000)
                     continue
                 }
                 if (code == "502" && attempt == 1) {

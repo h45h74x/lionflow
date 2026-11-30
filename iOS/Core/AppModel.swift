@@ -1061,7 +1061,12 @@ final class AppModel: ObservableObject {
             toast("Set up remote control first (Settings › Security)")
             return
         }
-        if ui.commandInProgress != nil { return }
+        if let busy = ui.commandInProgress {
+            remote.addLog("\(label): not sent, \(busy) is still running")
+            toast(L10n.tr("Wait until {0} is done").replacingOccurrences(of: "{0}", with: L10n.tr(busy)))
+            return
+        }
+        remote.addLog("▶ \(label)")
         ui.commandInProgress = label
         ui.commandProgress = "Sending…"
         Task {
@@ -1075,6 +1080,8 @@ final class AppModel: ObservableObject {
                             self.holdLock = nil
                             self.remote.addLog("\(label) failed: \(reason)")
                             self.toast("\(label) didn't go through: \(reason)")
+                        } else {
+                            self.remote.addLog("\(label): done (the car confirmed)")
                         }
                         self.refreshIn(2_000)
                     }
@@ -1088,6 +1095,7 @@ final class AppModel: ObservableObject {
                 next.commandProgress = nil
                 next.status = next.status.map { optimistic($0) }
                 self.ui = next
+                self.remote.addLog(r == .delivered ? "\(label): the car got it" : "\(label): done")
                 self.toast(r == .delivered ? "\(label) — the car got it" : "\(label) — done")
                 self.refreshSoon()
             case .failed(let reason):
