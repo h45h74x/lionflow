@@ -436,14 +436,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (api.customerId == null) {
                     try { api.loadUserInfo() } catch (_: Exception) {}
                     if (api.customerId == null) {
+                        remote.addLog("SMS code: no customer id from Peugeot, not sent")
                         _ui.update { it.copy(busy = false, setupError = NO_REMOTE) }
                         return@launch
                     }
                 }
                 api.requestSmsCode()
+                remote.addLog("SMS code: Peugeot accepted the request (it sends the SMS)")
                 _ui.update { it.copy(busy = false, smsSent = true) }
             } catch (e: Exception) {
                 val code = (e as? no.lionflow.app.api.ApiException)?.code
+                remote.addLog("SMS code: not sent · ${code ?: "-"} · ${no.lionflow.app.api.Http.describe(e)}")
                 _ui.update { it.copy(busy = false, setupError = if (code == 400 || code == 403) NO_REMOTE else "Couldn't send the SMS — ${no.lionflow.app.api.Http.describe(e)}") }
             }
         }

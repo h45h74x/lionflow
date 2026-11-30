@@ -624,16 +624,19 @@ final class AppModel: ObservableObject {
                 if self.api.customerId == nil {
                     _ = try? await self.api.loadUserInfo()
                     if self.api.customerId == nil {
+                        self.remote.addLog("SMS code: no customer id from Peugeot, not sent")
                         self.ui.busy = false
                         self.ui.setupError = AppModel.noRemote
                         return
                     }
                 }
                 try await self.api.requestSmsCode()
+                self.remote.addLog("SMS code: Peugeot accepted the request (it sends the SMS)")
                 self.ui.busy = false
                 self.ui.smsSent = true
             } catch {
                 let code = (error as? ApiException)?.code
+                self.remote.addLog("SMS code: not sent · \(code.map(String.init) ?? "-") · \(Http.describe(error))")
                 self.ui.busy = false
                 self.ui.setupError = (code == 400 || code == 403) ? AppModel.noRemote : "Couldn't send the SMS — \(Http.describe(error))"
             }
