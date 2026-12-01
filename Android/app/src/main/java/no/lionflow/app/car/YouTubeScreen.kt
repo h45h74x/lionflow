@@ -109,7 +109,11 @@ internal class YouTubeScreen(ctx: CarContext, private val ui: CarUi, private val
         closing = true
         main.post { tearDown() }
         CarToast.makeText(carContext, tr(msg), CarToast.LENGTH_LONG).show()
-        screenManager.pop()
+        // The search or keyboard screen may be open on top of the video: close those too, not only the top one.
+        try {
+            while (screenManager.stackSize > 1 && screenManager.top !== this) screenManager.pop()
+            if (screenManager.top === this) screenManager.pop() else screenManager.remove(this)
+        } catch (e: Exception) { ui.log("closing the video", e) }
     }
 
     fun search(q: String) {
