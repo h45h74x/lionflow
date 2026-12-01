@@ -120,11 +120,6 @@ class ParkGuard(private val ctx: CarContext) {
         } else if (now - gpsAt < 10_000 && gpsStillSince > 0 && now - gpsStillSince >= 10_000) {
             p = true
             reason = "Parked (GPS)"
-        } else if (no.lionflow.app.BuildConfig.DEBUG && (now - gpsAt >= 10_000 || (gpsSpeed ?: 0f) < 1f)) {
-            // TEST ONLY (debug builds): the Desktop Head Unit sends no speed, and indoors GPS rarely confirms standing still,
-            // so count it as parked unless GPS says it moves. Release builds never get here. Drop this before merging.
-            p = true
-            reason = "Parked (debug build, no speed data)"
         } else {
             p = false
             reason = if (now - gpsAt < 10_000) "Video is only available while parked" else "Can't confirm the car is parked (no speed from the car or GPS yet)"
