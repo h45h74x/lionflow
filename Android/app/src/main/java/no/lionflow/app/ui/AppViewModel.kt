@@ -1209,6 +1209,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val oldest = all.mapNotNull { it.startMillis }.minOrNull()
                 if (oldest != null) remote.addLog("trips: oldest from Peugeot " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(oldest)))
                 remote.addLog("trips: ${all.size} from the last $days days")
+                res.report.forEach { remote.addLog(it) }
                 val imported = loadImportedTrips()
                 val merged = withCarTrips((all + imported).distinctBy { it.id }).sortedByDescending { it.startMillis ?: 0L }
                 _ui.update { it.copy(trips = merged, tripsLoading = false, status = it.status?.let { st -> withTripFuel(st, merged) }) }
