@@ -98,7 +98,9 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     val fuelKm = list.filter { it.liters != null }.sumOf { it.distanceKm }
     val avgL = if (fuelKm > 0 && liters > 0) liters / fuelKm * 100 else null
     // Show l/100 km for petrol cars, or when only fuel was used (hybrids show both if both exist).
-    val showFuel = mildHybrid || (avgL != null && (avg == null || no.lionflow.app.ui.Caps.fuel(ui.status)))
+    // With no figures at all (no trips in the period), go by the car: a car that burns fuel shows l/100 km.
+    val showFuel = mildHybrid || (avgL != null && (avg == null || no.lionflow.app.ui.Caps.fuel(ui.status))) ||
+        (avgL == null && avg == null && no.lionflow.app.ui.Caps.fuel(ui.status))
     val fuelCurrency = no.lionflow.app.model.ChargeLog.places.value.currency
 
     ScreenColumn(wide) {
