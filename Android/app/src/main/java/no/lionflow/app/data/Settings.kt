@@ -57,6 +57,7 @@ data class AppSettings(
     val oilChangeMillis: Long = 0L,     // when the engine oil was last changed (plug-in hybrids): counts engine km since
     val serviceKm: Int = 0,             // service interval in km; 0 = default for the car type
     val serviceMonths: Int = 0,         // service interval in months; 0 = default
+    val keepTrips: Boolean = false,     // save the trips downloaded from Peugeot on this phone (the server keeps ~2 months)
     val routeTracking: Boolean = false, // record routes with the phone's GPS while connected to the car over Bluetooth
     val routeBtAddr: String = "",       // the car's Bluetooth address
     val routeBtName: String = "",
@@ -129,6 +130,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         chargeWindowFrom = p.getInt("chargeWindowFrom", 22 * 60),
         chargeWindowTo = p.getInt("chargeWindowTo", 6 * 60),
         routeTracking = p.getBoolean("routeTracking", false),
+        keepTrips = p.getBoolean("keepTrips", false),
         oilChangeMillis = p.getLong("oilChangeMillis", 0L),
         serviceKm = p.getInt("serviceKm", 0),
         serviceMonths = p.getInt("serviceMonths", 0),
@@ -200,6 +202,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putInt("chargeWindowFrom", s.chargeWindowFrom)
             .putInt("chargeWindowTo", s.chargeWindowTo)
             .putBoolean("routeTracking", s.routeTracking)
+            .putBoolean("keepTrips", s.keepTrips)
             .putLong("oilChangeMillis", s.oilChangeMillis)
             .putInt("serviceKm", s.serviceKm)
             .putInt("serviceMonths", s.serviceMonths)

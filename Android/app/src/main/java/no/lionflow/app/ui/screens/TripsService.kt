@@ -169,6 +169,10 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         if (ui.tripsLoading) Row(verticalAlignment = Alignment.CenterVertically) { Busy(); Text("  Loading trips…", style = Type.small, color = c.muted) }
         if (list.isEmpty() && !ui.tripsLoading) {
             Text("No trips in this period.", style = Type.small, color = c.muted)
+            // A custom period further back than Peugeot keeps (about 2 months).
+            if (range != null && !s.keepTrips && range.from < System.currentTimeMillis() - 55 * 86_400_000L) Text(
+                "Peugeot keeps only about the last 2 months of trips. To keep them longer, turn on Keep trip history on this phone in Settings.",
+                style = Type.tiny, color = c.muted)
             // Peugeot's server answered "no trips found" (some cars, e.g. newer E-5008, don't share trips with other apps).
             if (vm.tripsNone && ui.trips.isEmpty()) Text(
                 "Peugeot doesn't give trips for this car to other apps, even when the official app shows them. LionFlow now logs the trips itself from the car's reports, whoever drives, so new trips show up here. Older trips can be imported: in the official app export your trips as CSV (or the full .myp file), then use Settings → Import driving data here.",

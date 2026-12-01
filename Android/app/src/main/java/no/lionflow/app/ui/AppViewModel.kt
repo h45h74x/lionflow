@@ -1196,7 +1196,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val res = api.allTrips(v, System.currentTimeMillis() - days * 86_400_000L)
                 val vehicle = _ui.value.vehicle?.takeIf { it.vin == v.vin } ?: v
-                val parsed = api.parseTrips(vehicle, res.trips)
+                // With "Keep trip history" on, trips saved earlier are added to what the server still has.
+                val raw = if (settings.value.keepTrips) no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, res.trips) else res.trips
+                if (raw.size > res.trips.size) remote.addLog("trips: ${raw.size - res.trips.size} more from the history saved on this phone")
+                val parsed = api.parseTrips(vehicle, raw)
                 val battery = _ui.value.status?.takeIf { it.energyType != "Fuel" }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
                 val all = no.lionflow.app.model.TripEnergy.fill(parsed, battery, no.lionflow.app.model.CarTrips.list())
                 val fromCar = parsed.count { (it.kwh ?: 0.0) > 0 }
@@ -1215,7 +1218,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(trips = merged, tripsLoading = false, status = it.status?.let { st -> withTripFuel(st, merged) }) }
                 autoTagNow()
             } catch (e: Exception) {
-                _ui.update { it.copy(tripsLoading = false, trips = withCarTrips(loadImportedTrips()).sortedByDescending { t -> t.startMillis ?: 0L }) }
+                // Offline or a server error: the history saved on this phone (if kept) still shows.
+                val saved = if (settings.value.keepTrips) try { api.parseTrips(v, no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, emptyList())) } catch (_: Exception) { emptyList() } else emptyList()
+                _ui.update { it.copy(tripsLoading = false, trips = withCarTrips((saved + loadImportedTrips()).distinctBy { t -> t.id }).sortedByDescending { t -> t.startMillis ?: 0L }) }
                 toast("Couldn't load trips — ${no.lionflow.app.api.Http.describe(e)}")
             }
         }
