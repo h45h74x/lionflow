@@ -104,9 +104,14 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     ScreenColumn(wide) {
         if (!wide) BackLink("Home") { vm.setTab(Tab.Home) }
         val rangeText = range?.let {
-            val f = SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
-            val a = f.format(Date(it.from)); val b = f.format(Date(it.until - 1))
-            if (a == b) a else "$a – $b"
+            val loc = no.lionflow.app.ui.l10n.L10n.locale
+            val full = SimpleDateFormat("d MMM yyyy", loc)
+            val y = SimpleDateFormat("yyyy", Locale.US)
+            val last = Date(it.until - 1)
+            // Same year: "25 Jun – 30 Aug 2025", so it fits on one line.
+            val a = (if (y.format(Date(it.from)) == y.format(last)) SimpleDateFormat("d MMM", loc) else full).format(Date(it.from))
+            val b = full.format(last)
+            if (full.format(Date(it.from)) == b) b else "$a – $b"
         }
         ScreenHeader(rangeText ?: if (period == "week") "Last 7 days" else "Last 30 days", "Trips") {
             Segmented(listOf("week" to "Week", "month" to "Month", "custom" to "Custom"), period) { if (it == "custom") picking = true else period = it }
@@ -147,7 +152,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
             val sums = bars.map { (a, b) -> list.filter { (it.startMillis ?: 0L) in a until b }.sumOf { it.distanceKm } }
             val max = (sums.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
             // Long custom ranges have many bars: thinner gaps, and only every few labels.
-            val every = (buckets + 11) / 12
+            val every = (buckets + 6) / 7
             Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(if (buckets > 14) 3.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
                 for (i in 0 until buckets) {
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {

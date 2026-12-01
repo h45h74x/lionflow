@@ -1206,6 +1206,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (tripsNone) remote.addLog("trips: the server says no trips were found")
                 val newest = all.maxOfOrNull { it.startMillis ?: 0L } ?: 0L
                 if (newest > 0) remote.addLog("trips: newest from Peugeot " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(newest)))
+                val oldest = all.mapNotNull { it.startMillis }.minOrNull()
+                if (oldest != null) remote.addLog("trips: oldest from Peugeot " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(oldest)))
                 remote.addLog("trips: ${all.size} from the last $days days")
                 val imported = loadImportedTrips()
                 val merged = withCarTrips((all + imported).distinctBy { it.id }).sortedByDescending { it.startMillis ?: 0L }
