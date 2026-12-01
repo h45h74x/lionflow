@@ -113,11 +113,13 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
             val b = full.format(last)
             if (full.format(Date(it.from)) == b) b else "$a – $b"
         }
-        ScreenHeader(rangeText ?: if (period == "week") "Last 7 days" else "Last 30 days", "Trips") {
+        // A custom period's dates go on their own line below (next to the three choices they'd wrap).
+        ScreenHeader(if (range != null) null else if (period == "week") "Last 7 days" else "Last 30 days", "Trips") {
             Segmented(listOf("week" to "Week", "month" to "Month", "custom" to "Custom"), period) { if (it == "custom") picking = true else period = it }
         }
         if (range != null) Row(Modifier.clickable { picking = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LfIcon(LfIcons.Calendar, c.accentInk, 16.dp)
+            androidx.compose.material3.Text(rangeText.orEmpty(), style = Type.label, color = c.text)
             Text("Change dates", style = Type.small, color = c.accentInk)
         }
         LfCard {
@@ -153,12 +155,21 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
             val max = (sums.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
             // Long custom ranges have many bars: thinner gaps, and only every few labels.
             val every = (buckets + 6) / 7
-            Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(if (buckets > 14) 3.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
+            val gap = if (buckets > 7) 3.dp else 8.dp
+            if (every == 1) Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Bottom) {
                 for (i in 0 until buckets) {
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.fillMaxWidth().height((4 + 68 * sums[i] / max).dp).clip(RoundedCornerShape(if (buckets > 14) 4.dp else 8.dp)).background(if (i == buckets - 1) c.meter else c.bar))
-                        Text(if (i % every == 0) labels[i] else "", style = Type.tiny.copy(fontSize = 11.sp), color = c.muted, maxLines = 1, softWrap = false)
+                        Box(Modifier.fillMaxWidth().height((4 + 68 * sums[i] / max).dp).clip(RoundedCornerShape(8.dp)).background(if (i == buckets - 1) c.meter else c.bar))
+                        Text(labels[i], style = Type.tiny.copy(fontSize = 11.sp), color = c.muted, maxLines = 1, softWrap = false)
                     }
+                }
+            } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Many bars: the labels get their own row, each one as wide as the bars it stands for, so none is cut.
+                Row(Modifier.fillMaxWidth().height(72.dp), horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Bottom) {
+                    for (i in 0 until buckets) Box(Modifier.weight(1f).height((4 + 68 * sums[i] / max).dp).clip(RoundedCornerShape(4.dp)).background(if (i == buckets - 1) c.meter else c.bar))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (i in 0 until buckets step every) Text(labels[i], Modifier.weight(minOf(every, buckets - i).toFloat()), style = Type.tiny.copy(fontSize = 11.sp), color = c.muted, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -170,9 +181,15 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         if (list.isEmpty() && !ui.tripsLoading) {
             Text("No trips in this period.", style = Type.small, color = c.muted)
             // A custom period further back than Peugeot keeps (about 2 months).
-            if (range != null && !s.keepTrips && range.from < System.currentTimeMillis() - 55 * 86_400_000L) Text(
-                "Peugeot keeps only about the last 2 months of trips. To keep them longer, turn on Keep trip history on this phone in Settings.",
-                style = Type.tiny, color = c.muted)
+            if (range != null && range.from < System.currentTimeMillis() - 55 * 86_400_000L) {
+                val oldest = ui.trips.mapNotNull { it.startMillis }.minOrNull()
+                Text(when {
+                    !s.keepTrips -> "Peugeot keeps only about the last 2 months of trips. To keep them longer, turn on Keep trip history on this phone in Settings."
+                    oldest != null -> "Peugeot keeps only about the last 2 months of trips. The oldest trip on this phone is from " +
+                        SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale).format(Date(oldest)) + ": the history grows from there."
+                    else -> "Peugeot keeps only about the last 2 months of trips. The history on this phone grows from now on."
+                }, style = Type.tiny, color = c.muted)
+            }
             // Peugeot's server answered "no trips found" (some cars, e.g. newer E-5008, don't share trips with other apps).
             if (vm.tripsNone && ui.trips.isEmpty()) Text(
                 "Peugeot doesn't give trips for this car to other apps, even when the official app shows them. LionFlow now logs the trips itself from the car's reports, whoever drives, so new trips show up here. Older trips can be imported: in the official app export your trips as CSV (or the full .myp file), then use Settings → Import driving data here.",
