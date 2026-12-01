@@ -76,12 +76,20 @@ fun BackLink(label: String, onClick: () -> Unit) {
 fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     val c = LocalLf.current
     var period by remember { mutableStateOf("week") }
+    // "custom": a date range the user picked, in the phone's calendar.
+    var custom by remember { mutableStateOf<no.lionflow.app.model.TripRange?>(null) }
+    var picking by remember { mutableStateOf(false) }
     var openTrip by remember { mutableStateOf<no.lionflow.app.model.Trip?>(null) }
     var openRoute by remember { mutableStateOf<no.lionflow.app.route.Route?>(null) }
     LaunchedEffect(Unit) { if (ui.trips.isEmpty() && !ui.tripsLoading) vm.loadTrips() }
+    val range = custom?.takeIf { period == "custom" }
+    // Trips further back than the usual 30 days are fetched when a range needs them (after any load already running).
+    LaunchedEffect(range, ui.tripsLoading) { if (range != null && !ui.tripsLoading) vm.ensureTrips(range.daysBack(System.currentTimeMillis())) }
     val days = if (period == "week") 7 else 30
-    val since = System.currentTimeMillis() - days * 86_400_000L
-    val list = ui.trips.filter { (it.startMillis ?: 0L) >= since }
+    val since = range?.from ?: (System.currentTimeMillis() - days * 86_400_000L)
+    val until = range?.until ?: Long.MAX_VALUE
+    val list = ui.trips.filter { (it.startMillis ?: 0L).let { t -> t >= since && t < until } }
+    var shown by remember(period, custom) { mutableStateOf(50) }
     val km = list.sumOf { it.distanceKm }
     val mildHybrid = ui.status?.isMildHybrid == true
     val kwh = if (mildHybrid) 0.0 else list.mapNotNull { it.kwh }.sum()
@@ -95,8 +103,17 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
 
     ScreenColumn(wide) {
         if (!wide) BackLink("Home") { vm.setTab(Tab.Home) }
-        ScreenHeader(if (period == "week") "Last 7 days" else "Last 30 days", "Trips") {
-            Segmented(listOf("week" to "Week", "month" to "Month"), period) { period = it }
+        val rangeText = range?.let {
+            val f = SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
+            val a = f.format(Date(it.from)); val b = f.format(Date(it.until - 1))
+            if (a == b) a else "$a – $b"
+        }
+        ScreenHeader(rangeText ?: if (period == "week") "Last 7 days" else "Last 30 days", "Trips") {
+            Segmented(listOf("week" to "Week", "month" to "Month", "custom" to "Custom"), period) { if (it == "custom") picking = true else period = it }
+        }
+        if (range != null) Row(Modifier.clickable { picking = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            LfIcon(LfIcons.Calendar, c.accentInk, 16.dp)
+            Text("Change dates", style = Type.small, color = c.accentInk)
         }
         LfCard {
             Row(Modifier.fillMaxWidth()) {
@@ -105,23 +122,37 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                 if (!showFuel || (avg != null && no.lionflow.app.ui.Caps.battery(ui.status))) Stat(Modifier.weight(1f), avg?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "kWh/100 km")
                 Stat(Modifier.weight(1f), "${list.size}", "trips")
             }
-            // bars per day (week) or per week (month)
-            val buckets = if (period == "week") 7 else 5
-            val bucketMs = if (period == "week") 86_400_000L else 7 * 86_400_000L
-            val start = startOfToday() - (buckets - 1) * bucketMs
-            val sums = DoubleArray(buckets)
-            for (t in list) {
-                val i = (((t.startMillis ?: 0L) - start) / bucketMs).toInt()
-                if (i in 0 until buckets) sums[i] += t.distanceKm
+            // bars per day (week) or per week (month); a custom range goes by day, week or month depending on its length
+            val bars: List<Pair<Long, Long>>
+            val labels: List<String>
+            val loc = no.lionflow.app.ui.l10n.L10n.locale
+            if (range == null) {
+                val n = if (period == "week") 7 else 5
+                val bucketMs = if (period == "week") 86_400_000L else 7 * 86_400_000L
+                val start = startOfToday() - (n - 1) * bucketMs
+                bars = (0 until n).map { (start + it * bucketMs) to (start + (it + 1) * bucketMs) }
+                labels = if (period == "week") bars.map { SimpleDateFormat("EEE", loc).format(Date(it.first)).take(2) }
+                else (0 until n).map { "W${it + 1}" }
+            } else {
+                val b = range.buckets()
+                bars = b.map { it.start to it.end }
+                val f = when (range.step()) {
+                    no.lionflow.app.model.TripRange.Step.Day -> SimpleDateFormat("d", loc)
+                    no.lionflow.app.model.TripRange.Step.Week -> SimpleDateFormat("d/M", loc)
+                    no.lionflow.app.model.TripRange.Step.Month -> SimpleDateFormat(if (b.size > 12) "MMM yy" else "MMM", loc)
+                }
+                labels = bars.map { f.format(Date(it.first)) }
             }
+            val buckets = bars.size
+            val sums = bars.map { (a, b) -> list.filter { (it.startMillis ?: 0L) in a until b }.sumOf { it.distanceKm } }
             val max = (sums.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
-            val labels = if (period == "week") (0 until 7).map { SimpleDateFormat("EEE", no.lionflow.app.ui.l10n.L10n.locale).format(Date(start + it * bucketMs)).take(2) }
-            else (0 until 5).map { "W${it + 1}" }
-            Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            // Long custom ranges have many bars: thinner gaps, and only every few labels.
+            val every = (buckets + 11) / 12
+            Row(Modifier.fillMaxWidth().height(96.dp), horizontalArrangement = Arrangement.spacedBy(if (buckets > 14) 3.dp else 8.dp), verticalAlignment = Alignment.Bottom) {
                 for (i in 0 until buckets) {
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.fillMaxWidth().height((4 + 68 * sums[i] / max).dp).clip(RoundedCornerShape(8.dp)).background(if (i == buckets - 1) c.meter else c.bar))
-                        Text(labels[i], style = Type.tiny.copy(fontSize = 11.sp), color = c.muted)
+                        Box(Modifier.fillMaxWidth().height((4 + 68 * sums[i] / max).dp).clip(RoundedCornerShape(if (buckets > 14) 4.dp else 8.dp)).background(if (i == buckets - 1) c.meter else c.bar))
+                        Text(if (i % every == 0) labels[i] else "", style = Type.tiny.copy(fontSize = 11.sp), color = c.muted, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -141,7 +172,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         if (list.isNotEmpty()) {
             LfCard(padding = PaddingValues(0.dp)) {
                 val fmt = SimpleDateFormat(no.lionflow.app.ui.l10n.TimeFmt.pattern("EEE d MMM · HH:mm"), no.lionflow.app.ui.l10n.L10n.locale)
-                list.take(50).forEachIndexed { i, t ->
+                list.take(shown).forEachIndexed { i, t ->
                     if (i > 0) Divider()
                     val route = no.lionflow.app.route.Routes.forTrip(ui.routes, t.startMillis, t.endMillis)
                     Row(Modifier.fillMaxWidth().clickable { openTrip = t; openRoute = route }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -166,8 +197,9 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                 }
             }
         }
+        if (list.size > shown) SecondaryButton("Show more trips", Modifier.fillMaxWidth()) { shown += 50 }
         // Routes recorded on the phone that don't match a trip from Peugeot
-        val unmatched = ui.routes.filter { r -> r.startMillis >= since && ui.trips.none { t -> no.lionflow.app.route.Routes.forTrip(listOf(r), t.startMillis, t.endMillis) != null } }
+        val unmatched = ui.routes.filter { r -> r.startMillis >= since && r.startMillis < until && ui.trips.none { t -> no.lionflow.app.route.Routes.forTrip(listOf(r), t.startMillis, t.endMillis) != null } }
         if (unmatched.isNotEmpty()) {
             Text("Recorded routes", style = Type.label, color = c.text)
             LfCard(padding = PaddingValues(0.dp)) {
@@ -187,6 +219,38 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         }
         if (!s.routeTracking) Text("Tip: turn on Route tracking in Settings to see your drives on a map.", style = Type.tiny, color = c.muted)
         if (openTrip != null || openRoute != null) TripDetail(vm, openTrip, openRoute, s, mildHybrid) { openTrip = null; openRoute = null }
+        if (picking) TripRangePicker(custom, onDismiss = { picking = false }) { custom = it; period = "custom"; picking = false }
+    }
+}
+
+/** Picks the first and last day of a custom trips period. Days after today can't be picked. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun TripRangePicker(current: no.lionflow.app.model.TripRange?, onDismiss: () -> Unit, onPick: (no.lionflow.app.model.TripRange) -> Unit) {
+    val c = LocalLf.current
+    val todayUtc = remember { no.lionflow.app.model.TripRange.toPicker(System.currentTimeMillis()) }
+    val thisYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
+    val state = androidx.compose.material3.rememberDateRangePickerState(
+        initialSelectedStartDateMillis = current?.let { no.lionflow.app.model.TripRange.toPicker(it.from) },
+        initialSelectedEndDateMillis = current?.let { no.lionflow.app.model.TripRange.toPicker(it.until - 1) },
+        initialDisplayedMonthMillis = current?.let { no.lionflow.app.model.TripRange.toPicker(it.from) } ?: todayUtc,
+        yearRange = 2015..thisYear,
+        selectableDates = object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
+            override fun isSelectableYear(year: Int) = year <= thisYear
+        },
+    )
+    androidx.compose.material3.DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = state.selectedStartDateMillis != null, onClick = {
+                val a = state.selectedStartDateMillis ?: return@TextButton
+                onPick(no.lionflow.app.model.TripRange.fromPicker(a, state.selectedEndDateMillis ?: a))
+            }) { Text("Done", color = c.accentInk) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.muted) } },
+    ) {
+        androidx.compose.material3.DateRangePicker(state = state, modifier = Modifier.weight(1f))
     }
 }
 
