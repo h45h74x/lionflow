@@ -83,12 +83,34 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             val odo = st.odometerKm ?: -1.0
             val prevOdo = prev.optDouble("odo", -1.0)
             val drove = odo >= 0 && prevOdo >= 0 && kotlin.math.abs(odo - prevOdo) > 0.05
-            val parkedUnlocked = st.locked == false && st.ignition == "Stop" && !st.moving
-            val unlockedSince = if (parkedUnlocked) {
-                if (!drove && prev.optLong("unlockedSince", 0L) > 0) prev.optLong("unlockedSince") else now
-            } else 0L
-            if (s.notifyUnlocked && unlockedSince > 0 && now - unlockedSince > 10 * 60_000 && !prev.optBoolean("unlockedNotified"))
+            fun parkedUnlocked(x: no.lionflow.app.model.VehicleStatus) = x.locked == false && x.ignition == "Stop" && !x.moving
+            val keep = !drove && prev.optLong("unlockedSince", 0L) > 0
+            var unlockedSince = if (parkedUnlocked(st)) (if (keep) prev.optLong("unlockedSince") else now) else 0L
+            // When the car first reported "unlocked" while parked (the report's own time, not this check's).
+            var unlockedReport = if (unlockedSince > 0) (if (keep) prev.optLong("unlockedReport", 0L) else 0L).takeIf { it > 0 } ?: (st.updatedAtMillis ?: now) else 0L
+            var asked = unlockedSince > 0 && keep && prev.optBoolean("unlockedAsked")
+            var warned = unlockedSince > 0 && keep && prev.optBoolean("unlockedNotified")
+            // The cloud keeps the car's last report, and locking as you walk away is often only reported when the car
+            // wakes again. So an "unlocked" from before you locked can linger for hours. Only warn when a report from
+            // 10+ minutes after the first one still says unlocked. When the car has gone quiet, ask it once (not while
+            // its 12 V battery is low).
+            fun confirmed(x: no.lionflow.app.model.VehicleStatus) = (x.updatedAtMillis ?: 0L) - unlockedReport >= 10 * 60_000L
+            if (s.notifyUnlocked && unlockedSince > 0 && !warned && now - unlockedSince > 10 * 60_000 && !confirmed(st) && !asked && app.remote.isSetUp) {
+                asked = true
+                try {
+                    if (Waker.wake(app, spare12V = true)) {
+                        st = app.api.readStatus(vehicle)
+                        app.remote.addLog("car left unlocked? asked the car: ${if (st.locked == true) "locked" else if (st.locked == false) "unlocked" else "no answer"}")
+                    }
+                } catch (_: Exception) {
+                } finally { app.remote.disconnect() }
+                if (!parkedUnlocked(st)) { unlockedSince = 0L; unlockedReport = 0L; asked = false }
+                else if ((st.updatedAtMillis ?: 0L) > unlockedReport) unlockedReport = minOf(unlockedReport, (st.updatedAtMillis ?: 0L) - 10 * 60_000L)
+            }
+            if (s.notifyUnlocked && unlockedSince > 0 && !warned && now - unlockedSince > 10 * 60_000 && confirmed(st)) {
+                warned = true
                 notify(4, "Car left unlocked", "Your car has been parked unlocked for a while.")
+            }
 
             val lowNow = st.energyType != "Fuel" && (st.batteryPct ?: 100.0) < 20.0
             if (s.notifyLowBattery && lowNow && !prev.optBoolean("low"))
@@ -102,8 +124,10 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 .put("charging", st.chargingStatus ?: "")
                 .put("precond", st.preconditioningOn)
                 .put("unlockedSince", unlockedSince)
+                .put("unlockedReport", unlockedReport)
+                .put("unlockedAsked", asked)
                 .put("odo", odo)
-                .put("unlockedNotified", unlockedSince > 0 && (prev.optBoolean("unlockedNotified") || now - unlockedSince > 10 * 60_000))
+                .put("unlockedNotified", unlockedSince > 0 && warned)
                 .put("low", lowNow)
                 .put("service", serviceSoon)
                 .toString()
