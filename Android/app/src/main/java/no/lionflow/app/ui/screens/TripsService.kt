@@ -228,34 +228,83 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     }
 }
 
-/** Picks the first and last day of a custom trips period. Days after today can't be picked. */
+/**
+ * Picks the first and last day of a custom trips period: quick choices, or each day on its own calendar
+ * (that one can jump by month and year, so dates far back are quick to reach). Days after today can't be picked.
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun TripRangePicker(current: no.lionflow.app.model.TripRange?, onDismiss: () -> Unit, onPick: (no.lionflow.app.model.TripRange) -> Unit) {
     val c = LocalLf.current
-    val todayUtc = remember { no.lionflow.app.model.TripRange.toPicker(System.currentTimeMillis()) }
-    val thisYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
-    val state = androidx.compose.material3.rememberDateRangePickerState(
-        initialSelectedStartDateMillis = current?.let { no.lionflow.app.model.TripRange.toPicker(it.from) },
-        initialSelectedEndDateMillis = current?.let { no.lionflow.app.model.TripRange.toPicker(it.until - 1) },
-        initialDisplayedMonthMillis = current?.let { no.lionflow.app.model.TripRange.toPicker(it.from) } ?: todayUtc,
-        yearRange = 2015..thisYear,
-        selectableDates = object : androidx.compose.material3.SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
-            override fun isSelectableYear(year: Int) = year <= thisYear
+    val R = no.lionflow.app.model.TripRange
+    val now = remember { System.currentTimeMillis() }
+    val today = remember { R.startOfDay(now) }
+    // Days as the picker keeps them: UTC midnight of each local day.
+    var first by remember { mutableStateOf(R.toPicker(current?.from ?: (today - 29 * 86_400_000L))) }
+    var last by remember { mutableStateOf(R.toPicker(current?.let { it.until - 1 } ?: now)) }
+    var editing by remember { mutableStateOf<String?>(null) }   // "first" or "last"
+    val fmt = SimpleDateFormat("EEE d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+    fun preset(from: Long, to: Long) { onPick(R.fromPicker(R.toPicker(from), R.toPicker(to))) }
+    val cal = { Calendar.getInstance().apply { timeInMillis = today } }
+    @Composable fun Chip(label: String, onClick: () -> Unit) =
+        Box(Modifier.clip(RoundedCornerShape(50)).background(c.raised).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Text(label, style = Type.small, color = c.text)
+        }
+
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = c.card,
+        title = { Text("Custom", color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Last 3 months") { preset(cal().apply { add(Calendar.MONTH, -3); add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis, now) }
+                    Chip("This year") { preset(cal().apply { set(Calendar.DAY_OF_YEAR, 1) }.timeInMillis, now) }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Last year") {
+                        val y = cal().apply { add(Calendar.YEAR, -1) }
+                        preset(y.apply { set(Calendar.DAY_OF_YEAR, 1) }.timeInMillis, y.apply { set(Calendar.MONTH, 11); set(Calendar.DAY_OF_MONTH, 31) }.timeInMillis)
+                    }
+                }
+                Divider()
+                for ((key, label, value) in listOf(Triple("first", "First day", first), Triple("last", "Last day", last))) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.raised).clickable { editing = key }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LfIcon(LfIcons.Calendar, c.muted, 18.dp)
+                        Text(label, style = Type.small, color = c.muted, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Text(fmt.format(Date(value)), style = Type.label, color = c.text)
+                    }
+                }
+            }
         },
-    )
-    androidx.compose.material3.DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(enabled = state.selectedStartDateMillis != null, onClick = {
-                val a = state.selectedStartDateMillis ?: return@TextButton
-                onPick(no.lionflow.app.model.TripRange.fromPicker(a, state.selectedEndDateMillis ?: a))
-            }) { Text("Done", color = c.accentInk) }
-        },
+        confirmButton = { TextButton(onClick = { onPick(R.fromPicker(first, last)) }) { Text("Done", color = c.accentInk) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = c.muted) } },
-    ) {
-        androidx.compose.material3.DateRangePicker(state = state, modifier = Modifier.weight(1f))
+    )
+
+    editing?.let { key ->
+        val todayUtc = R.toPicker(now)
+        val thisYear = Calendar.getInstance().get(Calendar.YEAR)
+        val state = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = if (key == "first") first else last,
+            yearRange = 2015..thisYear,
+            selectableDates = object : androidx.compose.material3.SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= todayUtc
+                override fun isSelectableYear(year: Int) = year <= thisYear
+            },
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { editing = null },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { d ->
+                        // Keep the period the right way round: moving one end past the other moves both.
+                        if (key == "first") { first = d; if (last < d) last = d } else { last = d; if (first > d) first = d }
+                    }
+                    editing = null
+                }) { Text("Done", color = c.accentInk) }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel", color = c.muted) } },
+        ) { androidx.compose.material3.DatePicker(state = state) }
     }
 }
 
