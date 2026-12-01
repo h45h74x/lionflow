@@ -126,6 +126,51 @@ internal class YouTubeScreen(ctx: CarContext, private val ui: CarUi, private val
         w.evaluateJavascript(SYNC_JS.replace("__DELAY__", "400"), null)
     }
 
+    // ---------------- typing ----------------
+
+    /**
+     * The phone's keyboard never shows on the car screen (the page lives on a virtual display without an input method),
+     * so sign-in and other text fields are typed with the car's own keyboard instead: the SearchTemplate keyboard,
+     * whose text is then put into the page's focused field.
+     * [x], [y]: where the user tapped, in CSS pixels. The keyboard opens only if that tap hit the focused field.
+     * Null means the keyboard button was pressed: use the focused field, or else the first visible one.
+     */
+    private var typing = false
+    private fun openKeyboard(x: Float?, y: Float?) {
+        val w = web ?: return
+        if (closing || typing) return
+        val js = FIELD_JS.replace("__X__", (x ?: -1f).toString()).replace("__Y__", (y ?: -1f).toString())
+            .replace("__FIND__", if (x == null) "true" else "false")
+        w.evaluateJavascript(js) { r ->
+            val f = try { if (r != null && r.startsWith("{")) org.json.JSONObject(r) else null } catch (_: Exception) { null }
+            if (f == null) {
+                if (x == null) CarToast.makeText(carContext, tr("No text field on this page"), CarToast.LENGTH_SHORT).show()
+                return@evaluateJavascript
+            }
+            if (closing || typing) return@evaluateJavascript
+            typing = true
+            val multiline = f.optBoolean("multiline")
+            val hint = f.optString("label").ifBlank { tr(if (f.optString("type") == "password") "Password" else "Type text") }
+            try {
+                screenManager.push(CarKeyboardScreen(carContext, hint, f.optString("value"), onDone = { typing = false }) { text -> typeText(text, !multiline) })
+            } catch (_: Exception) { typing = false }
+        }
+    }
+
+    /** Puts [text] in the page's focused field as if typed, then presses Enter to send it (Next / Sign in / Search). */
+    private fun typeText(text: String, enter: Boolean) {
+        main.post {
+            val w = web ?: return@post
+            w.evaluateJavascript(TYPE_JS.replace("__TEXT__", org.json.JSONObject.quote(text))) { r ->
+                if (r?.contains("ok") != true || !enter) return@evaluateJavascript
+                // A real Enter key, so the page sees a trusted key press.
+                val t = SystemClock.uptimeMillis()
+                w.dispatchKeyEvent(android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER, 0))
+                w.dispatchKeyEvent(android.view.KeyEvent(t, t + 20, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER, 0))
+            }
+        }
+    }
+
     // ---------------- controls on the left of the video ----------------
 
     private var controls: android.widget.LinearLayout? = null
@@ -146,6 +191,7 @@ internal class YouTubeScreen(ctx: CarContext, private val ui: CarUi, private val
         }
         add(no.lionflow.app.R.drawable.ic_car_search) { screenManager.push(YouTubeSearchScreen(carContext, site.name) { q -> search(q) }) }
         add(no.lionflow.app.R.drawable.ic_car_back) { web?.let { if (it.canGoBack()) it.goBack() } }
+        add(no.lionflow.app.R.drawable.ic_car_keyboard) { openKeyboard(null, null) }
         return col
     }
 
@@ -256,7 +302,11 @@ internal class YouTubeScreen(ctx: CarContext, private val ui: CarUi, private val
             // Anything else is a normal tap.
             val d = w.resources.displayMetrics.density
             w.evaluateJavascript(SEEK_JS.replace("__X__", (lx / d).toString()).replace("__Y__", (ly / d).toString())) { r ->
-                if (r?.contains("seek") != true) touch(target, lx, ly)
+                if (r?.contains("seek") != true) {
+                    touch(target, lx, ly)
+                    // The phone's keyboard can't show on the car screen: if the tap landed in a text field, open the car's own keyboard.
+                    if (target === w) main.postDelayed({ openKeyboard(lx / d, ly / d) }, 450)
+                }
             }
         }
     }
@@ -446,6 +496,66 @@ internal class YouTubeScreen(ctx: CarContext, private val ui: CarUi, private val
             })(__DELAY__);
         """.trimIndent()
 
+        /** The page's focused text field (looking inside shadow roots), as {type, label, value, multiline}, or null. */
+        private val FIELD_JS = """
+            (function(x, y, find) {
+              function editable(e) {
+                if (!e || e.disabled || e.readOnly) return false;
+                if (e.isContentEditable || e.tagName === 'TEXTAREA') return true;
+                if (e.tagName !== 'INPUT') return false;
+                return !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden|date|time|month|week|datetime-local)$/.test((e.type || '').toLowerCase());
+              }
+              function shown(e) { var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; }
+              var e = document.activeElement;
+              while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+              if (!editable(e)) {
+                if (!find) return null;
+                e = null;
+                var all = document.querySelectorAll('input, textarea, [contenteditable="true"]');
+                for (var i = 0; i < all.length; i++) if (editable(all[i]) && shown(all[i])) { e = all[i]; break; }
+                if (!e) return null;
+                e.focus();
+              } else if (!find) {
+                // Only when the tap was on the field itself, so taps elsewhere don't keep opening the keyboard.
+                var r = e.getBoundingClientRect();
+                if (x < r.left - 12 || x > r.right + 12 || y < r.top - 12 || y > r.bottom + 12) return null;
+              }
+              var type = (e.type || 'text').toLowerCase();
+              var label = (e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim();
+              if (!label && e.labels && e.labels.length) label = (e.labels[0].innerText || '').trim();
+              if (!label && e.getAttribute('aria-labelledby')) {
+                var l = document.getElementById(e.getAttribute('aria-labelledby').split(' ')[0]);
+                if (l) label = (l.innerText || '').trim();
+              }
+              var value = type === 'password' ? '' : (e.isContentEditable ? e.innerText : e.value) || '';
+              return { type: type, label: label.slice(0, 60), value: value.slice(0, 500), multiline: e.tagName === 'TEXTAREA' || !!e.isContentEditable };
+            })(__X__, __Y__, __FIND__)
+        """.trimIndent()
+
+        /** Replaces the focused field's text, firing the same events real typing does, so the page notices. Prints "ok". */
+        private val TYPE_JS = """
+            (function(s) {
+              var e = document.activeElement;
+              while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+              if (!e) return 'none';
+              e.focus();
+              if (e.isContentEditable) {
+                document.execCommand('selectAll', false, null);
+                document.execCommand('insertText', false, s);
+                return 'ok';
+              }
+              if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return 'none';
+              try { e.select(); document.execCommand('insertText', false, s); } catch (x) { }
+              if (e.value !== s) {
+                var proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, s);
+                e.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+              e.dispatchEvent(new Event('change', { bubbles: true }));
+              return 'ok';
+            })(__TEXT__)
+        """.trimIndent()
+
         private val HOSTS = listOf("youtube.com", "youtu.be", "google.com", "gstatic.com", "ytimg.com", "googlevideo.com")
 
         /** Only YouTube (and the Google pages it needs, like the cookie consent page) may open. */
@@ -467,6 +577,30 @@ class YouTubeSearchScreen(ctx: CarContext, private val siteName: String = "YouTu
         })
             .setHeaderAction(Action.BACK)
             .setSearchHint(tr("Search {0}").replace("{0}", siteName))
+            .setShowKeyboardByDefault(true)
+            .build()
+}
+
+/** The car's own keyboard, used to type into a field of the page shown on the car screen. */
+class CarKeyboardScreen(
+    ctx: CarContext,
+    private val hint: String,
+    private val initial: String,
+    private val onDone: () -> Unit,
+    private val onText: (String) -> Unit,
+) : Screen(ctx), DefaultLifecycleObserver {
+    init { lifecycle.addObserver(this) }
+    override fun onDestroy(owner: LifecycleOwner) = onDone()
+    override fun onGetTemplate(): Template =
+        SearchTemplate.Builder(object : SearchTemplate.SearchCallback {
+            override fun onSearchSubmitted(searchText: String) {
+                if (searchText.isNotEmpty()) onText(searchText)
+                screenManager.pop()
+            }
+        })
+            .setHeaderAction(Action.BACK)
+            .setSearchHint(hint)
+            .apply { if (initial.isNotEmpty()) setInitialSearchText(initial) }
             .setShowKeyboardByDefault(true)
             .build()
 }
