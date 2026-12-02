@@ -485,7 +485,10 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     }
 
     /** Trips are the server's answer: the trips (raw), and whether it said "no trips found" for the whole period. */
-    class TripsResult(val trips: List<JSONObject>, val noneFound: Boolean)
+    class TripsResult(val trips: List<JSONObject>, val noneFound: Boolean, val report: List<String> = emptyList())
+
+    /** What the server answered for one week: trips, pages, "no trip found", and whether the last page was full with no next link. */
+    private class WeekAnswer(val from: Long, val trips: Int, val pages: Int, val noneFound: Boolean, val fullLastPage: Boolean, val total: Int?)
 
     /**
      * All trips from [fromMillis] until now. Asked for week by week, each week following the server's own "next" links:
@@ -505,23 +508,43 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         }
         val none = java.util.concurrent.atomic.AtomicInteger()
         val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val answers = java.util.concurrent.ConcurrentLinkedQueue<WeekAnswer>()
         val lists = windows.map { (from, to) -> async { gate.acquire(); try {
             val got = LinkedHashMap<String, JSONObject>()
             var next: String? = null
             var n = 0
+            var said404 = false; var lastSize = 0; var total: Int? = null
             do {
                 // "404 / 40400 No trip was found" just means no trips in this period (some cars say so on every call).
                 val j = try { synchronized(iso) { Triple(iso.format(java.util.Date(from)), to?.let { iso.format(java.util.Date(it)) }, next) }.let { (a, b, c) -> trips(v, a, b, c) } }
-                catch (e: ApiException) { if (e.noData) { if (n == 0) none.incrementAndGet(); break } else throw e }
+                catch (e: ApiException) { if (e.noData) { if (n == 0) { none.incrementAndGet(); said404 = true }; break } else throw e }
                 val arr = j.optJSONObject("_embedded")?.optJSONArray("trips")
+                lastSize = arr?.length() ?: 0
+                if (n == 0 && j.has("total")) total = j.optInt("total")
                 var fresh = 0
                 if (arr != null) for (i in 0 until arr.length()) { val t = arr.optJSONObject(i) ?: continue; if (got.put(t.optString("id"), t) == null) fresh++ }
                 next = j.optJSONObject("_links")?.optJSONObject("next")?.optString("href")?.takeIf { it.isNotBlank() }
                 n++
             } while (next != null && fresh > 0 && n < 20)
+            answers += WeekAnswer(from, got.size, n, said404, lastSize >= 60 && next == null, total)
             got.values.toList()
         } finally { gate.release() } } }.awaitAll()
-        TripsResult(lists.flatten().distinctBy { it.optString("id") }, none.get() == windows.size)
+        TripsResult(lists.flatten().distinctBy { it.optString("id") }, none.get() == windows.size, weekReport(answers.sortedBy { it.from }))
+    }
+
+    /** A few log lines that show how far back the server's answers go, for checking missing history. */
+    private fun weekReport(a: List<WeekAnswer>): List<String> {
+        if (a.isEmpty()) return emptyList()
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val out = ArrayList<String>()
+        out += "trips: asked ${a.size} weeks from ${day.format(java.util.Date(a.first().from))}: ${a.count { it.trips > 0 }} with trips, " +
+            "${a.count { it.noneFound }} \"no trip found\", ${a.count { it.trips == 0 && !it.noneFound }} empty, ${a.count { it.pages > 1 }} with more pages"
+        a.firstOrNull { it.trips > 0 }?.let { out += "trips: oldest week with trips from the server starts ${day.format(java.util.Date(it.from))}" }
+        a.filter { it.fullLastPage }.takeIf { it.isNotEmpty() }?.let { f -> out += "trips: full last page and no next link (trips may be missing): " + f.joinToString { day.format(java.util.Date(it.from)) } }
+        a.filter { it.total != null && it.total > it.trips }.takeIf { it.isNotEmpty() }?.let { f -> out += "trips: server total above what came back: " + f.joinToString { "${day.format(java.util.Date(it.from))} ${it.trips}/${it.total}" } }
+        // Trips per week, oldest first, so a gap is easy to see.
+        out += "trips per week: " + a.joinToString(" ") { if (it.noneFound) "-" else "${it.trips}" }
+        return out
     }
 
     // ---------------- remote control setup ----------------

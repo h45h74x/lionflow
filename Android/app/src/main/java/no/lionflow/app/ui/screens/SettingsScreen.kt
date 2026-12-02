@@ -68,6 +68,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var pickLanguage by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
+    var confirmClearTrips by remember { mutableStateOf(false) }
     var showFeedback by remember { mutableStateOf(false) }
     var showChanges by remember { mutableStateOf(false) }
     var showCarData by remember { mutableStateOf(false) }
@@ -232,6 +233,13 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             }
             LinkRow("Import driving data", "From LionFlow, or the official app's CSV or .myp export", LfIcons.Upload) {
                 importer.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*"))
+            }
+            ToggleRow("Keep trip history on this phone",
+                "Peugeot keeps only about the last 2 months of trips. When on, every trip LionFlow downloads is also saved on this phone, with consumption and all details, so older periods stay available (a few MB a year, included in the backup). When off, you only see what Peugeot still has. Trips already gone from Peugeot can't be brought back.",
+                s.keepTrips) { v -> set { it.copy(keepTrips = v) }; if (v) vm.loadTrips() }
+            if (!s.keepTrips) {
+                val saved = remember(confirmClearTrips) { no.lionflow.app.data.TripHistory.count(ctx) }
+                if (saved > 0) LinkRow("Delete saved trip history", "$saved trips saved on this phone", LfIcons.Close) { confirmClearTrips = true }
             }
             ToggleRow("Tag similar trips automatically", "A trip with about the same distance and average speed as one you tagged gets the same tag", s.autoTagTrips) { v -> vm.setAutoTag(v) }
             if (s.autoTagTrips) { Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { AutoRouteOption(vm, s) }; Divider() }
@@ -416,6 +424,15 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 if (!ok) vm.toastText("That isn't a LionFlow backup")
             }) { Text("Restore", color = c.accentInk) } },
             dismissButton = { TextButton(onClick = { askRestore = null }) { Text("Cancel", color = c.muted) } },
+        )
+    }
+    if (confirmClearTrips) {
+        AlertDialog(
+            onDismissRequest = { confirmClearTrips = false }, containerColor = c.card,
+            title = { Text("Delete saved trip history?", color = c.text) },
+            text = { Text("Trips Peugeot no longer has will be gone for good.", style = Type.small, color = c.text2) },
+            confirmButton = { TextButton(onClick = { no.lionflow.app.data.TripHistory.clear(ctx); confirmClearTrips = false; vm.loadTrips() }) { Text("Delete", color = c.danger) } },
+            dismissButton = { TextButton(onClick = { confirmClearTrips = false }) { Text("Keep", color = c.muted) } },
         )
     }
     if (showLog) {
