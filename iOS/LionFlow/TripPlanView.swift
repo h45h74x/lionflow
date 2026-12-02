@@ -36,7 +36,7 @@ private func clockOf(_ ms: Int64) -> String {
     return TimeFmt.hm(p.hour ?? 0, p.minute ?? 0)
 }
 
-private func clockAt(_ p: Planner, _ minutes: Double) -> String { clockOf(p.departMillis() + Int64(minutes.roundToInt) * 60_000) }
+@MainActor private func clockAt(_ p: Planner, _ minutes: Double) -> String { clockOf(p.departMillis() + Int64(minutes.roundToInt) * 60_000) }
 
 /** A grey rounded box, the look of every group of rows in the planner. */
 private struct PlanBox<Content: View>: View {
