@@ -70,7 +70,10 @@ object ChargePower {
      */
     fun scheduledStart(st: VehicleStatus): Pair<Int, Int>? {
         val h = st.nextDelayedHour ?: return null
-        if (prefs?.getString(k("startMode"), "") == "immediate") return null
+        // Plugged in and paused: the car is waiting for its start time (also when it was set in the car or in
+        // MyPeugeot after LionFlow last turned it off).
+        val waiting = st.plugged && st.chargingStatus == "Stopped"
+        if (!waiting && prefs?.getString(k("startMode"), "") == "immediate") return null
         return h to (st.nextDelayedMinute ?: 0)
     }
 

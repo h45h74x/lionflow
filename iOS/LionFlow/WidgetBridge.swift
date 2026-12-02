@@ -72,7 +72,8 @@ final class WidgetBridge {
         } else if st.isCharging {
             w.chargeLine = tr("Charging\(kw)")
         } else {
-            w.chargeLine = tr(st.plugged ? "Plugged in · not charging" : "Not charging")
+            // Same words as the app: paused, full, or when it starts.
+            w.chargeLine = tr(st.plugged ? chargingLine(st) : "Not charging")
         }
         // The car doesn't report the temperature inside, so "Car" shows whether it is heating.
         w.cabinText = tr(st.preconditioningOn ? "Pre-heating" : "Not heating")

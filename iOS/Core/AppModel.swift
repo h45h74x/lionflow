@@ -1265,6 +1265,18 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Sets the car's scheduled (delayed) start, like the timer button in the car: it charges from that time.
+    func setScheduledStart(_ hour: Int, _ minute: Int) {
+        runCommand("Set scheduled start", optimistic: { s in
+            var s = s
+            s.nextDelayedHour = hour
+            s.nextDelayedMinute = minute
+            return s
+        }) { p in
+            await self.remote.charging(false, hour, minute, p)
+        }
+    }
+
     /// Turns off the car's scheduled (delayed) start, so it charges as soon as it is plugged in. "Stop charging"
     /// works by setting that scheduled start, so it can stay on afterwards.
     func clearScheduledStart() {

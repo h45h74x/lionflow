@@ -328,7 +328,8 @@ object CarHub {
     fun chargingLine(st: VehicleStatus): String = when {
         st.isCharging -> "Charging" + (no.lionflow.app.model.ChargePower.label(st)?.let { " at $it" } ?: "") + (no.lionflow.app.model.ChargePower.leftText(st) ?: "")
         st.chargingStatus == "Finished" -> "Charging complete"
-        st.plugged -> "Plugged in, not charging"
+        // Same words as the phone and the widget: paused, or when it starts.
+        st.plugged -> no.lionflow.app.ui.screens.chargingLine(st)
         else -> "Not plugged in"
     }
 

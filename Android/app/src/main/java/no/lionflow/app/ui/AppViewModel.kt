@@ -156,7 +156,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val ch = e.optJSONObject("extension")?.optJSONObject("electric")?.optJSONObject("charging")
             val load = e.optJSONObject("extension")?.optJSONObject("electric")?.optJSONObject("battery")?.optJSONObject("load")
             sb.append("${e.optString("type")}: level=${e.opt("level")} autonomy=${e.opt("autonomy")} updated=${e.optString("updatedAt")}")
-            if (ch != null) sb.append(" plugged=${ch.opt("plugged")} status=${ch.optString("status")}")
+            if (ch != null) sb.append(" plugged=${ch.opt("plugged")} status=${ch.optString("status")} mode=${ch.opt("chargingMode")} delayed=${ch.opt("nextDelayedTime")}")
             if (load != null) sb.append(" capacity=${load.opt("capacity")} residual=${load.opt("residual")}")
             sb.append("\n")
         } ?: sb.append("no energies in the answer (it has: ${raw.keys().asSequence().toList().sorted().joinToString(", ")})\n")
@@ -996,6 +996,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearScheduledStart() = runCommand("Turn off scheduled start") { p ->
         val st = _ui.value.status
         remote.charging(true, st?.nextDelayedHour ?: 1, st?.nextDelayedMinute ?: 0, p)
+    }
+
+    /** Sets the car's scheduled (delayed) start, like the timer button in the car: it charges from that time. */
+    fun setScheduledStart(hour: Int, minute: Int) = runCommand("Set scheduled start", { it.copy(nextDelayedHour = hour, nextDelayedMinute = minute) }) { p ->
+        remote.charging(false, hour, minute, p)
     }
 
     fun wakeUp() = runCommand("Wake car") { p -> remote.wakeUp(p) }

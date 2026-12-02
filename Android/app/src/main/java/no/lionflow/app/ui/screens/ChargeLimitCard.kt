@@ -171,7 +171,7 @@ private fun ChargeWindowSection(vm: AppViewModel, s: AppSettings, st: no.lionflo
 /** The clock picker (same look as "Leave at" in the trip planner). */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ClockDialog(title: String, minutes: Int, onClose: () -> Unit, onSet: (Int) -> Unit) {
+internal fun ClockDialog(title: String, minutes: Int, onClose: () -> Unit, extra: Pair<String, () -> Unit>? = null, onSet: (Int) -> Unit) {
     val c = LocalLf.current
     val time = androidx.compose.material3.rememberTimePickerState(initialHour = minutes / 60, initialMinute = minutes % 60, is24Hour = no.lionflow.app.ui.l10n.TimeFmt.use24)
     androidx.compose.material3.AlertDialog(
@@ -188,7 +188,12 @@ private fun ClockDialog(title: String, minutes: Int, onClose: () -> Unit, onSet:
             ))
         },
         confirmButton = { androidx.compose.material3.TextButton(onClick = { onSet(time.hour * 60 + time.minute) }) { Text("Set", color = c.accentInk) } },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("Cancel", color = c.muted) } },
+        dismissButton = {
+            Row {
+                extra?.let { (label, act) -> androidx.compose.material3.TextButton(onClick = act) { Text(label, color = c.accentInk) } }
+                androidx.compose.material3.TextButton(onClick = onClose) { Text("Cancel", color = c.muted) }
+            }
+        },
     )
 }
 

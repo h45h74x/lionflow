@@ -18,6 +18,7 @@ struct ChargingView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
     @Environment(\.confirm) private var confirm
+    @State private var pickStart = false
     let wide: Bool
 
     var body: some View {
@@ -73,8 +74,8 @@ struct ChargingView: View {
         if let t = sched { start = TimeFmt.hm(t.hour, t.minute) }
         var health = "—"
         if let h = st?.batteryHealthPct { health = pct(h) + " %" }
-        // The car waits for the scheduled time; it is turned off here.
-        let canTurnOff = sched != nil && model.remoteReady && ui.commandInProgress == nil
+        // The car waits for the scheduled time (like the timer button in the car); set or turned off here.
+        let canChange = model.remoteReady && ui.commandInProgress == nil
         return LfCard {
             DetailRow(label: "Charging power", value: power)
             LfDivider()
@@ -82,9 +83,25 @@ struct ChargingView: View {
             LfDivider()
             DetailRow(label: "Type", value: kind)
             LfDivider()
-            DetailRow(label: "Scheduled start", value: start, action: canTurnOff ? "Turn off" : nil) {
-                confirm(st?.plugged == true ? "Turn off scheduled start? Charging starts now." : "Turn off scheduled start?") { model.clearScheduledStart() }
-            }
+            DetailRow(label: "Scheduled start", value: start, action: canChange ? "Change" : nil) { pickStart = true }
+                .sheet(isPresented: $pickStart) {
+                    ScheduledStartSheet(
+                        hour: sched?.hour ?? st?.nextDelayedHour ?? 23, minute: sched?.minute ?? st?.nextDelayedMinute ?? 0,
+                        canTurnOff: sched != nil,
+                        onSet: { h, m in
+                            pickStart = false
+                            if st?.isCharging == true {
+                                confirm(tr("Charging pauses until {0}. Set the scheduled start?").replacingOccurrences(of: "{0}", with: TimeFmt.hm(h, m))) { model.setScheduledStart(h, m) }
+                            } else {
+                                model.setScheduledStart(h, m)
+                            }
+                        },
+                        onTurnOff: {
+                            pickStart = false
+                            confirm(st?.plugged == true ? "Turn off scheduled start? Charging starts now." : "Turn off scheduled start?") { model.clearScheduledStart() }
+                        },
+                        onCancel: { pickStart = false })
+                }
             LfDivider()
             DetailRow(label: "Battery health", value: health, translate: false)
             EstimatedHealth(compact: false)
@@ -875,5 +892,45 @@ private struct PlaceEditor: View {
             lat = place.lat
             lon = place.lon
         }
+    }
+}
+
+/// Picks the car's scheduled start time, like the timer button in the car.
+private struct ScheduledStartSheet: View {
+    @Environment(\.lf) private var c
+    let canTurnOff: Bool
+    let onSet: (Int, Int) -> Void
+    let onTurnOff: () -> Void
+    let onCancel: () -> Void
+    @State private var time: Date
+
+    init(hour: Int, minute: Int, canTurnOff: Bool, onSet: @escaping (Int, Int) -> Void, onTurnOff: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.canTurnOff = canTurnOff
+        self.onSet = onSet
+        self.onTurnOff = onTurnOff
+        self.onCancel = onCancel
+        _time = State(initialValue: Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date())
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            T("Scheduled start").font(LfType.stat).foregroundColor(c.text)
+            DatePicker("", selection: $time, displayedComponents: .hourAndMinute)
+                .datePickerStyle(WheelDatePickerStyle())
+                .labelsHidden()
+                .environment(\.locale, Locale(identifier: TimeFmt.use24 ? "en_GB" : "en_US"))
+            HStack {
+                if canTurnOff { Button(action: onTurnOff) { T("Turn off").foregroundColor(c.accentInk) } }
+                Spacer()
+                Button(action: onCancel) { T("Cancel").foregroundColor(c.muted) }
+                Button(action: {
+                    let p = Calendar.current.dateComponents([.hour, .minute], from: time)
+                    onSet(p.hour ?? 0, p.minute ?? 0)
+                }) { T("Set").font(LfType.label).foregroundColor(c.accentInk) }
+                .padding(.leading, 16)
+            }
+        }
+        .padding(24)
+        .background(c.bg.ignoresSafeArea())
     }
 }

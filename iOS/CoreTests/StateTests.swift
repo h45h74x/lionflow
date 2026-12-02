@@ -143,14 +143,18 @@ final class StateTests: XCTestCase {
     }
 
     /// The car reports its scheduled start time also when it is set to charge right away: after LionFlow's
-    /// "Turn off" the time isn't shown as a scheduled start any more.
+    /// "Turn off" the time isn't shown as a scheduled start any more, unless the car is plugged in and waiting.
     func testScheduledStartIsHiddenAfterTurningItOff() {
-        var st = status(pct: 50, plugged: true)
+        var st = status(pct: 50, plugged: false)
         st.nextDelayedHour = 2
         st.nextDelayedMinute = 0
         XCTAssertEqual(ChargePower.scheduledStart(st)?.hour, 2)
         ChargePower.rememberStartMode(immediate: true)
         XCTAssertNil(ChargePower.scheduledStart(st))
+        // Plugged in and paused: the car waits for its time (set again with the timer button in the car).
+        var waiting = status(pct: 50, plugged: true)
+        waiting.nextDelayedHour = 23
+        XCTAssertEqual(ChargePower.scheduledStart(waiting)?.hour, 23)
         ChargePower.rememberStartMode(immediate: false)
         XCTAssertEqual(ChargePower.scheduledStart(st)?.minute, 0)
         st.nextDelayedHour = nil

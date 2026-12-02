@@ -98,8 +98,11 @@ enum ChargePower {
     /// so LionFlow remembers what it last sent. Nil when there is no scheduled start, or LionFlow turned it off.
     static func scheduledStart(_ st: VehicleStatus) -> (hour: Int, minute: Int)? {
         guard let h = st.nextDelayedHour else { return nil }
+        // Plugged in and paused: the car is waiting for its start time (also when it was set in the car or in
+        // MyPeugeot after LionFlow last turned it off).
+        let waiting = st.plugged && st.chargingStatus == "Stopped"
         lock.lock(); defer { lock.unlock() }
-        if prefs?.string(k("startMode")) == "immediate" { return nil }
+        if !waiting && prefs?.string(k("startMode")) == "immediate" { return nil }
         return (h, st.nextDelayedMinute ?? 0)
     }
 

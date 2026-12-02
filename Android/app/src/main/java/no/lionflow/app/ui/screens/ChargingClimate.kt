@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
@@ -88,10 +91,22 @@ fun ChargingScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean)
             DetailRow("Type", when (st?.chargingMode) { "Quick" -> "Fast (DC)"; "Slow" -> "AC"; else -> "—" })
             Divider()
             val sched = st?.let { no.lionflow.app.model.ChargePower.scheduledStart(it) }
+            var pickStart by remember { mutableStateOf(false) }
             DetailRow("Scheduled start", sched?.let { no.lionflow.app.ui.l10n.TimeFmt.hm(it.first, it.second) } ?: "Not set",
-                // The car waits for this time; turned off here unless LionFlow's own charging times use it.
-                action = if (sched != null && vm.remoteReady && !s.chargeWindowOn && ui.commandInProgress == null) "Turn off" else null) {
-                confirm(if (st?.plugged == true) "Turn off scheduled start? Charging starts now." else "Turn off scheduled start?") { vm.clearScheduledStart() }
+                // The car waits for this time (like the timer button in the car); not while LionFlow's own charging times use it.
+                action = if (vm.remoteReady && !s.chargeWindowOn && ui.commandInProgress == null) "Change" else null) { pickStart = true }
+            if (pickStart) {
+                val at = sched ?: ((st?.nextDelayedHour ?: 23) to (st?.nextDelayedMinute ?: 0))
+                ClockDialog("Scheduled start", at.first * 60 + at.second, onClose = { pickStart = false },
+                    extra = if (sched != null) "Turn off" to {
+                        pickStart = false
+                        confirm(if (st?.plugged == true) "Turn off scheduled start? Charging starts now." else "Turn off scheduled start?") { vm.clearScheduledStart() }
+                    } else null) { m ->
+                    pickStart = false
+                    val t = no.lionflow.app.ui.l10n.TimeFmt.hm(m / 60, m % 60)
+                    if (st?.isCharging == true) confirm(no.lionflow.app.ui.l10n.L10n.tr("Charging pauses until {0}. Set the scheduled start?").replace("{0}", t)) { vm.setScheduledStart(m / 60, m % 60) }
+                    else vm.setScheduledStart(m / 60, m % 60)
+                }
             }
             Divider()
             DetailRow("Battery health", st?.batteryHealthPct?.let { "${it.toInt()} %" } ?: "—")

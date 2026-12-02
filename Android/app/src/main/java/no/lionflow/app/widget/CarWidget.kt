@@ -40,6 +40,7 @@ object WidgetData {
             .put("range", st.rangeKm ?: -1.0)
             .put("charging", st.isCharging)
             .put("plugged", st.plugged)
+            .put("plugLine", if (st.plugged && !st.isCharging) no.lionflow.app.ui.screens.chargingLine(st) else "")
             .put("remaining", no.lionflow.app.model.ChargePower.timeLeft(st)?.first ?: -1)
             .put("remainingTo", no.lionflow.app.model.ChargePower.timeLeft(st)?.second ?: -1)
             .put("fuel", st.energyType == "Fuel")
@@ -204,7 +205,7 @@ class CarWidget : AppWidgetProvider() {
                 v.setTextViewText(R.id.w_charging, tr(when {
                     charging && remaining > 0 -> "Charging${snap.optString("kw").takeIf { it.isNotBlank() }?.let { " $it" } ?: ""} · ${remaining / 60} h ${remaining % 60} min left${snap.optInt("remainingTo", -1).takeIf { it > 0 }?.let { " to $it %" } ?: ""}"
                     charging -> "Charging${snap.optString("kw").takeIf { it.isNotBlank() }?.let { " $it" } ?: ""}"
-                    plugged -> "Plugged in · not charging"
+                    plugged -> snap.optString("plugLine").ifBlank { "Plugged in · not charging" }
                     else -> "Not charging"
                 }))
                 v.setTextColor(R.id.w_charging, ctx.getColor(if (charging) R.color.widget_text else R.color.widget_muted))
