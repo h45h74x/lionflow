@@ -508,6 +508,45 @@ final class TourTests: XCTestCase {
         }
         demo("Home")
     }
+
+    // MARK: The trip planner
+
+    /// The planner opens from the map, takes an address and shows a plan. Finding the address and the route needs
+    /// the internet, so only the form itself is required: the rest is looked at in the pictures.
+    func test13TheTripPlanner() {
+        demo("Map")
+        let pill = buttons("Plan a trip").firstMatch
+        guard pill.waitForExistence(timeout: 10) else {
+            snap("MISSING-plan-a-trip")
+            XCTFail("no \"Plan a trip\" on the map")
+            return
+        }
+        pill.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        snap("plan-form")
+        see("Where to?")
+        alive("opening the trip planner")
+        let field = app.textFields.firstMatch
+        guard field.waitForExistence(timeout: 4) else { return }
+        field.tap()
+        field.typeText("Lillehammer")
+        Thread.sleep(forTimeInterval: 5.0)
+        snap("plan-search")
+        let hit = buttons("Lillehammer").firstMatch
+        guard hit.exists else { return }
+        hit.tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        snap("plan-ready")
+        let plan = buttons("Plan trip").firstMatch
+        guard plan.exists else { return }
+        plan.tap()
+        _ = texts("Arrive").firstMatch.waitForExistence(timeout: 75)
+        Thread.sleep(forTimeInterval: 3.0)
+        snap("plan-result")
+        nudge(-0.3)
+        snap("plan-result-lower")
+        alive("planning a trip")
+    }
 }
 
 /** A picture taken beside the test while it holds a finger down. */
