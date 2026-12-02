@@ -240,7 +240,7 @@ final class TourTests: XCTestCase {
         see("Reaches")
         bar("Climate")
         see("Pre-heating")
-        bar("Trips")
+        bar("History")
         see("km driven")
         for tab in ["Map", "Service", "Settings"] {
             bar("More")
