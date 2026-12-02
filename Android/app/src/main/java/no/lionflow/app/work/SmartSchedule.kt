@@ -101,6 +101,14 @@ object SmartSchedule {
             PeriodicWorkRequestBuilder<SmartWorker>(15, TimeUnit.MINUTES).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
     }
 
+    /** Whether the forecast [temp] lets a schedule run: colder than [cold] and/or warmer than [warm], as [mode] says. */
+    fun smartTempOk(mode: String, cold: Int, warm: Int, temp: Double): Boolean = when (mode) {
+        "below" -> temp < cold
+        "above" -> temp > warm
+        "both" -> temp < cold || temp > warm
+        else -> true
+    }
+
     /** One check. Returns a short message if something was changed in the car. */
     suspend fun run(app: LionFlowApp): String? {
         val s = app.settings.value
@@ -120,7 +128,7 @@ object SmartSchedule {
         var text: String? = null
         for ((p, at) in due) {
             val temp = weather.hours.minByOrNull { kotlin.math.abs(it.timeMillis - at) }?.tempC ?: weather.tempC
-            val tempOk = when (s.smartMode) { "below" -> temp < s.smartTemp; "above" -> temp > s.smartTemp; else -> true }
+            val tempOk = smartTempOk(s.smartMode, s.smartCold, s.smartWarm, temp)
             val ok = tempOk && (!s.smartPlugged || st.plugged)
             if (ok) { off.remove(p.slot); why.remove(p.slot.toString()) }
             else { off.add(p.slot); why.put(p.slot.toString(), JSONObject().put("at", at).put("plug", tempOk).put("temp", Math.round(temp).toInt())) }

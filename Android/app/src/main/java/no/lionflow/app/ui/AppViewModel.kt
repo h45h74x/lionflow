@@ -405,8 +405,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _ui.update { it.copy(signingIn = true) }
             try {
+                val before = api.customerId
                 api.exchangeCode(code)
                 try { api.loadUserInfo() } catch (e: AuthExpiredException) { throw e } catch (_: Exception) {}
+                // Remote control kept from before the sign-in ended belongs to that account only.
+                if (before != null && api.customerId != null && api.customerId != before) remote.forget()
+                val keepRemote = remote.isSetUp
                 // Some accounts answer "No vehicle found" (404 / 40400) when the car isn't available to third-party apps: not a failed sign-in.
                 var none = false
                 val all = try { api.vehicles() } catch (e: no.lionflow.app.api.ApiException) {
@@ -419,7 +423,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 settings.saveAccounts(if (accs.any { it.id == cur }) accs.map { if (it.id == cur) it.copy(brand = settings.value.brand, country = settings.value.country) else it }
                     else accs + no.lionflow.app.data.SettingsStore.Account(cur, settings.value.brand, settings.value.country))
                 v?.let { no.lionflow.app.model.ChargeLog.setVin(it.vin); no.lionflow.app.model.ChargePower.setVin(it.vin) }
-                _ui.update { it.copy(vehicle = v, vehicles = all, signingIn = false, phase = Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
+                _ui.update { it.copy(vehicle = v, vehicles = all, signingIn = false, phase = if (keepRemote) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
+                if (keepRemote) { remote.addLog("signed in again · remote control kept"); onUnlocked() }
                 if (v == null) toast(if (none) "Signed in, but ${no.lionflow.app.model.Brands.current.display} says no car is available on this account for the country you chose. If the car shows in ${no.lionflow.app.model.Brands.current.app}, check that the country matches the one in that app. Some newer cars can't be reached by other apps yet."
                     else "No car found on this account — add it in the MyPeugeot app first")
             } catch (e: Exception) {
@@ -511,6 +516,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openRemoteSetup() = _ui.update { it.copy(phase = Phase.SetupRemote, smsSent = false, setupError = null) }
+
+    /**
+     * Peugeot ended the sign-in. Write why in the command log, and keep remote control set up: after signing in again
+     * to the same account there is no new SMS code or security code to enter.
+     */
+    private fun sessionExpired(e: AuthExpiredException) {
+        remote.addLog("signed out by Peugeot: ${e.detail}")
+        toast("Your Peugeot session expired — please sign in again")
+        remote.disconnect()
+        ticker?.cancel()
+        api.forgetSignIn()
+        _ui.value = UiState(phase = Phase.SignedOut, photoPath = curPhoto(), serviceHistory = loadHistory())
+    }
 
     fun signOut() {
         if (isDemo) { exitDemo(); return }
@@ -734,8 +752,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: AuthExpiredException) {
                 if (profile != api.profile) return@launch
                 _ui.update { it.copy(refreshing = false) }
-                toast("Your Peugeot session expired — please sign in again")
-                signOut()
+                sessionExpired(e)
             } catch (e: Exception) {
                 if (profile != api.profile) return@launch
                 _ui.update { it.copy(refreshing = false) }
@@ -885,10 +902,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun smartWhy(slot: Int) = no.lionflow.app.work.SmartSchedule.why(app(), slot)
 
     /** Turn Smart schedule on/off or change its limit. */
-    fun setSmart(mode: String, temp: Int) {
+    fun setSmart(mode: String, cold: Int = settings.value.smartCold, warm: Int = settings.value.smartWarm) {
         val wasOn = settings.value.smartMode.isNotEmpty()
         if (mode.isNotEmpty() && !wasOn) no.lionflow.app.work.SmartSchedule.setDesired(app(), _ui.value.status?.programs.orEmpty())
-        settings.update { it.copy(smartMode = mode, smartTemp = temp) }
+        // With both limits on, the warm one stays above the cold one (else every temperature would run).
+        settings.update { it.copy(smartMode = mode, smartCold = cold, smartWarm = if (mode == "both" && warm <= cold) cold + 1 else warm) }
         if (mode.isEmpty() && wasOn) {
             // Give the car the user's own schedules back.
             val want = no.lionflow.app.work.SmartSchedule.desired(app())

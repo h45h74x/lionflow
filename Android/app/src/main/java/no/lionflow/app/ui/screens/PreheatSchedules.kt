@@ -179,30 +179,51 @@ private fun ScheduleEditor(p: Program, isNew: Boolean, onSave: (Program) -> Unit
     )
 }
 
-/** Only pre-heat when it is colder (or warmer) than a set temperature, checked about an hour before the time. */
+@Composable
+private fun SmartLimit(label: String, active: Boolean, value: Int, s: no.lionflow.app.data.AppSettings, onActive: (Boolean) -> Unit, onValue: (Int) -> Unit) {
+    val c = LocalLf.current
+    ToggleRow(label, null, active, showDivider = false) { onActive(it) }
+    if (active) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Text("−", style = Type.stat, color = c.accentInk, modifier = Modifier.clickable { onValue(value - 1) }.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text(no.lionflow.app.ui.fmtTemp(value.toDouble(), s), style = Type.stat, color = c.text)
+        Text("+", style = Type.stat, color = c.accentInk, modifier = Modifier.clickable { onValue(value + 1) }.padding(horizontal = 24.dp, vertical = 8.dp))
+    }
+}
+
+/** Only pre-heat when it is colder and/or warmer than set temperatures, checked about an hour before the time. */
 @Composable
 private fun SmartScheduleCard(vm: AppViewModel, ui: UiState) {
     val c = LocalLf.current
     val s by vm.settings.state.collectAsState()
     val on = s.smartMode.isNotEmpty()
-    val mode = s.smartMode.ifEmpty { "below" }
+    val coldOn = s.smartMode == "below" || s.smartMode == "both"
+    val warmOn = s.smartMode == "above" || s.smartMode == "both"
+    fun modeOf(cold: Boolean, warm: Boolean) = when { cold && warm -> "both"; cold -> "below"; warm -> "above"; else -> "any" }
     LfCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Smart schedule", style = Type.label, color = c.text)
                 Text("Your pre-heat schedules only run when the temperature fits. About an hour before one is due, LionFlow checks the forecast and keeps it on, or switches it off for that time.", style = Type.tiny, color = c.muted)
             }
-            Toggle(on, "Smart schedule") { v -> vm.setSmart(if (v) mode else "", s.smartTemp) }
+            Toggle(on, "Smart schedule") { v -> vm.setSmart(if (v) "below" else "") }
         }
         if (on) {
-            no.lionflow.app.ui.components.Segmented(listOf("below" to "Run if colder than", "above" to "Run if warmer than"), mode, Modifier.fillMaxWidth()) { vm.setSmart(it, s.smartTemp) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Text("−", style = Type.stat, color = c.accentInk, modifier = Modifier.clickable { vm.setSmart(mode, (s.smartTemp - 1).coerceAtLeast(-30)) }.padding(horizontal = 24.dp, vertical = 8.dp))
-                Text(no.lionflow.app.ui.fmtTemp(s.smartTemp.toDouble(), s), style = Type.stat, color = c.text)
-                Text("+", style = Type.stat, color = c.accentInk, modifier = Modifier.clickable { vm.setSmart(mode, (s.smartTemp + 1).coerceAtMost(40)) }.padding(horizontal = 24.dp, vertical = 8.dp))
+            // Each limit on its own, so "colder than 10 or warmer than 23" works. They never cross.
+            SmartLimit("Run if colder than", coldOn, s.smartCold, s, { vm.setSmart(modeOf(it, warmOn)) }) { v ->
+                val cold = v.coerceIn(-30, 40)
+                vm.setSmart(s.smartMode, cold, if (warmOn) maxOf(s.smartWarm, cold + 1) else s.smartWarm)
             }
-            val t = no.lionflow.app.ui.fmtTemp(s.smartTemp.toDouble(), s)
-            Text(if (mode == "below") "Schedules run when the forecast is colder than $t, and are skipped when it is $t or warmer." else "Schedules run when the forecast is warmer than $t, and are skipped when it is $t or colder.", style = Type.small, color = c.text2)
+            SmartLimit("Run if warmer than", warmOn, s.smartWarm, s, { vm.setSmart(modeOf(coldOn, it)) }) { v ->
+                val warm = v.coerceIn(-30, 40)
+                vm.setSmart(s.smartMode, if (coldOn) minOf(s.smartCold, warm - 1) else s.smartCold, warm)
+            }
+            val cold = no.lionflow.app.ui.fmtTemp(s.smartCold.toDouble(), s)
+            val warm = no.lionflow.app.ui.fmtTemp(s.smartWarm.toDouble(), s)
+            when {
+                coldOn && warmOn -> Text("Schedules run when the forecast is colder than $cold or warmer than $warm, and are skipped in between.", style = Type.small, color = c.text2)
+                coldOn -> Text("Schedules run when the forecast is colder than $cold, and are skipped when it is $cold or warmer.", style = Type.small, color = c.text2)
+                warmOn -> Text("Schedules run when the forecast is warmer than $warm, and are skipped when it is $warm or colder.", style = Type.small, color = c.text2)
+            }
             ToggleRow("Only if plugged in", "Skip the pre-heat when the car isn't connected to a charger, so it doesn't use the battery.", s.smartPlugged, showDivider = false) { vm.setSmartPlugged(it) }
             Text("Needs remote control and a little 12 V battery: the car is woken for each change. It uses the forecast, so it can be a few degrees off.", style = Type.tiny, color = c.muted)
         }

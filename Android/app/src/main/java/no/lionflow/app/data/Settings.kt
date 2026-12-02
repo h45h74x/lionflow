@@ -31,9 +31,13 @@ data class AppSettings(
     val notifyService: Boolean = false,
     val carName: String = "My Peugeot",
     val wakeOnOpen: Boolean = true,
-    /** Smart pre-heat schedule: "" = off, "below" = only when colder than smartTemp, "above" = only when warmer. */
+    /**
+     * Smart pre-heat schedule: "" = off, "below" = only when colder than [smartCold], "above" = only when warmer than
+     * [smartWarm], "both" = either, "any" = no temperature limit (only "plugged in", if that is on).
+     */
     val smartMode: String = "",
-    val smartTemp: Int = 0,
+    val smartCold: Int = 5,
+    val smartWarm: Int = 25,
     /** Smart schedule: only pre-heat when the car is plugged in. */
     val smartPlugged: Boolean = false,
     /** Wake the car from the background every N hours. 0 = never (default). */
@@ -111,7 +115,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         carName = p.getString("carName", "My Peugeot") ?: "My Peugeot",
         wakeOnOpen = p.getBoolean("wakeOnOpen", true),
         smartMode = p.getString("smartMode", "") ?: "",
-        smartTemp = p.getInt("smartTemp", 0),
+        // Before there were two limits, one "smartTemp" was the limit for either mode.
+        smartCold = p.getInt("smartCold", if (p.getString("smartMode", "") == "below") p.getInt("smartTemp", 5) else 5),
+        smartWarm = p.getInt("smartWarm", if (p.getString("smartMode", "") == "above") p.getInt("smartTemp", 25) else 25),
         smartPlugged = p.getBoolean("smartPlugged", false),
         bgWakeHours = p.getInt("bgWakeHours", 0),
         autoUpdate = p.getBoolean("autoUpdate", true),
@@ -183,7 +189,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putString("carName", s.carName)
             .putBoolean("wakeOnOpen", s.wakeOnOpen)
             .putString("smartMode", s.smartMode)
-            .putInt("smartTemp", s.smartTemp)
+            .putInt("smartCold", s.smartCold)
+            .putInt("smartWarm", s.smartWarm)
             .putBoolean("smartPlugged", s.smartPlugged)
             .putInt("bgWakeHours", s.bgWakeHours)
             .putBoolean("autoUpdate", s.autoUpdate)

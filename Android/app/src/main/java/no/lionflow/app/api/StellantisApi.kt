@@ -196,7 +196,8 @@ data class Vehicle(
     }
 }
 
-class AuthExpiredException : Exception("Signed out — please sign in again")
+/** Peugeot no longer accepts the sign-in. [detail] says why (HTTP code and Peugeot's answer), for the command log. */
+class AuthExpiredException(val detail: String = "no sign-in stored") : Exception("Signed out — please sign in again")
 
 /**
  * The Stellantis (ex-PSA) connected-car API, used the same way the MyPeugeot app uses it.
@@ -247,22 +248,21 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
      * was started for, even if another car or account was picked while the request was out.
      */
     private suspend fun refreshOauth(prof: String = secure.profile) {
-        val refresh = secure.get(K_REFRESH, prof) ?: throw AuthExpiredException()
+        val refresh = secure.get(K_REFRESH, prof) ?: throw AuthExpiredException("no refresh token stored")
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(refresh)}"
         try {
             tokenRequest(url, prof)
         } catch (e: ApiException) {
-            if (e.code == 401 || (e.code == 400 && tokenIsDead(e))) throw AuthExpiredException()
+            if (e.code == 401 || (e.code == 400 && tokenIsDead(e))) throw AuthExpiredException("renewing the sign-in → ${e.code} · ${e.message.orEmpty().take(300)}")
             throw e
         }
     }
 
-    /** A 400 that is about something else than the token (a bad request, the wrong client) is not a reason to sign out. */
-    private fun tokenIsDead(e: ApiException): Boolean {
-        val m = e.message.orEmpty().lowercase()
-        if (m.contains("invalid_grant")) return true
-        return listOf("invalid_request", "invalid_client", "unauthorized_client", "unsupported_grant_type", "invalid_scope").none { m.contains(it) }
-    }
+    /**
+     * Only Peugeot saying the token itself is no good ("invalid_grant") signs you out. Any other 400 (a bad request,
+     * the wrong client, an error page from a busy server) is kept as an error: the next try may well work.
+     */
+    private fun tokenIsDead(e: ApiException): Boolean = e.message.orEmpty().lowercase().contains("invalid_grant")
 
     private suspend fun tokenRequest(url: String, prof: String = secure.profile) {
         val req = Request.Builder().url(url)
@@ -569,6 +569,11 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
 
     fun signOut() {
         secure.clear()
+    }
+
+    /** Peugeot ended the sign-in: forget only the sign-in itself. Remote control (SMS setup, security code) stays. */
+    fun forgetSignIn() {
+        listOf(K_ACCESS, K_REFRESH, K_EXPIRES).forEach { secure.put(it, null) }
     }
 
     companion object {

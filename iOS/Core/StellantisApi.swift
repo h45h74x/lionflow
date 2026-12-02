@@ -72,22 +72,23 @@ final class StellantisApi: @unchecked Sendable {
     /// token is saved in the Keychain before anything else is done with the answer, and it goes to the account the
     /// renewal was started for, even if another car or account was picked while the request was out.
     private func refreshOauth(_ prof: String) async throws {
-        guard let refresh = secure.get(Self.kRefresh, prof) else { throw AuthExpiredException() }
+        guard let refresh = secure.get(Self.kRefresh, prof) else { throw AuthExpiredException(detail: "no refresh token stored") }
         let url = "\(cfg.oauthUrl)/am/oauth2/access_token?grant_type=refresh_token&refresh_token=\(urlEncode(refresh))"
         do {
             try await tokenRequest(url, prof)
         } catch let e as ApiException {
-            if e.code == 401 || (e.code == 400 && tokenIsDead(e)) { throw AuthExpiredException() }
+            if e.code == 401 || (e.code == 400 && tokenIsDead(e)) {
+                throw AuthExpiredException(detail: "renewing the sign-in → \(e.code) · \(e.message.prefix(300))")
+            }
             throw e
         }
     }
 
-    /** A 400 that is about something else than the token (a bad request, the wrong client) is not a reason to sign out. */
-    private func tokenIsDead(_ e: ApiException) -> Bool {
-        let m = e.message.lowercased()
-        if m.contains("invalid_grant") { return true }
-        return !["invalid_request", "invalid_client", "unauthorized_client", "unsupported_grant_type", "invalid_scope"].contains { m.contains($0) }
-    }
+    /**
+     * Only Peugeot saying the token itself is no good ("invalid_grant") signs you out. Any other 400 (a bad request,
+     * the wrong client, an error page from a busy server) is kept as an error: the next try may well work.
+     */
+    private func tokenIsDead(_ e: ApiException) -> Bool { e.message.lowercased().contains("invalid_grant") }
 
     private func tokenRequest(_ url: String, _ prof: String) async throws {
         let req = try Http.request(url, method: "POST", headers: [
@@ -465,4 +466,9 @@ final class StellantisApi: @unchecked Sendable {
     func currentAccessToken() -> String? { secure.get(Self.kAccess) }
 
     func signOut() { secure.clear() }
+
+    /** Peugeot ended the sign-in: forget only the sign-in itself. Remote control (SMS setup, security code) stays. */
+    func forgetSignIn() {
+        for k in [Self.kAccess, Self.kRefresh, Self.kExpires] { secure.put(k, nil) }
+    }
 }

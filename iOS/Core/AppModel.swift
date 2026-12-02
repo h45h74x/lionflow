@@ -576,8 +576,12 @@ final class AppModel: ObservableObject {
         ui.signingIn = true
         Task {
             do {
+                let before = self.api.customerId
                 try await self.api.exchangeCode(code)
                 do { _ = try await self.api.loadUserInfo() } catch let e as AuthExpiredException { throw e } catch {}
+                // Remote control kept from before the sign-in ended belongs to that account only.
+                if let b = before, let now = self.api.customerId, now != b { self.remote.forget() }
+                let keepRemote = self.remote.isSetUp
                 // Some accounts answer "No vehicle found" (404 / 40400) when the car isn't available to third-party apps: not a failed sign-in.
                 var none = false
                 var all: [Vehicle] = []
@@ -601,9 +605,13 @@ final class AppModel: ObservableObject {
                 next.vehicle = v
                 next.vehicles = all
                 next.signingIn = false
-                next.phase = .setupRemote
+                next.phase = keepRemote ? .ready : .setupRemote
                 next.photoPath = v.flatMap { self.photo($0.vin) }
                 self.ui = next
+                if keepRemote {
+                    self.remote.addLog("signed in again · remote control kept")
+                    self.onUnlocked()
+                }
                 if v == nil {
                     self.toast(none
                         ? "Signed in, but \(Brands.current.display) says no car is available on this account for the country you chose. If the car shows in \(Brands.current.app), check that the country matches the one in that app. Some newer cars can't be reached by other apps yet."
@@ -714,6 +722,23 @@ final class AppModel: ObservableObject {
         ui.phase = .setupRemote
         ui.smsSent = false
         ui.setupError = nil
+    }
+
+    /**
+     * Peugeot ended the sign-in. Keep remote control set up: after signing in again to the same account there is no
+     * new SMS code or security code to enter.
+     */
+    private func sessionExpired() {
+        toast("Your Peugeot session expired — please sign in again")
+        stopTicker()
+        let remote = self.remote
+        Task.detached { remote.disconnect() }
+        api.forgetSignIn()
+        var fresh = UiState()
+        fresh.phase = .signedOut
+        fresh.photoPath = curPhoto()
+        fresh.serviceHistory = loadHistory()
+        ui = fresh
     }
 
     func signOut() {
@@ -991,12 +1016,12 @@ final class AppModel: ObservableObject {
             if ui.trips.isEmpty && !ui.tripsLoading { loadTrips() }
             if !missing { loadAlerts(selected) }
         } catch is CancellationError {
-        } catch is AuthExpiredException {
+        } catch let e as AuthExpiredException {
             if profile != api.profile { return }
             ui.refreshing = false
+            remote.addLog("signed out by Peugeot: \(e.detail)")
             if inBackground { return }
-            toast("Your Peugeot session expired — please sign in again")
-            signOut()
+            sessionExpired()
         } catch {
             if profile != api.profile { return }
             ui.refreshing = false

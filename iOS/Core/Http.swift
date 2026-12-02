@@ -17,7 +17,10 @@ struct ApiException: Error, LocalizedError, Equatable {
 }
 
 /** The sign-in can't be renewed: the user has to sign in again. */
-struct AuthExpiredException: Error {}
+/** Peugeot no longer accepts the sign-in. `detail` says why (HTTP code and Peugeot's answer), for the command log. */
+struct AuthExpiredException: Error {
+    var detail = "no sign-in stored"
+}
 
 enum Http {
     /** Sent to Peugeot and everything else. */
