@@ -142,9 +142,19 @@ internal class ChargerListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, u
     init {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { combine(CarHub.chargers, CarHub.fuel, CarHub.status) { _, _, _ -> Unit }.collect { changed() } }
+                launch { combine(CarHub.chargers, CarHub.fuel, CarHub.placesLoading, CarHub.placesProblem) { _, _, _, _ -> Unit }.collect { changed() } }
+                // The car's status (and so its position) often arrives after the list opened: look up then.
+                launch { CarHub.status.collect { if (loadedAt == null) load(); changed() } }
                 // Distances follow the car while the list shows; far from where the list was made, it is made again.
-                launch { while (true) { kotlinx.coroutines.delay(5_000L); ui.guard.update(); if (movedFar()) load(); changed() } }
+                // While nothing could be listed yet (no position, busy servers), it keeps trying every 30 s.
+                launch {
+                    while (true) {
+                        kotlinx.coroutines.delay(5_000L); ui.guard.update()
+                        val stuck = loadedAt == null || (nothingListed() && !CarHub.placesLoading.value && System.currentTimeMillis() - triedAt > 30_000L)
+                        if (stuck || movedFar()) load()
+                        changed()
+                    }
+                }
             }
         }
     }
@@ -159,6 +169,12 @@ internal class ChargerListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, u
         return (st.lat ?: return null) to (st.lon ?: return null)
     }
     private var loadedAt: Pair<Double, Double>? = null
+    private var triedAt = 0L
+
+    private fun nothingListed(): Boolean {
+        val type = CarHub.status.value?.energyType ?: return true
+        return (type == "Fuel" || CarHub.chargers.value.isEmpty()) && (type == "Electric" || CarHub.fuel.value.isEmpty())
+    }
 
     private fun movedFar(): Boolean {
         val a = loadedAt ?: return false; val b = here() ?: return false
@@ -168,7 +184,7 @@ internal class ChargerListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, u
     private fun load() {
         val st = CarHub.status.value ?: return
         val (la, lo) = here() ?: return
-        loadedAt = la to lo
+        loadedAt = la to lo; triedAt = System.currentTimeMillis()
         if (st.energyType != "Fuel") CarHub.loadChargers(carContext, la, lo)
         if (st.energyType != "Electric") CarHub.loadFuel(carContext, la, lo)
     }
@@ -190,20 +206,40 @@ internal class ChargerListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, u
             if (!isFuel && ch.points > 0) bits += tr("${ch.points} points")
             if (bits.isEmpty() && ch.address.isNotBlank()) bits += ch.address
             // A charger can be tapped: that plans the trip there, with the battery left on arrival.
-            ListModel.Row(if (isFuel) null else "c$i", ch.name, bits.joinToString(" · "), if (isFuel) R.drawable.ic_car_fuel else R.drawable.ic_car_charger,
+            // A fuel station too: the trip screen then has a button that starts Google Maps / Waze towards it.
+            ListModel.Row(if (isFuel) "f$i" else "c$i", ch.name, bits.joinToString(" · "), if (isFuel) R.drawable.ic_car_fuel else R.drawable.ic_car_charger,
                 lit = !isFuel && ch.maxKw >= 50, end = dist(ch)?.let { carShortDistance(it, s) } ?: "")
         }
         val empty = when {
             st == null -> tr("Getting the car's status…")
             here == null -> tr("The car hasn't shared its position")
+            CarHub.placesLoading.value -> tr("Loading…")
+            CarHub.placesProblem.value != null -> tr(CarHub.placesProblem.value!!) + " — " + tr("tap ↻ to try again")
             else -> tr("Loading…")
         }
         return ListModel(title, null, rows = rows, empty = empty)
     }
 
     override fun picked(key: String) {
-        val (ch, _) = listed.getOrNull(key.removePrefix("c").toIntOrNull() ?: return) ?: return
+        val (ch, _) = listed.getOrNull(key.drop(1).toIntOrNull() ?: return) ?: return
         screenManager.push(TripScreen.plan(carContext, ui, Place(ch.name, ch.address, ch.lat, ch.lon)))
+    }
+}
+
+/**
+ * Hands a place to a real navigation app in the car (Google Maps, Waze). LionFlow is itself listed as a navigation
+ * app (only to get a drawing surface), so Android Auto may send the request back here: [MainSession] then starts the
+ * navigation on the phone, which Android Auto shows on the car's screen.
+ */
+internal fun CarContext.navigateTo(name: String, lat: Double, lon: Double) {
+    val geo = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f", lat, lon, lat, lon) + "(" + android.net.Uri.encode(name) + ")"
+    val nav = listOf("com.google.android.apps.maps", "com.waze").firstOrNull { p ->
+        try { packageManager.getPackageInfo(p, 0); true } catch (_: Exception) { false }
+    }
+    fun intent(pkg: String?) = android.content.Intent(CarContext.ACTION_NAVIGATE, android.net.Uri.parse(geo)).apply { pkg?.let { setPackage(it) } }
+    CarHub.handingOff(lat, lon)
+    try { startCarApp(intent(nav)) } catch (_: Exception) {
+        try { startCarApp(intent(null)) } catch (_: Exception) { CarHub.say("Couldn't start navigation") }
     }
 }
 
