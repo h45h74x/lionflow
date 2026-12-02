@@ -58,6 +58,7 @@ import no.lionflow.app.data.AppSettings
 import no.lionflow.app.plan.Place
 import no.lionflow.app.plan.PlanCharger
 import no.lionflow.app.plan.Planner
+import no.lionflow.app.plan.SavedRoutes
 import no.lionflow.app.plan.Stop
 import no.lionflow.app.ui.Busy
 import no.lionflow.app.ui.LocalPlatform
@@ -237,11 +238,13 @@ fun PlanForm(p: Planner, ui: UiState, s: AppSettings) {
                 }
                 if (note != null) Text(note, style = Type.small, color = c.muted, modifier = Modifier.padding(14.dp))
             }
+            // Nothing typed yet: the saved trips are one tap away.
+            if (q.length < 2 && field == 1 && p.to == null && p.busy == null) SavedTrips(p, s) { focus.clearFocus(); p.editing = false; p.openTrip(it) }
         } else {
-            ViaStays(p)
-            BatteryOptions(p)
+            // First the one thing to do, then the details for those who want them.
             PrimaryButton(if (p.plan != null) "Plan again" else "Plan trip", Modifier.fillMaxWidth(), icon = LfIcons.Route, enabled = p.to != null && p.busy == null) { p.go() }
-            if (p.plan == null && p.busy == null) SavedTrips(p, s)
+            TripOptions(p)
+            if (p.plan == null && p.busy == null) SavedTrips(p, s) { p.editing = false; p.openTrip(it) }
         }
         p.busy?.let { msg ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Busy(); Text(msg, style = Type.small, color = c.text2) }
@@ -259,16 +262,40 @@ private fun SaveChoice(title: String, text: String, onClick: () -> Unit) {
     }
 }
 
-/** Trips saved earlier: tap one to plan it again, the cross deletes it. */
+/** Stays, round trip, leave time and battery numbers: folded away behind one line that says what they are set to. */
 @Composable
-private fun SavedTrips(p: Planner, s: AppSettings) {
+private fun TripOptions(p: Planner) {
+    val c = LocalLf.current
+    var show by remember { mutableStateOf(false) }
+    val summary = listOfNotNull(
+        L10n.tr("Round trip").takeIf { p.roundTrip },
+        L10n.tr("Start with") + " ${p.startNow()} %",
+        L10n.tr("Never below") + " ${p.minPct} %",
+        L10n.tr("Charge to") + " ${p.targetPct} %",
+    ).joinToString(" · ")
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.raised).clickable(role = Role.Button) { show = !show }.padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Trip options", style = Type.label, color = c.text)
+            if (!show) Plain(summary, Type.tiny, c.muted, maxLines = 2)
+        }
+        LfIcon(LfIcons.Chevron, c.muted, 18.dp, null, Modifier.graphicsLayer { rotationZ = if (show) 270f else 90f })
+    }
+    if (show) { ViaStays(p); BatteryOptions(p) }
+}
+
+/** Trips saved earlier: tap one to see it on the map, the cross deletes it. */
+@Composable
+fun SavedTrips(p: Planner, s: AppSettings, title: Boolean = true, onOpen: (SavedRoutes.Saved) -> Unit) {
     val c = LocalLf.current
     val list = p.savedTrips.filter { it.setup != null }
     if (list.isEmpty()) return
-    Text("Saved trips", style = Type.label, color = c.text, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+    if (title) Text("Saved trips", style = Type.label, color = c.text, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.raised).padding(vertical = 4.dp)) {
         for (t in list) {
-            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { p.openTrip(t) }.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(t) }.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 LfIcon(LfIcons.Route, c.accentInk, 18.dp)
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {

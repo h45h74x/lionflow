@@ -657,7 +657,7 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
     }
 
     if (!wide) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SmallCard(Modifier.weight(1f), LfIcons.Route, c.blueInk, "Trips", "See your drives") { vm.setTab(Tab.Trips); vm.loadTrips() }
+        SmallCard(Modifier.weight(1f), LfIcons.Route, c.blueInk, "History", "See your drives") { vm.setTab(Tab.Trips); vm.loadTrips() }
         SmallCard(Modifier.weight(1f), LfIcons.Wrench, c.orangeInk, st?.kmToService?.let { fmtDistance(it, s) } ?: "Service", "To next service") { vm.setTab(Tab.Service) }
     }
 

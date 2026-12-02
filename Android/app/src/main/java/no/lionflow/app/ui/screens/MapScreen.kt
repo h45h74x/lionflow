@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -118,6 +119,8 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     /** A charger along the planned route that was tapped on the map. */
     var selPlan by remember { mutableStateOf<String?>(null) }
     var bearing by remember { mutableStateOf(0f) }
+    /** The list of saved trips, opened from its chip on the map. */
+    var showSaved by remember { mutableStateOf(false) }
     val styleUrl = if (c.isDark) STYLE_DARK else STYLE_LIGHT
 
     val mapView = remember {
@@ -240,7 +243,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 if (electric) Row(
                     Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(min = 48.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(c.card).border(1.dp, c.line, CircleShape)
                         .clickable(role = Role.Button) {
-                            p.open = true; p.editing = true; selected = null
+                            p.open = true; p.editing = true; selected = null; showSaved = false
                             if (ui.trips.isEmpty() && !ui.tripsLoading) vm.loadTrips()
                         }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -249,9 +252,26 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     Text("Plan a trip: where to?", style = Type.body, color = c.muted, modifier = Modifier.weight(1f), maxLines = 1)
                     LfIcon(LfIcons.Route, c.accentInk, 18.dp)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Room on the right for the map buttons; the chips scroll sideways on a narrow phone.
+                Row(Modifier.padding(end = 56.dp).horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip("All", filter == "all") { filter = "all" }
                     FilterChip("Fast 50 kW+", filter == "fast") { filter = "fast" }
+                    val n = p.savedTrips.count { it.setup != null }
+                    if (electric && n > 0) Row(
+                        Modifier.heightIn(min = 38.dp).shadow(4.dp, CircleShape).clip(CircleShape).background(if (showSaved) c.text else c.card)
+                            .border(1.dp, if (showSaved) c.text else c.line, CircleShape).clickable(role = Role.Button) { showSaved = !showSaved; selected = null }.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LfIcon(LfIcons.Route, if (showSaved) c.card else c.accentInk, 16.dp)
+                        androidx.compose.material3.Text(no.lionflow.app.ui.l10n.L10n.tr("Saved trips") + " · $n", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = if (showSaved) c.card else c.text, maxLines = 1)
+                    }
+                }
+                // The saved trips, right on the map: tap one and its route and stops are shown.
+                if (showSaved && electric) Column(
+                    Modifier.padding(end = 56.dp).widthIn(max = 420.dp).fillMaxWidth().heightIn(max = 320.dp).shadow(8.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(c.card)
+                        .border(1.dp, c.line, RoundedCornerShape(20.dp)).blockTouches().verticalScroll(rememberScrollState()).padding(8.dp),
+                ) {
+                    SavedTrips(p, s, title = false) { t -> showSaved = false; selected = null; p.open = true; p.editing = false; p.openTrip(t) }
                 }
                 ui.chargerError?.let {
                     Text(it, style = Type.small, color = c.text, maxLines = 2, modifier = Modifier.padding(end = 64.dp).clip(RoundedCornerShape(12.dp)).background(c.card).padding(horizontal = 12.dp, vertical = 8.dp)

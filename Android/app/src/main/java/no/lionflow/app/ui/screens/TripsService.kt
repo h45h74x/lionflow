@@ -116,7 +116,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
             if (full.format(Date(it.from)) == b) b else "$a – $b"
         }
         // A custom period's dates go on their own line below (next to the three choices they'd wrap).
-        ScreenHeader(if (range != null) null else if (period == "week") "Last 7 days" else "Last 30 days", "Trips") {
+        ScreenHeader(if (range != null) null else if (period == "week") "Last 7 days" else "Last 30 days", "History") {
             Segmented(listOf("week" to "Week", "month" to "Month", "custom" to "Custom"), period) { if (it == "custom") picking = true else period = it }
         }
         if (range != null) Row(Modifier.clickable { picking = true }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

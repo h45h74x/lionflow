@@ -192,7 +192,7 @@ private val allTabs = listOf(
     NavItem(Tab.Home, "Home", LfIcons.Home),
     NavItem(Tab.Charging, "Charging", LfIcons.Bolt),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
-    NavItem(Tab.Trips, "Trips", LfIcons.Route),
+    NavItem(Tab.Trips, "History", LfIcons.Route),
     NavItem(Tab.Map, "Map", LfIcons.Map),
     NavItem(Tab.Service, "Service", LfIcons.Wrench),
     NavItem(Tab.Settings, "Settings", LfIcons.Gear),
@@ -202,7 +202,7 @@ private val railTabs = listOf(
     NavItem(Tab.Charging, "Charging", LfIcons.Bolt),
     NavItem(Tab.Map, "Map", LfIcons.Map),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
-    NavItem(Tab.Trips, "Trips", LfIcons.Route),
+    NavItem(Tab.Trips, "History", LfIcons.Route),
     NavItem(Tab.Service, "Service", LfIcons.Wrench),
     NavItem(Tab.Settings, "Settings", LfIcons.Gear),
 )

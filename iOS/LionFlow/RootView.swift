@@ -162,7 +162,7 @@ private let allTabs = [
     NavItem(tab: .home, label: "Home", icon: LfIcons.home),
     NavItem(tab: .charging, label: "Charging", icon: LfIcons.bolt),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
-    NavItem(tab: .trips, label: "Trips", icon: LfIcons.route),
+    NavItem(tab: .trips, label: "History", icon: LfIcons.route),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
     NavItem(tab: .service, label: "Service", icon: LfIcons.wrench),
     NavItem(tab: .settings, label: "Settings", icon: LfIcons.gear),
@@ -172,7 +172,7 @@ private let railTabs = [
     NavItem(tab: .charging, label: "Charging", icon: LfIcons.bolt),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
-    NavItem(tab: .trips, label: "Trips", icon: LfIcons.route),
+    NavItem(tab: .trips, label: "History", icon: LfIcons.route),
     NavItem(tab: .service, label: "Service", icon: LfIcons.wrench),
     NavItem(tab: .settings, label: "Settings", icon: LfIcons.gear),
 ]
