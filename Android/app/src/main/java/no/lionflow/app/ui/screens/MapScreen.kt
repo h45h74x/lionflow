@@ -384,8 +384,11 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         // Planner, phones: the address form fills the screen (so the keyboard has room)…
         if (showForm) Column(Modifier.fillMaxSize().background(c.bg).blockTouches().windowInsetsPadding(WindowInsets.statusBars).imePadding()) {
             PlanHeader(back = true) { if (p.plan != null) p.editing = false else p.close() }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                PlanForm(p, ui, s)
+            // On a screen between phone and tablet size (a folded-out phone held upright) the form keeps a readable width, in the middle.
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PlanForm(p, ui, s)
+                }
             }
         }
 
@@ -402,8 +405,10 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { tall = !tall },
                     contentAlignment = Alignment.Center,
                 ) { Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(c.bar)) }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PlanResult(p, s, options = true) { la, lo -> tall = false; showOnMap(la, lo) }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlanResult(p, s, options = true) { la, lo -> tall = false; showOnMap(la, lo) }
+                    }
                 }
             }
         }

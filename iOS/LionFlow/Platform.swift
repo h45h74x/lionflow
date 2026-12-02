@@ -244,6 +244,7 @@ final class AppHolder: ObservableObject {
         let build = (bundle.infoDictionary?["CFBundleVersion"] as? String) ?? ""
         services.version = ((bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0") + (build.isEmpty ? "" : " (\(build))")
         services.system = Platform.systemName
+        services.pricesJson = text("charge_prices", "json") ?? "{}"
         let platform = Platform()
         services.lastKnownLocation = { platform.lastKnownLocation() }
         self.platform = platform

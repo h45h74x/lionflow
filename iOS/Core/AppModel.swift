@@ -66,6 +66,8 @@ final class AppServices {
     /** "iOS 17.2 · iPhone15,2": for the technical details of a bug report. */
     var system = ""
     var lastKnownLocation: () -> (lat: Double, lon: Double)? = { nil }
+    /** The usual drop-in prices at fast chargers (the Android app's charge_prices.json), for the trip planner. */
+    var pricesJson = "{}"
     /** Told when there is a fresh status (or none any more): the widget and the watch show it. */
     var statusChanged: (VehicleStatus?) -> Void = { _ in }
     var weather: (Double, Double) async throws -> Weather = { lat, lon in try await WeatherApi.forecast(lat, lon) }
@@ -149,6 +151,17 @@ final class AppModel: ObservableObject {
     private var holdLock: LockHold?
     private var parkedKey = ""
     private var addressCache: [String: String] = [:]
+
+    /** The trip planner on the Map tab (fully electric cars). Kept here, so a plan survives switching tabs. */
+    private(set) lazy var planner: Planner = Planner(
+        settings: services.settings, pricesJson: services.pricesJson,
+        status: { [weak self] in self?.ui.status },
+        trips: { [weak self] in self?.ui.trips ?? [] },
+        myPos: { [weak self] in
+            if let loc = self?.services.lastKnownLocation() { return (loc.lat, loc.lon) }
+            if let la = self?.ui.myLat, let lo = self?.ui.myLon { return (la, lo) }
+            return nil
+        })
 
     static let noRemote = "Peugeot doesn't offer remote control for this car to LionFlow. Check that remote commands (like pre-heating) work in the MyPeugeot app and that remote services are activated there (they need a subscription from the car brand, see Settings). You can still skip and use LionFlow for status, charging and trips."
 

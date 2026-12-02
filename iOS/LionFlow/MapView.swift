@@ -76,6 +76,28 @@ private struct CardHeight: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+/** One thing the planner puts on the map: the start, a place on the way, the destination, a charging stop or a charger near the route. */
+private struct PlanPinData: Equatable {
+    enum Kind { case start, via, end, stop, charger }
+    let kind: Kind
+    let lat: Double
+    let lon: Double
+    var number = 0
+    var chargerId: String? = nil
+    var title = ""
+    var key: String { "\(kind)|\(number)|\(chargerId ?? "")|\(lat),\(lon)" }
+}
+
+private final class PlanPin: NSObject, MKAnnotation {
+    let data: PlanPinData
+    let coordinate: CLLocationCoordinate2D
+    var title: String? { data.title }
+    init(_ d: PlanPinData) {
+        data = d
+        coordinate = CLLocationCoordinate2D(latitude: d.lat, longitude: d.lon)
+    }
+}
+
 private struct CarMap: UIViewRepresentable {
     let car: CLLocationCoordinate2D?
     let carHeading: Double?
@@ -86,6 +108,11 @@ private struct CarMap: UIViewRepresentable {
     let focus: MapFocus?
     /** How much of the bottom of the map the card on top of it covers. */
     let covered: CGFloat
+    /** The planned route (drawn as a line), what the plan puts on the map, and the room to leave around the route when it is shown whole. */
+    var route: RouteData? = nil
+    var pins: [PlanPinData] = []
+    var fit = UIEdgeInsets(top: 110, left: 40, bottom: 40, right: 40)
+    var onSelectPlan: (String?) -> Void = { _ in }
     let onSelect: (Charger?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -97,6 +124,7 @@ private struct CarMap: UIViewRepresentable {
         map.showsScale = true
         map.pointOfInterestFilter = .excludingAll
         map.register(MKMarkerAnnotationView.self, forAnnotationViewWithReuseIdentifier: "charger")
+        map.register(MKMarkerAnnotationView.self, forAnnotationViewWithReuseIdentifier: "plan")
         map.register(CarTopView.self, forAnnotationViewWithReuseIdentifier: "car")
         return map
     }
@@ -135,6 +163,35 @@ private struct CarMap: UIViewRepresentable {
         let fresh = chargers.filter { !have.contains($0.id) }
         if !fresh.isEmpty { map.addAnnotations(fresh.map { ChargerPin($0) }) }
 
+        // What the trip planner shows: the same way, only what changed.
+        let wantedPins = Dictionary(pins.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let shownPins = map.annotations.compactMap { $0 as? PlanPin }
+        let gonePins = shownPins.filter { wantedPins[$0.data.key] == nil }
+        if !gonePins.isEmpty { map.removeAnnotations(gonePins) }
+        let havePins = Set(shownPins.map { $0.data.key })
+        let freshPins = pins.filter { !havePins.contains($0.key) }
+        if !freshPins.isEmpty { map.addAnnotations(freshPins.map { PlanPin($0) }) }
+
+        // The planned route: drawn once per route, and shown whole when a new one arrives.
+        let routeId = route.map { ObjectIdentifier($0) }
+        if routeId != coordinator.routeId {
+            coordinator.routeId = routeId
+            map.removeOverlays(map.overlays)
+            if let r = route, r.size > 1 {
+                var coords: [CLLocationCoordinate2D] = []
+                var last = -1.0
+                for i in 0..<r.size {
+                    // Points closer than ~30 m are skipped to keep it light.
+                    if i != r.size - 1 && last >= 0 && r.km[i] - last < 0.03 { continue }
+                    coords.append(CLLocationCoordinate2D(latitude: r.lat[i], longitude: r.lon[i]))
+                    last = r.km[i]
+                }
+                let line = MKPolyline(coordinates: coords, count: coords.count)
+                map.addOverlay(line, level: .aboveRoads)
+                map.setVisibleMapRect(line.boundingMapRect, edgePadding: fit, animated: true)
+            }
+        }
+
         if let f = focus, f.serial != coordinator.lastFocus {
             let first = coordinator.lastFocus == nil
             coordinator.lastFocus = f.serial
@@ -147,18 +204,57 @@ private struct CarMap: UIViewRepresentable {
     final class Coordinator: NSObject, MKMapViewDelegate {
         var parent: CarMap
         var lastFocus: Int?
+        var routeId: ObjectIdentifier?
         init(_ parent: CarMap) { self.parent = parent }
+
+        private static let lime = UIColor(red: 0.78, green: 0.95, blue: 0.42, alpha: 1)
+        private static let amber = UIColor(red: 1.0, green: 0.71, blue: 0.28, alpha: 1)
+        private static let ink = UIColor(red: 0.05, green: 0.055, blue: 0.063, alpha: 1)
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             if let pin = annotation as? ChargerPin {
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: "charger", for: annotation) as? MKMarkerAnnotationView
                 let fast = pin.charger.maxKw >= 50
-                view?.markerTintColor = fast ? UIColor(red: 1.0, green: 0.71, blue: 0.28, alpha: 1) : UIColor(red: 0.78, green: 0.95, blue: 0.42, alpha: 1)
+                view?.markerTintColor = fast ? Coordinator.amber : Coordinator.lime
                 view?.glyphImage = UIImage(systemName: "bolt.fill")
-                view?.glyphTintColor = UIColor(red: 0.05, green: 0.055, blue: 0.063, alpha: 1)
+                view?.glyphTintColor = Coordinator.ink
                 view?.clusteringIdentifier = "charger"
                 view?.displayPriority = .defaultHigh
                 view?.titleVisibility = .hidden
+                return view
+            }
+            if let pin = annotation as? PlanPin {
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: "plan", for: annotation) as? MKMarkerAnnotationView
+                view?.glyphText = nil
+                view?.glyphImage = nil
+                view?.clusteringIdentifier = nil
+                view?.titleVisibility = .hidden
+                view?.glyphTintColor = Coordinator.ink
+                view?.displayPriority = .required
+                view?.zPriority = .defaultUnselected
+                switch pin.data.kind {
+                case .start:
+                    view?.markerTintColor = Coordinator.amber
+                    view?.glyphImage = UIImage(systemName: "car.fill")
+                case .via:
+                    view?.markerTintColor = UIColor.systemGray
+                    view?.glyphImage = UIImage(systemName: "mappin")
+                    view?.glyphTintColor = UIColor.white
+                case .end:
+                    view?.markerTintColor = Coordinator.ink
+                    view?.glyphImage = UIImage(systemName: "flag.fill")
+                    view?.glyphTintColor = UIColor.white
+                case .stop:
+                    view?.markerTintColor = Coordinator.lime
+                    view?.glyphText = "\(pin.data.number)"
+                    view?.zPriority = .max
+                case .charger:
+                    view?.markerTintColor = UIColor.systemGray2
+                    view?.glyphImage = UIImage(systemName: "bolt.fill")
+                    view?.glyphTintColor = UIColor.white
+                    view?.clusteringIdentifier = "planCharger"
+                    view?.displayPriority = .defaultLow
+                }
                 return view
             }
             if let pin = annotation as? CarPin {
@@ -172,6 +268,16 @@ private struct CarMap: UIViewRepresentable {
             return nil
         }
 
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            let r = MKPolylineRenderer(polyline: line)
+            r.strokeColor = UIColor(red: 0.20, green: 0.47, blue: 0.96, alpha: 0.95)
+            r.lineWidth = 5
+            r.lineJoin = .round
+            r.lineCap = .round
+            return r
+        }
+
         /** The map was turned: turn the car with it, so it keeps pointing the right way. */
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             for case let pin as CarPin in mapView.annotations {
@@ -182,6 +288,8 @@ private struct CarMap: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             if let pin = view.annotation as? ChargerPin {
                 parent.onSelect(pin.charger)
+            } else if let pin = view.annotation as? PlanPin {
+                if let id = pin.data.chargerId { parent.onSelectPlan(id) }
             } else if let cluster = view.annotation as? MKClusterAnnotation {
                 // A bunch of chargers: go closer, so they come apart.
                 mapView.showAnnotations(cluster.memberAnnotations, animated: true)
@@ -194,7 +302,21 @@ private struct CarMap: UIViewRepresentable {
     }
 }
 
+/** A box with only its top corners rounded: the sheet that comes up from the bottom. */
+private struct TopRounded: Shape {
+    var radius: CGFloat = 24
+    func path(in rect: CGRect) -> Path {
+        Path(UIBezierPath(roundedRect: rect, byRoundingCorners: [.topLeft, .topRight], cornerRadii: CGSize(width: radius, height: radius)).cgPath)
+    }
+}
+
 struct MapView: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View { MapScreen(p: model.planner) }
+}
+
+private struct MapScreen: View {
+    @ObservedObject var p: Planner
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var platform: Platform
     @Environment(\.lf) private var c
@@ -203,6 +325,12 @@ struct MapView: View {
     @State private var focus: MapFocus?
     @State private var serial = 0
     @State private var cardHeight: CGFloat = 96
+    /** A charger along the planned route that was tapped on the map. */
+    @State private var selPlan: String?
+    /** The list of saved trips, opened from its chip on the map. */
+    @State private var showSaved = false
+    /** The plan's sheet on a phone: tall, or small so the map shows. */
+    @State private var tall = true
 
     private func go(_ lat: Double, _ lon: Double, _ span: Double) {
         serial += 1
@@ -235,57 +363,303 @@ struct MapView: View {
         if ui.chargers.isEmpty { model.loadChargers() }
     }
 
+    private func openPlanner() {
+        p.open = true
+        p.editing = true
+        selected = nil
+        showSaved = false
+        if model.ui.trips.isEmpty && !model.ui.tripsLoading { model.loadTrips() }
+    }
+
+    private func openSaved(_ t: SavedTrip) {
+        showSaved = false
+        selected = nil
+        tall = true
+        p.open = true
+        p.editing = false
+        p.openTrip(t)
+    }
+
+    /** What the plan puts on the map: start, places on the way, destination, the numbered stops and the other chargers near the route. */
+    private func planPins() -> [PlanPinData] {
+        var out: [PlanPinData] = []
+        if let f = p.planFrom { out.append(PlanPinData(kind: .start, lat: f.lat, lon: f.lon, title: placeName(f))) }
+        for (i, v) in p.planVias.enumerated() {
+            let dest = p.planRound && i == p.planVias.count - 1
+            out.append(PlanPinData(kind: dest ? .end : .via, lat: v.lat, lon: v.lon, number: i, title: placeName(v)))
+        }
+        if !p.planRound, let t = p.planTo { out.append(PlanPinData(kind: .end, lat: t.lat, lon: t.lon, title: placeName(t))) }
+        let stops = p.plan?.stops ?? []
+        var stopIds = Set<String>()
+        for (i, s) in stops.enumerated() {
+            stopIds.insert(s.charger.id)
+            out.append(PlanPinData(kind: .stop, lat: s.charger.lat, lon: s.charger.lon, number: i + 1, chargerId: s.charger.id, title: s.charger.name))
+        }
+        // The other fast chargers near the route: tap one to charge there instead. A long route has hundreds; show an even pick.
+        let others = p.chargers.filter { !stopIds.contains($0.id) }
+        let step = max(1, others.count / 150)
+        for (i, ch) in others.enumerated() where i % step == 0 {
+            out.append(PlanPinData(kind: .charger, lat: ch.lat, lon: ch.lon, chargerId: ch.id, title: ch.name))
+        }
+        return out
+    }
+
     var body: some View {
+        GeometryReader { geo in screen(geo.size) }
+            .onAppear(perform: start)
+            .onChange(of: model.ui.status?.lat) { _ in if focus == nil { start() } }
+            .onChange(of: p.open) { open in if !open { selPlan = nil } }
+            // While the map is on show: the car's position as often as it is worth asking while the car drives (every
+            // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
+            .task {
+                var n = 0
+                while !Task.isCancelled {
+                    if UIApplication.shared.applicationState == .active {
+                        if n % 6 == 0 { model.refresh() } else if model.ui.status?.moving == true { await model.refreshPosition() }
+                        n += 1
+                    }
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                }
+            }
+    }
+
+    private func screen(_ size: CGSize) -> some View {
         let ui = model.ui
         let st = ui.status
-        let chargers = filter == "fast" ? ui.chargers.filter { $0.maxKw >= 50 } : ui.chargers
+        // Big screens (iPad, landscape): the planner sits beside the map. Phones: a full-screen form, then a sheet over the map.
+        let wide = size.width >= 700
+        let showForm = p.open && !wide && (p.editing || p.plan == nil)
+        let showSheet = p.open && !wide && !showForm
+        let planning = p.open && p.route != nil
+        let sheetH: CGFloat = tall ? size.height * 0.58 : 172
+        let chargers = planning ? [] : (filter == "fast" ? ui.chargers.filter { $0.maxKw >= 50 } : ui.chargers)
         var car: CLLocationCoordinate2D? = nil
         if let lat = st?.lat, let lon = st?.lon { car = CLLocationCoordinate2D(latitude: lat, longitude: lon) }
-        return ZStack {
-            CarMap(car: car, carHeading: model.ui.status?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus, covered: cardHeight + 20) { selected = $0 }
+        let fit = UIEdgeInsets(top: 110, left: wide ? 430 : 40, bottom: wide ? 48 : size.height * 0.6, right: 60)
+        return ZStack(alignment: .topLeading) {
+            CarMap(car: car, carHeading: st?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus,
+                   covered: p.open ? (showSheet ? sheetH : 0) : cardHeight + 20,
+                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil }) { selected = $0 }
                 .ignoresSafeArea(edges: .top)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 8) {
-                    FilterChip(text: "All", active: filter == "all") { filter = "all" }
-                    FilterChip(text: "Fast 50 kW+", active: filter == "fast") { filter = "fast" }
-                    Spacer(minLength: 0)
-                    Button(action: showMe) {
-                        LfIcon("location.fill", Color(hex: 0xFF3D7BE0), 20).frame(width: 48, height: 48)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.card))
-                            .softShadow(c, 6)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(LfPress())
-                    .accessibilityLabel(Text(verbatim: tr("Show my location")))
-                }
-                if let error = ui.chargerError {
-                    T(error).font(LfType.small).foregroundColor(c.text).lineLimit(2)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.card))
-                        .tap { model.loadChargers() }
-                }
-                Spacer(minLength: 0)
-                bottomCard(st)
-                    .background(GeometryReader { g in Color.clear.preference(key: CardHeight.self, value: g.size.height) })
+            if !p.open {
+                browse(st)
+            } else if wide {
+                sidePanel
+            } else if showForm {
+                formScreen
+            } else {
+                planOverMap(sheetH)
             }
-            .padding(12)
-            .onPreferenceChange(CardHeight.self) { h in
-                if abs(h - cardHeight) > 1 { cardHeight = h }
+            if p.open && !showForm { planCharger(wide) }
+        }
+    }
+
+    // ---------------- not planning: search, filters, saved trips, the car ----------------
+
+    private func browse(_ st: VehicleStatus?) -> some View {
+        let electric = st?.energyType == "Electric"
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8) {
+                    // The trip planner is for fully electric cars.
+                    if electric { searchPill }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            FilterChip(text: "All", active: filter == "all") { filter = "all" }
+                            FilterChip(text: "Fast 50 kW+", active: filter == "fast") { filter = "fast" }
+                            if electric && !p.savedTrips.isEmpty { savedChip }
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: showMe) {
+                    LfIcon("location.fill", Color(hex: 0xFF3D7BE0), 20).frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.card))
+                        .softShadow(c, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(LfPress())
+                .accessibilityLabel(Text(verbatim: tr("Show my location")))
+            }
+            // The saved trips, right on the map: tap one and its route and stops are shown.
+            if showSaved && electric {
+                ScrollView {
+                    SavedTripsList(p: p, title: false, onOpen: openSaved).padding(8)
+                }
+                .frame(maxWidth: 420, maxHeight: min(CGFloat(p.savedTrips.count) * 52 + 24, 320))
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(c.card))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                .softShadow(c, 8)
+            }
+            if let error = model.ui.chargerError {
+                T(error).font(LfType.small).foregroundColor(c.text).lineLimit(2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.card))
+                    .tap { model.loadChargers() }
+            }
+            Spacer(minLength: 0)
+            bottomCard(st)
+                .background(GeometryReader { g in Color.clear.preference(key: CardHeight.self, value: g.size.height) })
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onPreferenceChange(CardHeight.self) { h in
+            if abs(h - cardHeight) > 1 { cardHeight = h }
+        }
+    }
+
+    private var searchPill: some View {
+        HStack(spacing: 10) {
+            LfIcon("magnifyingglass", c.muted, 18)
+            T("Plan a trip: where to?").font(LfType.body).foregroundColor(c.muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            LfIcon(LfIcons.route, c.accentInk, 18)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 420, minHeight: 48)
+        .background(Capsule().fill(c.card))
+        .overlay(Capsule().strokeBorder(c.line, lineWidth: 1))
+        .softShadow(c, 6)
+        .tap(openPlanner)
+    }
+
+    private var savedChip: some View {
+        HStack(spacing: 6) {
+            LfIcon(LfIcons.route, showSaved ? c.onAccent : c.accentInk, 15)
+            Plain(tr("Saved trips") + " · \(p.savedTrips.count)").font(.system(size: 13, weight: .semibold)).foregroundColor(showSaved ? c.onAccent : c.text).lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .background(Capsule().fill(showSaved ? c.accent : c.card))
+        .overlay(Capsule().strokeBorder(showSaved ? c.accent : c.line, lineWidth: 1))
+        .softShadow(c, 4)
+        .tap { showSaved.toggle(); selected = nil }
+    }
+
+    // ---------------- planning ----------------
+
+    private func planHeader(back: Bool, _ onClose: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            if back {
+                Button(action: onClose) { LfIcon("chevron.left", c.text, 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(LfPress())
+                    .accessibilityLabel(Text(verbatim: tr("Back")))
+            }
+            T("Plan a trip").font(LfType.stat).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+            if !back {
+                Button(action: onClose) { LfIcon(LfIcons.close, c.muted, 20).frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(LfPress())
+                    .accessibilityLabel(Text(verbatim: tr("Close")))
             }
         }
-        .onAppear(perform: start)
-        .onChange(of: ui.status?.lat) { _ in if focus == nil { start() } }
-        // While the map is on show: the car's position as often as it is worth asking while the car drives (every
-        // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
-        .task {
-            var n = 0
-            while !Task.isCancelled {
-                if UIApplication.shared.applicationState == .active {
-                    if n % 6 == 0 { model.refresh() } else if model.ui.status?.moving == true { await model.refreshPosition() }
-                    n += 1
+        .padding(.leading, back ? 4 : 16)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+    }
+
+    /** Big screens: a panel beside the map with the form on top and the plan under it. */
+    private var sidePanel: some View {
+        VStack(spacing: 0) {
+            planHeader(back: false) { p.close() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    PlanForm(p: p)
+                    if p.plan != nil {
+                        Rectangle().fill(c.line).frame(height: 1)
+                        PlanResult(p: p, options: false) { la, lo in go(la, lo, 0.02) }
+                    }
                 }
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(width: 392)
+        .frame(maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(c.card))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .softShadow(c)
+        .padding(12)
+    }
+
+    /** Phones: the address form fills the screen, so the keyboard has room. */
+    private var formScreen: some View {
+        VStack(spacing: 0) {
+            planHeader(back: true) { if p.plan != nil { p.editing = false } else { p.close() } }
+            ScrollView {
+                // On a screen between phone and tablet size the form keeps a readable width, in the middle.
+                PlanForm(p: p).padding(.horizontal, 16).padding(.bottom, 16).frame(maxWidth: 600).frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(c.bg.ignoresSafeArea())
+    }
+
+    /** Phones: the trip's name on top, and the plan as a sheet over the map. Tap or drag the handle to make it small or tall. */
+    private func planOverMap(_ sheetH: CGFloat) -> some View {
+        let names: [String]
+        if p.planRound { names = [p.planFrom.map { placeName($0) }, p.planVias.last.map { placeName($0) }].compactMap { $0 } }
+        else { names = [p.planFrom.map { placeName($0) }, p.planTo.map { placeName($0) }].compactMap { $0 } }
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    LfIcon(LfIcons.route, c.accentInk, 18)
+                    Plain(names.joined(separator: p.planRound ? " ⇄ " : " → ")).font(LfType.label).foregroundColor(c.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 48)
+                .tap { p.editing = true }
+                Button(action: { p.close() }) { LfIcon(LfIcons.close, c.muted, 18).frame(width: 40, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(LfPress())
+                    .accessibilityLabel(Text(verbatim: tr("Close the trip")))
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(c.card))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .softShadow(c, 6)
+            .padding(12)
+            Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                Capsule().fill(c.bar).frame(width: 40, height: 4)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { tall.toggle() } }
+                    .gesture(DragGesture(minimumDistance: 8).onEnded { g in
+                        withAnimation(.easeOut(duration: 0.2)) { if g.translation.height < -16 { tall = true } else if g.translation.height > 16 { tall = false } }
+                    })
+                    .accessibilityLabel(Text(verbatim: tr(tall ? "Less" : "More")))
+                ScrollView {
+                    PlanResult(p: p, options: true) { la, lo in
+                        withAnimation(.easeOut(duration: 0.2)) { tall = false }
+                        go(la, lo, 0.02)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: 600)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: sheetH)
+            .background(TopRounded().fill(c.card))
+            .softShadow(c, 16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /** A charger along the route that was tapped on the map: charge there, or take the stop out. */
+    @ViewBuilder private func planCharger(_ wide: Bool) -> some View {
+        if let id = selPlan, let ch = p.chargers.first(where: { $0.id == id }) {
+            let isStop = p.plan?.stops.contains { $0.charger.id == id } == true
+            let card = PlanChargerCard(ch: ch, isStop: isStop, onAdd: { p.addStop(id); selPlan = nil }, onRemove: { p.removeStop(id); selPlan = nil }, onClose: { selPlan = nil })
+                .frame(maxWidth: 420)
+            if wide {
+                VStack { Spacer(minLength: 0); card }
+                    .padding(.leading, 416).padding(.trailing, 12).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                card.padding(.horizontal, 12).padding(.top, 76)
             }
         }
     }

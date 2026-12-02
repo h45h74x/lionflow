@@ -33,6 +33,8 @@ targets:
         buildPhase: resources
       - path: ../Android/app/src/main/assets/stellantis_configs.json
         buildPhase: resources
+      - path: ../Android/app/src/main/assets/charge_prices.json
+        buildPhase: resources
     info:
       path: LionFlow/Info.plist
       properties:
@@ -54,7 +56,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         LSApplicationQueriesSchemes:
           - mailto
-        NSLocationWhenInUseUsageDescription: LionFlow shows where you are on the map, to find chargers near you and the way to your car. Your position is not sent to LionFlow or anyone else.
+        NSLocationWhenInUseUsageDescription: LionFlow shows where you are on the map, to find chargers near you, the way to your car, and to plan trips from where you are. Your position is not sent to LionFlow. It is only sent to the map services that look up chargers, addresses and routes, when you use them.
         # Garage door openers on the home network (an ismartgate or Gogogate 2 at its IP address, Home Assistant at
         # http://homeassistant.local:8123) and some remote ones only speak plain HTTP.
         NSAppTransportSecurity:

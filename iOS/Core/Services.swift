@@ -143,6 +143,27 @@ enum OsmChargers {
         throw BusyException()
     }
 
+    /** Any Overpass query, answered by the first server that isn't busy. */
+    static func raw(_ q: String) async throws -> JSONObject {
+        var last: Error? = nil
+        for url in endpoints {
+            do {
+                let req = try Http.request(url, method: "POST", headers: [("User-Agent", Http.userAgent), ("Content-Type", "application/x-www-form-urlencoded")],
+                                           body: Data(("data=" + urlEncode(q)).utf8))
+                if case .object(let j)? = try await Http.json(req) { return j }
+                return JSONObject()
+            } catch let e as ApiException {
+                last = e
+                if e.code != 429 && e.code < 500 { throw e }
+            } catch let e as URLError {
+                if e.code == .cancelled { throw e }
+                last = e
+            }
+        }
+        if let e = last, !(e is ApiException) { throw e }
+        throw BusyException()
+    }
+
     private static let number = try! NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)")
 
     /** The first number in a text ("50 kW", "22,5"), or nil. */
