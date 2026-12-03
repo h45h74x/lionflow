@@ -224,9 +224,28 @@ object ChargePower {
      * or "pct" (% per hour). Falls back to what is known: the car reports the range per hour from the start, the
      * power is worked out after a while. Null when neither is known.
      */
+    /**
+     * The charging power worked out from the range the car says it adds per hour and what a km costs in battery
+     * (usable kWh × level ÷ range). The car reports that range from the start, before LionFlow has measured the power.
+     */
+    fun fromRange(st: VehicleStatus): Reading? {
+        val rate = st.chargingRateKmh?.takeIf { it > 0 } ?: return null
+        val pct = st.batteryPct?.takeIf { it > 0 } ?: return null
+        val km = st.rangeKm?.takeIf { it > 0 } ?: return null
+        val kw = rate * usableKwh(st) * pct / 100.0 / km
+        val max = if (st.chargingMode == "Quick") 250.0 else 23.0
+        return if (kw in 0.5..max) Reading(kw, false) else null
+    }
+
+    /** The power: measured, else worked out from the range per hour. */
+    fun powerLabel(st: VehicleStatus?): String? {
+        if (st == null || !st.isCharging) return null
+        return (reading(st) ?: fromRange(st))?.let { format(it) }
+    }
+
     fun speed(st: VehicleStatus?, unit: String, miles: Boolean): String? {
         if (st == null || !st.isCharging) return null
-        val r = reading(st)
+        val r = reading(st) ?: fromRange(st)
         val rate = st.chargingRateKmh?.takeIf { it > 0 }
         fun range(): String? = rate?.let { if (miles) "${Math.round(it * 0.621371)} mph" else "${Math.round(it)} km/h" }
         fun pct(): String? {

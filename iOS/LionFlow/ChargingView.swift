@@ -65,7 +65,7 @@ struct ChargingView: View {
     }
 
     private func details(_ ui: UiState, _ st: VehicleStatus?, _ s: AppSettings) -> some View {
-        let power = ChargePower.label(st) ?? (st?.isCharging == true ? "Calculating…" : "—")
+        let power = ChargePower.powerLabel(st) ?? (st?.isCharging == true ? "Calculating…" : "—")
         var rate = "—"
         if let r = st?.chargingRateKmh, r > 0 { rate = fmtDistance(r, s) + "/h" }
         let kind = st?.chargingMode == "Quick" ? "Fast (DC)" : (st?.chargingMode == "Slow" ? "AC" : "—")

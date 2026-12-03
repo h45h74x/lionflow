@@ -84,7 +84,7 @@ fun ChargingScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean)
         }
         TimeToTarget(ui, s)
         LfCard {
-            DetailRow("Charging power", no.lionflow.app.model.ChargePower.label(st) ?: if (st?.isCharging == true) "Calculating…" else "—")
+            DetailRow("Charging power", no.lionflow.app.model.ChargePower.powerLabel(st) ?: if (st?.isCharging == true) "Calculating…" else "—")
             Divider()
             DetailRow("Range added per hour", st?.chargingRateKmh?.takeIf { it > 0 }?.let { "${fmtDistance(it, s)}/h" } ?: "—")
             Divider()

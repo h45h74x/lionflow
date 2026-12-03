@@ -271,9 +271,24 @@ enum ChargePower {
 
     /// How fast the car charges, in the unit chosen in Settings: `unit` "kw" (kW), "range" (km/h, or mph with
     /// `miles`) or "pct" (% per hour). Falls back to what is known. Nil when neither is known.
+    /// The charging power worked out from the range the car says it adds per hour and what a km costs in battery
+    /// (usable kWh × level ÷ range). The car reports that range from the start, before LionFlow has measured the power.
+    static func fromRange(_ st: VehicleStatus) -> Reading? {
+        guard let rate = st.chargingRateKmh, rate > 0, let pct = st.batteryPct, pct > 0, let km = st.rangeKm, km > 0 else { return nil }
+        let kw = rate * usableKwh(st) * pct / 100.0 / km
+        let max = st.chargingMode == "Quick" ? 250.0 : 23.0
+        return kw >= 0.5 && kw <= max ? Reading(kw: kw, measured: false) : nil
+    }
+
+    /// The power: measured, else worked out from the range per hour.
+    static func powerLabel(_ st: VehicleStatus?) -> String? {
+        guard let st = st, st.isCharging else { return nil }
+        return (reading(st) ?? fromRange(st)).map { format($0) }
+    }
+
     static func speed(_ st: VehicleStatus?, _ unit: String, _ miles: Bool) -> String? {
         guard let st = st, st.isCharging else { return nil }
-        let r = reading(st)
+        let r = reading(st) ?? fromRange(st)
         let rate = st.chargingRateKmh.flatMap { $0 > 0 ? $0 : nil }
         let range = rate.map { miles ? "\(($0 * 0.621371).roundToInt) mph" : "\($0.roundToInt) km/h" }
         var perHour: Double? = r.map { $0.kw / usableKwh(st) * 100 }
