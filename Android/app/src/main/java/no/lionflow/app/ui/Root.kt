@@ -58,6 +58,7 @@ import no.lionflow.app.ui.components.LionLogo
 import no.lionflow.app.ui.screens.ChargingScreen
 import no.lionflow.app.ui.screens.ClimateScreen
 import no.lionflow.app.ui.screens.HomeScreen
+import no.lionflow.app.ui.screens.ReportsScreen
 import no.lionflow.app.ui.screens.LockScreen
 import no.lionflow.app.ui.screens.MapScreen
 import no.lionflow.app.ui.screens.PinDialog
