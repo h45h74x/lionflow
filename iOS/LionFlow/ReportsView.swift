@@ -235,14 +235,20 @@ private struct BlockView: View {
             GeometryReader { g in
                 HStack(spacing: 0) {
                     ForEach(Array(parts.enumerated()), id: \.offset) { i, p in
-                        P("\(p.label) \((p.share * 100).roundToLong) %", 13, .white, .bold).lineLimit(1).padding(.horizontal, 8)
-                            .frame(width: g.size.width * CGFloat(p.share), height: 30, alignment: i == 0 ? .leading : .trailing)
-                            .background(Paper.series[i % 3])
-                            .clipped()
+                        Rectangle().fill(Paper.series[i % 3]).frame(width: g.size.width * CGFloat(p.share), height: 18)
                     }
                 }
             }
-            .frame(height: 30)
+            .frame(height: 18)
+            // The names stand under the bar: a small part has no room for its own name.
+            HStack(spacing: 16) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { i, p in
+                    HStack(spacing: 6) {
+                        Rectangle().fill(Paper.series[i % 3]).frame(width: 10, height: 10)
+                        P("\(p.label) \((p.share * 100).roundToLong) %", 13, Paper.ink, .semibold)
+                    }
+                }
+            }
         }
     }
 

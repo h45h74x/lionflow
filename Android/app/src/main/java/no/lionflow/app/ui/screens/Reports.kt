@@ -244,10 +244,17 @@ private fun BarsBlock(b: Reports.Bars) {
 private fun MixBlock(b: Reports.Mix) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BlockTitle(b.title, "")
-        Row(Modifier.fillMaxWidth().height(30.dp)) {
+        Row(Modifier.fillMaxWidth().height(18.dp)) {
+            b.parts.forEachIndexed { i, (_, share) ->
+                if (share > 0.001) Box(Modifier.weight(share.toFloat()).height(18.dp).background(Paper.series[i % 3]))
+            }
+        }
+        // The names stand under the bar: a small part has no room for its own name.
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             b.parts.forEachIndexed { i, (label, share) ->
-                if (share > 0.001) Box(Modifier.weight(share.toFloat()).height(30.dp).background(Paper.series[i % 3]), contentAlignment = if (i == 0) Alignment.CenterStart else Alignment.CenterEnd) {
-                    P("$label ${Math.round(share * 100)} %", 13, Color.White, FontWeight.Bold, Modifier.padding(horizontal = 8.dp), maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(10.dp).background(Paper.series[i % 3]))
+                    P("$label ${Math.round(share * 100)} %", 13, weight = FontWeight.SemiBold)
                 }
             }
         }
