@@ -102,6 +102,8 @@ enum ChargePower {
         // MyPeugeot after LionFlow last turned it off).
         let waiting = st.plugged && st.chargingStatus == "Stopped"
         lock.lock(); defer { lock.unlock() }
+        // The car waits for its time: it is set to start late. Keep showing the time once charging has started, until it is turned off.
+        if waiting && prefs?.string(k("startMode")) != "delayed" { prefs?.set(k("startMode"), "delayed") }
         if !waiting && prefs?.string(k("startMode")) == "immediate" { return nil }
         return (h, st.nextDelayedMinute ?? 0)
     }

@@ -80,7 +80,7 @@ fun ChargingScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean)
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             LfIcon(LfIcons.Bolt, c.accentInk, 20.dp)
-            Text(chargingLine(st), style = Type.small.copy(fontSize = 14.sp), color = c.okText)
+            Text(chargingLine(st, s), style = Type.small.copy(fontSize = 14.sp), color = c.okText)
         }
         TimeToTarget(ui, s)
         LfCard {

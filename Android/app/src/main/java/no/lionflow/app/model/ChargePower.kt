@@ -73,7 +73,10 @@ object ChargePower {
         // Plugged in and paused: the car is waiting for its start time (also when it was set in the car or in
         // MyPeugeot after LionFlow last turned it off).
         val waiting = st.plugged && st.chargingStatus == "Stopped"
-        if (!waiting && prefs?.getString(k("startMode"), "") == "immediate") return null
+        val p = prefs
+        // The car waits for its time: it is set to start late. Keep showing the time once charging has started, until it is turned off.
+        if (waiting && p != null && p.getString(k("startMode"), "") != "delayed") p.edit().putString(k("startMode"), "delayed").apply()
+        if (!waiting && p?.getString(k("startMode"), "") == "immediate") return null
         return h to (st.nextDelayedMinute ?: 0)
     }
 

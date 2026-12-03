@@ -3,11 +3,13 @@ import UIKit
 
 // The Home tab: the car's photo with its name and status on it, then the cards the user chose, in their order.
 
-func chargingLine(_ st: VehicleStatus?) -> String {
+func chargingLine(_ st: VehicleStatus?, _ s: AppSettings? = nil) -> String {
     guard let st = st else { return "Waiting for data…" }
     let next = ChargePower.scheduledStart(st).map { TimeFmt.hm($0.hour, $0.minute) }
     if st.isCharging {
-        let power = ChargePower.label(st).map { " at \($0)" } ?? ""
+        // How fast it charges: kW when known, else the range the car adds per hour (the car reports that from the start).
+        let rate = st.chargingRateKmh.flatMap { $0 > 0 ? $0 : nil }.map { r in s?.distanceUnit == "mi" ? "\((r * 0.621371).roundToInt) mph" : "\(r.roundToInt) km/h" }
+        let power = (ChargePower.label(st) ?? rate).map { " at \($0)" } ?? ""
         return "Charging" + power + (ChargePower.leftText(st) ?? "")
     }
     if st.plugged, let next = next { return "Plugged in · charging from \(next)" }
@@ -530,7 +532,7 @@ private struct BatteryCard: View {
             if battery {
                 HStack(spacing: 10) {
                     LfIcon(st?.isCharging == true ? LfIcons.bolt : LfIcons.plug, st?.isCharging == true ? c.accentInk : c.text2, 20)
-                    T(chargingLine(st)).font(LfType.body).foregroundColor(c.text2).frame(maxWidth: .infinity, alignment: .leading)
+                    T(chargingLine(st, s)).font(LfType.body).foregroundColor(c.text2).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.top, 4)
             }
@@ -918,7 +920,7 @@ struct ChargingSummary: View {
                 Spacer()
             }
             ProgressBar(fraction: (st?.batteryPct ?? 0) / 100, color: c.meter)
-            T(chargingLine(st)).font(LfType.small).foregroundColor(c.text2)
+            T(chargingLine(st, s)).font(LfType.small).foregroundColor(c.text2)
             if charging, let rem = st?.remainingMinutes {
                 let done = TimeFmt.format(nowMillis() + Int64(rem) * 60_000, "HH:mm")
                 T("Done at about \(done)").font(LfType.tiny).foregroundColor(c.muted)

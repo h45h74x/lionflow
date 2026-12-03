@@ -361,7 +361,7 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         ProgressBar(((st?.batteryPct ?: 0.0) / 100.0).toFloat(), c.meter)
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LfIcon(if (st?.isCharging == true) LfIcons.Bolt else LfIcons.Plug, if (st?.isCharging == true) c.accentInk else c.text2, 20.dp)
-            Text(chargingLine(st), style = Type.body, color = c.text2, modifier = Modifier.weight(1f))
+            Text(chargingLine(st, s), style = Type.body, color = c.text2, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -651,7 +651,7 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
         }
         ProgressBar(((st?.batteryPct ?: 0.0) / 100.0).toFloat(), c.meter)
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth()) {
-            Text(chargingLine(st), style = Type.small, color = c.muted, modifier = Modifier.weight(1f))
+            Text(chargingLine(st, s), style = Type.small, color = c.muted, modifier = Modifier.weight(1f))
             st?.chargingMode?.takeIf { st.isCharging }?.let { Text(if (it == "Quick") "Fast charging" else "AC charging", style = Type.small, color = c.muted) }
         }
     }
@@ -680,11 +680,14 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
     }
 }
 
-fun chargingLine(st: no.lionflow.app.model.VehicleStatus?): String {
+fun chargingLine(st: no.lionflow.app.model.VehicleStatus?, s: AppSettings? = null): String {
     if (st == null) return "Waiting for data…"
     val next = no.lionflow.app.model.ChargePower.scheduledStart(st)?.let { no.lionflow.app.ui.l10n.TimeFmt.hm(it.first, it.second) }
+    // How fast it charges: kW when known, else the range the car adds per hour (the car reports that from the start).
+    val speed = no.lionflow.app.model.ChargePower.label(st)
+        ?: st.chargingRateKmh?.takeIf { it > 0 }?.let { r -> if (s?.distanceUnit == "mi") "${Math.round(r * 0.621371)} mph" else "${Math.round(r)} km/h" }
     return when {
-        st.isCharging -> "Charging" + (no.lionflow.app.model.ChargePower.label(st)?.let { " at $it" } ?: "") + (no.lionflow.app.model.ChargePower.leftText(st) ?: "")
+        st.isCharging -> "Charging" + (speed?.let { " at $it" } ?: "") + (no.lionflow.app.model.ChargePower.leftText(st) ?: "")
         st.plugged && next != null -> "Plugged in · charging from $next"
         st.plugged -> "Plugged in · " + when (st.chargingStatus) { "Finished" -> "full"; "Stopped" -> "paused"; else -> "not charging" }
         else -> "Not plugged in"
@@ -776,7 +779,7 @@ fun ChargingSummary(vm: AppViewModel, ui: UiState, s: AppSettings) {
             if (s.chargeLimitOn) Text("Limit ${s.chargeLimitPct} %", style = Type.tiny, color = c.muted, modifier = Modifier.padding(bottom = 6.dp))
         }
         ProgressBar(((st?.batteryPct ?: 0.0) / 100).toFloat(), c.meter)
-        Text(chargingLine(st), style = Type.small, color = c.text2)
+        Text(chargingLine(st, s), style = Type.small, color = c.text2)
         if (st?.isCharging == true) st.remainingMinutes?.let { rem ->
             val done = java.util.Date(System.currentTimeMillis() + rem * 60_000L)
             Text("Done at about " + java.text.SimpleDateFormat(no.lionflow.app.ui.l10n.TimeFmt.pattern("HH:mm"), no.lionflow.app.ui.l10n.L10n.locale).format(done), style = Type.tiny, color = c.muted)

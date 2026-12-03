@@ -34,7 +34,7 @@ struct ChargingView: View {
                 gauge(st, s)
                 HStack(spacing: 10) {
                     LfIcon(LfIcons.bolt, c.accentInk, 20)
-                    T(chargingLine(st)).font(.system(size: 14)).foregroundColor(c.okText).frame(maxWidth: .infinity, alignment: .leading)
+                    T(chargingLine(st, s)).font(.system(size: 14)).foregroundColor(c.okText).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(c.okBg))
