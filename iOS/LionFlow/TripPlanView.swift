@@ -506,7 +506,8 @@ struct PlanResult: View {
                 if p.alts.count > 1 { AltChooser(p: p) }
                 if !p.ferryInfo.isEmpty { FerryRows(p: p) }
                 if !plan.ok { cannot(plan) }
-                if let msg = p.busy { HStack(spacing: 10) { Busy(); T(msg).font(LfType.small).foregroundColor(c.text2) } }
+                // On big screens the form above already says what is going on.
+                if options, let msg = p.busy { HStack(spacing: 10) { Busy(); T(msg).font(LfType.small).foregroundColor(c.text2) } }
                 if options, let e = p.error { T(e).font(LfType.small).foregroundColor(c.danger).ownHeight() }
                 stops(plan)
                 if options { TripOptions(p: p) }

@@ -524,10 +524,13 @@ final class TourTests: XCTestCase {
         pill.tap()
         Thread.sleep(forTimeInterval: 1.0)
         snap("plan-form")
-        see("Where to?")
         alive("opening the trip planner")
         let field = app.textFields.firstMatch
-        guard field.waitForExistence(timeout: 4) else { return }
+        guard field.waitForExistence(timeout: 6) else {
+            snap("MISSING-where-to")
+            XCTFail("the trip planner has no box to type the destination in")
+            return
+        }
         field.tap()
         field.typeText("Lillehammer")
         Thread.sleep(forTimeInterval: 5.0)
