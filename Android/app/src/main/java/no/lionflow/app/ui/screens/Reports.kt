@@ -49,20 +49,31 @@ import no.lionflow.app.ui.l10n.Text
 import no.lionflow.app.ui.theme.LocalLf
 import no.lionflow.app.ui.theme.Type
 
-// The Reports tab: the pages worked out in model/Reports.kt, drawn like the pages of a printed report
-// (light paper and the same colours in the light and the dark theme).
+// The Reports tab: the pages worked out in model/Reports.kt, drawn like the pages of a report:
+// light paper in the light theme, dark paper in the dark theme. Each page lays its charts out in one,
+// two or three columns, as many as its width has room for, so it fits a phone, a fold-out and a tablet.
 
-private object Paper {
-    val bg = Color(0xFFFAFAF7)
-    val ink = Color(0xFF1B2A3A)
-    val muted = Color(0xFF5F6B7A)
-    val line = Color(0xFFDDE1E6)
-    val blue = Color(0xFF2A6592)
-    val orange = Color(0xFFC06A2B)
-    val green = Color(0xFF1F7A6B)
-    val grey = Color(0xFFE9ECEF)
+private class PaperColors(
+    val bg: Color, val ink: Color, val muted: Color, val line: Color,
+    val blue: Color, val orange: Color, val green: Color, val grey: Color,
+) {
     val series = listOf(blue, orange, green)
 }
+
+private val LightPaper = PaperColors(
+    bg = Color(0xFFFAFAF7), ink = Color(0xFF1B2A3A), muted = Color(0xFF5F6B7A), line = Color(0xFFDDE1E6),
+    blue = Color(0xFF2A6592), orange = Color(0xFFC06A2B), green = Color(0xFF1F7A6B), grey = Color(0xFFE9ECEF),
+)
+
+private val DarkPaper = PaperColors(
+    bg = Color(0xFF16191D), ink = Color(0xFFE9EDF2), muted = Color(0xFF9AA3AE), line = Color(0xFF2B3138),
+    blue = Color(0xFF6FA8DC), orange = Color(0xFFE59A5C), green = Color(0xFF4DB6A3), grey = Color(0xFF242A31),
+)
+
+private val LocalPaper = androidx.compose.runtime.staticCompositionLocalOf { LightPaper }
+
+private val Paper: PaperColors
+    @Composable @androidx.compose.runtime.ReadOnlyComposable get() = LocalPaper.current
 
 private fun style(size: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = size.sp, fontWeight = weight)
 
@@ -111,7 +122,8 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
         )
     }
 
-    ScreenColumn(wide, maxWidth = 1180) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalPaper provides if (c.isDark) DarkPaper else LightPaper) {
+    ScreenColumn(wide, maxWidth = 1400) {
         if (!wide) BackLink("Home") { vm.setTab(Tab.Home) }
         ScreenHeader("All your history", "Reports")
         if (ui.tripsLoading) Row(verticalAlignment = Alignment.CenterVertically) { Busy(); Text("  Loading trips…", style = Type.small, color = c.muted) }
@@ -123,24 +135,44 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
             SecondaryButton("Keep trip history on this phone") { vm.settings.update { it.copy(keepTrips = true) }; vm.loadTrips() }
         }
         val total = report.pages.size
-        if (wide) {
-            // Two pages side by side, like an open report.
-            report.pages.withIndex().chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                    pair.forEach { (i, page) -> ReportPage(report, page, i + 1, total, Modifier.weight(1f)) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        } else {
-            report.pages.forEachIndexed { i, page -> ReportPage(report, page, i + 1, total, Modifier.fillMaxWidth()) }
-        }
+        report.pages.forEachIndexed { i, page -> ReportPage(report, page, i + 1, total, Modifier.fillMaxWidth()) }
     }
+    }
+}
+
+/** A rough height of a block, to share the blocks out evenly between columns. */
+private fun weightOf(b: Reports.Block): Int = when (b) {
+    is Reports.Bars -> 40 + (if (b.legend.size > 1) 20 else 0) + b.rows.sumOf { 10 + 16 * it.values.size }
+    is Reports.Mix -> 70
+    is Reports.Facts -> 30 + 22 * b.rows.size
+    is Reports.Grid -> 60 + 44 * b.rows.size
+    is Reports.Callout -> 50
+}
+
+/** The blocks shared out between [n] columns, in reading order: each column takes the next blocks until it has its share. */
+private fun columns(blocks: List<Reports.Block>, n: Int): List<List<Reports.Block>> {
+    if (n <= 1 || blocks.size <= 1) return listOf(blocks)
+    val total = blocks.sumOf { weightOf(it) }.toDouble()
+    val out = List(n) { mutableListOf<Reports.Block>() }
+    var col = 0; var acc = 0.0
+    blocks.forEachIndexed { i, b ->
+        val left = blocks.size - i
+        if (col < n - 1 && out[col].isNotEmpty() && (acc + weightOf(b) / 2.0 > total * (col + 1) / n || left < n - col)) col++
+        out[col].add(b); acc += weightOf(b)
+    }
+    return out.filter { it.isNotEmpty() }
 }
 
 @Composable
 private fun ReportPage(report: Reports.Report, page: Reports.Page, n: Int, total: Int, modifier: Modifier) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+    val w = maxWidth
+    val pad = if (w < 400.dp) 14.dp else if (w < 900.dp) 20.dp else 28.dp
+    val inner = w - pad * 2
+    // Room for charts about 300 dp wide or more: one column on a phone, two on a fold-out, three on a big tablet.
+    val nCols = when { inner >= 1000.dp -> 3; inner >= 600.dp -> 2; else -> 1 }
     Column(
-        modifier.clip(RoundedCornerShape(6.dp)).background(Paper.bg).border(1.dp, Paper.line, RoundedCornerShape(6.dp)).padding(horizontal = 18.dp, vertical = 20.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Paper.bg).border(1.dp, Paper.line, RoundedCornerShape(8.dp)).padding(horizontal = pad, vertical = pad + 2.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,7 +181,7 @@ private fun ReportPage(report: Reports.Report, page: Reports.Page, n: Int, total
             P(String.format(java.util.Locale.US, "%02d / %02d", n, total), 12, Paper.muted, FontWeight.SemiBold)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            P(page.title, 24, weight = FontWeight.Bold)
+            P(page.title, if (nCols > 1) 28 else 24, weight = FontWeight.Bold)
             P(page.subtitle, 13, Paper.muted)
         }
         if (page.stats.isNotEmpty()) {
@@ -157,30 +189,45 @@ private fun ReportPage(report: Reports.Report, page: Reports.Page, n: Int, total
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 page.stats.forEach { stat ->
                     Column(Modifier.weight(1f)) {
-                        P(stat.value, 22, weight = FontWeight.Bold, maxLines = 1)
+                        P(stat.value, if (nCols > 1) 28 else 22, weight = FontWeight.Bold, maxLines = 1)
                         P(stat.label, 11, Paper.muted, maxLines = 2)
                     }
                 }
             }
         }
-        page.blocks.forEach { block ->
-            Rule()
-            when (block) {
-                is Reports.Bars -> BarsBlock(block)
-                is Reports.Mix -> MixBlock(block)
-                is Reports.Facts -> FactsBlock(block)
-                is Reports.Grid -> GridBlock(block)
-                is Reports.Callout -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    P(block.big, 30, Paper.blue, FontWeight.Bold)
-                    P(block.text, 14, modifier = Modifier.weight(1f))
+        val cols = columns(page.blocks, nCols)
+        if (page.blocks.isNotEmpty()) Rule()
+        if (page.blocks.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.Top) {
+            cols.forEach { list ->
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    list.forEachIndexed { k, block ->
+                        if (k > 0) Rule()
+                        Block(block)
+                    }
                 }
             }
+            repeat(nCols - cols.size) { Spacer(Modifier.weight(1f)) }
         }
         if (page.notes.isNotEmpty()) {
             Rule()
             page.notes.forEach { P(it, 11, Paper.muted) }
         }
         P(report.foot.uppercase(L10n.locale), 10, Paper.blue, FontWeight.SemiBold)
+    }
+    }
+}
+
+@Composable
+private fun Block(block: Reports.Block) {
+    when (block) {
+        is Reports.Bars -> BarsBlock(block)
+        is Reports.Mix -> MixBlock(block)
+        is Reports.Facts -> FactsBlock(block)
+        is Reports.Grid -> GridBlock(block)
+        is Reports.Callout -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            P(block.big, 30, Paper.blue, FontWeight.Bold)
+            P(block.text, 14, modifier = Modifier.weight(1f))
+        }
     }
 }
 

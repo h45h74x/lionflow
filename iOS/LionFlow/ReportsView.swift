@@ -1,19 +1,56 @@
 import SwiftUI
 
-// The Reports tab: the pages worked out in Core/Reports.swift, drawn like the pages of a printed report
-// (light paper and the same colours in the light and the dark theme). The same screen as in the Android app
-// (ui/screens/Reports.kt).
+// The Reports tab: the pages worked out in Core/Reports.swift, drawn like the pages of a report:
+// light paper in the light theme, dark paper in the dark theme. Each page lays its charts out in one,
+// two or three columns, as many as its width has room for, so it fits a phone, an iPad and anything between.
+// The same screen as in the Android app (ui/screens/Reports.kt).
+
+/** A colour that follows the light or dark theme (the app sets the colour scheme from its own theme setting). */
+private func paper(_ light: UInt32, _ dark: UInt32) -> Color {
+    func ui(_ hex: UInt32) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: CGFloat((hex >> 24) & 0xff) / 255)
+    }
+    let l = ui(light), d = ui(dark)
+    return Color(UIColor { $0.userInterfaceStyle == .dark ? d : l })
+}
 
 private enum Paper {
-    static let bg = Color(hex: 0xFFFAFAF7)
-    static let ink = Color(hex: 0xFF1B2A3A)
-    static let muted = Color(hex: 0xFF5F6B7A)
-    static let line = Color(hex: 0xFFDDE1E6)
-    static let blue = Color(hex: 0xFF2A6592)
-    static let orange = Color(hex: 0xFFC06A2B)
-    static let green = Color(hex: 0xFF1F7A6B)
-    static let grey = Color(hex: 0xFFE9ECEF)
+    static let bg = paper(0xFFFAFAF7, 0xFF16191D)
+    static let ink = paper(0xFF1B2A3A, 0xFFE9EDF2)
+    static let muted = paper(0xFF5F6B7A, 0xFF9AA3AE)
+    static let line = paper(0xFFDDE1E6, 0xFF2B3138)
+    static let blue = paper(0xFF2A6592, 0xFF6FA8DC)
+    static let orange = paper(0xFFC06A2B, 0xFFE59A5C)
+    static let green = paper(0xFF1F7A6B, 0xFF4DB6A3)
+    static let grey = paper(0xFFE9ECEF, 0xFF242A31)
     static let series = [blue, orange, green]
+}
+
+/** A rough height of a block, to share the blocks out evenly between columns. */
+private func weightOf(_ b: Reports.Block) -> Int {
+    switch b {
+    case .bars(_, _, let legend, let rows, _): return 40 + (legend.count > 1 ? 20 : 0) + rows.reduce(0) { $0 + 10 + 16 * $1.values.count }
+    case .mix: return 70
+    case .facts(_, let rows): return 30 + 22 * rows.count
+    case .grid(_, _, _, let rows): return 60 + 44 * rows.count
+    case .callout: return 50
+    }
+}
+
+/** The blocks shared out between n columns, in reading order: each column takes the next blocks until it has its share. */
+private func columns(_ blocks: [Reports.Block], _ n: Int) -> [[Reports.Block]] {
+    if n <= 1 || blocks.count <= 1 { return [blocks] }
+    let total = Double(blocks.reduce(0) { $0 + weightOf($1) })
+    var out = Array(repeating: [Reports.Block](), count: n)
+    var col = 0
+    var acc = 0.0
+    for (i, b) in blocks.enumerated() {
+        let left = blocks.count - i
+        if col < n - 1 && !out[col].isEmpty && (acc + Double(weightOf(b)) / 2 > total * Double(col + 1) / Double(n) || left < n - col) { col += 1 }
+        out[col].append(b)
+        acc += Double(weightOf(b))
+    }
+    return out.filter { !$0.isEmpty }
 }
 
 /** Text that is already in the user's language. */
@@ -65,7 +102,7 @@ struct ReportsView: View {
     var body: some View {
         let ui = model.ui
         let r = report()
-        ScreenColumn(wide: wide, maxWidth: 1180) {
+        ScreenColumn(wide: wide, maxWidth: 1400) {
             if !wide { BackLink(label: "Home") { model.setTab(.home) } }
             ScreenHeader(kicker: "All your history", title: "Reports") { EmptyView() }
             if ui.tripsLoading {
@@ -89,17 +126,7 @@ struct ReportsView: View {
                 }
             }
             let total = r.pages.count
-            if wide {
-                // Two pages side by side, like an open report.
-                ForEach(Array(stride(from: 0, to: total, by: 2)), id: \.self) { i in
-                    HStack(alignment: .top, spacing: 14) {
-                        ReportPage(report: r, page: r.pages[i], n: i + 1, total: total)
-                        if i + 1 < total { ReportPage(report: r, page: r.pages[i + 1], n: i + 2, total: total) } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
-                    }
-                }
-            } else {
-                ForEach(Array(r.pages.enumerated()), id: \.offset) { i, page in ReportPage(report: r, page: page, n: i + 1, total: total) }
-            }
+            ForEach(Array(r.pages.enumerated()), id: \.offset) { i, page in ReportPage(report: r, page: page, n: i + 1, total: total) }
         }
         .onAppear(perform: load)
         .onChange(of: ui.tripsLoading) { _ in load() }
@@ -116,8 +143,14 @@ private struct ReportPage: View {
     let page: Reports.Page
     let n: Int
     let total: Int
+    @State private var width: CGFloat = 0
 
     var body: some View {
+        let pad: CGFloat = width < 400 ? 14 : (width < 900 ? 20 : 28)
+        let inner = width - pad * 2
+        // Room for charts about 300 points wide or more: one column on a phone, two on an iPad, three on a big screen.
+        let nCols = inner >= 1000 ? 3 : (inner >= 600 ? 2 : 1)
+        let cols = columns(page.blocks, nCols)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Rectangle().fill(Paper.blue).frame(width: 4, height: 14)
@@ -125,7 +158,7 @@ private struct ReportPage: View {
                 P(String(format: "%02d / %02d", n, total), 12, Paper.muted, .semibold)
             }
             VStack(alignment: .leading, spacing: 2) {
-                P(page.title, 24, Paper.ink, .bold).fixedSize(horizontal: false, vertical: true)
+                P(page.title, nCols > 1 ? 28 : 24, Paper.ink, .bold).fixedSize(horizontal: false, vertical: true)
                 P(page.subtitle, 13, Paper.muted).fixedSize(horizontal: false, vertical: true)
             }
             if !page.stats.isEmpty {
@@ -133,16 +166,27 @@ private struct ReportPage: View {
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(Array(page.stats.enumerated()), id: \.offset) { _, stat in
                         VStack(alignment: .leading, spacing: 0) {
-                            P(stat.value, 22, Paper.ink, .bold).lineLimit(1).minimumScaleFactor(0.6)
+                            P(stat.value, nCols > 1 ? 28 : 22, Paper.ink, .bold).lineLimit(1).minimumScaleFactor(0.6)
                             P(stat.label, 11, Paper.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            ForEach(Array(page.blocks.enumerated()), id: \.offset) { _, block in
+            if !page.blocks.isEmpty {
                 Rule()
-                BlockView(block: block)
+                HStack(alignment: .top, spacing: 28) {
+                    ForEach(Array(cols.enumerated()), id: \.offset) { _, list in
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(Array(list.enumerated()), id: \.offset) { k, block in
+                                if k > 0 { Rule() }
+                                BlockView(block: block)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    ForEach(0..<max(0, nCols - cols.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }
             }
             if !page.notes.isEmpty {
                 Rule()
@@ -150,11 +194,16 @@ private struct ReportPage: View {
             }
             P(report.foot.uppercased(with: L10n.locale), 10, Paper.blue, .semibold).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 20)
+        .padding(.horizontal, pad)
+        .padding(.vertical, pad + 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Paper.bg))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Paper.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Paper.bg))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Paper.line, lineWidth: 1))
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { width = g.size.width }
+                .onChange(of: g.size.width) { width = $0 }
+        })
     }
 }
 
