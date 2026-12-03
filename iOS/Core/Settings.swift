@@ -31,6 +31,7 @@ struct AppSettings: Equatable {
     var autoUpdate = true
     var chargerSource = "osm"         // osm (free, no key) | nobil (needs key)
     var language = "system"
+    var chargeSpeed = "kw"            // kw | range | pct: how charging speed is shown in the status line
     var timeFormat = "system"         // system | 24 | 12
     var carActions = true
     var carVideo = true
@@ -68,7 +69,7 @@ struct AppSettings: Equatable {
     // Each setting once, by the name it is saved under.
     private static let strings: [(String, WritableKeyPath<AppSettings, String>)] = [
         ("theme", \.theme), ("dist", \.distanceUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
-        ("carName", \.carName), ("smartMode", \.smartMode), ("chargerSource", \.chargerSource), ("language", \.language), ("timeFormat", \.timeFormat),
+        ("carName", \.carName), ("smartMode", \.smartMode), ("chargerSource", \.chargerSource), ("language", \.language), ("timeFormat", \.timeFormat), ("chargeSpeed", \.chargeSpeed),
         ("routeBtAddr", \.routeBtAddr), ("routeBtName", \.routeBtName), ("homeOrder", \.homeOrder), ("homeHidden", \.homeHidden),
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
     ]

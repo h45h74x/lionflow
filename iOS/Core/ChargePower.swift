@@ -269,5 +269,22 @@ enum ChargePower {
         Fmt.fixed(r.kw, r.kw < 10 ? 1 : 0) + " kW" + (r.measured ? "" : " (est.)")
     }
 
+    /// How fast the car charges, in the unit chosen in Settings: `unit` "kw" (kW), "range" (km/h, or mph with
+    /// `miles`) or "pct" (% per hour). Falls back to what is known. Nil when neither is known.
+    static func speed(_ st: VehicleStatus?, _ unit: String, _ miles: Bool) -> String? {
+        guard let st = st, st.isCharging else { return nil }
+        let r = reading(st)
+        let rate = st.chargingRateKmh.flatMap { $0 > 0 ? $0 : nil }
+        let range = rate.map { miles ? "\(($0 * 0.621371).roundToInt) mph" : "\($0.roundToInt) km/h" }
+        var perHour: Double? = r.map { $0.kw / usableKwh(st) * 100 }
+        if perHour == nil, let k = rate, let pct = st.batteryPct, let km = st.rangeKm, km > 0, pct > 0 { perHour = k * pct / km }
+        let pct = perHour.flatMap { $0 > 0 ? Fmt.fixed($0, $0 < 10 ? 1 : 0) + " %/h" : nil }
+        switch unit {
+        case "range": return range ?? r.map { format($0) }
+        case "pct": return pct ?? r.map { format($0) } ?? range
+        default: return r.map { format($0) } ?? range
+        }
+    }
+
     static func label(_ st: VehicleStatus?) -> String? { reading(st).map { format($0) } }
 }

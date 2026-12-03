@@ -303,6 +303,8 @@ struct SettingsView: View {
         GroupCard {
             SegRow(title: "Distance", options: [("km", "km"), ("mi", "miles")], selected: s.distanceUnit) { v in model.update { $0.distanceUnit = v } }
             LfDivider()
+            SegRow(title: "Charging speed", options: [("kw", "kW"), ("range", s.distanceUnit == "mi" ? "mph" : "km/h"), ("pct", "%/h")], selected: s.chargeSpeed) { v in model.update { $0.chargeSpeed = v } }
+            LfDivider()
             SegRow(title: "Temperature", options: [("c", "°C"), ("f", "°F")], selected: s.tempUnit) { v in model.update { $0.tempUnit = v } }
             LfDivider()
             SegRow(title: "Clock", options: [("24", "24 h"), ("12", "12 h"), ("system", "System")], selected: s.timeFormat) { v in model.update { $0.timeFormat = v } }

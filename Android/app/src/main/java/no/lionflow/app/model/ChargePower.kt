@@ -218,4 +218,26 @@ object ChargePower {
         String.format(Locale.US, if (r.kw < 10) "%.1f kW" else "%.0f kW", r.kw) + if (r.measured) "" else " (est.)"
 
     fun label(st: VehicleStatus?): String? = reading(st)?.let { format(it) }
+
+    /**
+     * How fast the car charges, in the unit chosen in Settings: [unit] "kw" (kW), "range" (km/h, or mph with [miles])
+     * or "pct" (% per hour). Falls back to what is known: the car reports the range per hour from the start, the
+     * power is worked out after a while. Null when neither is known.
+     */
+    fun speed(st: VehicleStatus?, unit: String, miles: Boolean): String? {
+        if (st == null || !st.isCharging) return null
+        val r = reading(st)
+        val rate = st.chargingRateKmh?.takeIf { it > 0 }
+        fun range(): String? = rate?.let { if (miles) "${Math.round(it * 0.621371)} mph" else "${Math.round(it)} km/h" }
+        fun pct(): String? {
+            val perHour = r?.let { it.kw / usableKwh(st) * 100 }
+                ?: rate?.let { k -> val pct = st.batteryPct; val km = st.rangeKm; if (pct != null && km != null && km > 0 && pct > 0) k * pct / km else null }
+            return perHour?.takeIf { it > 0 }?.let { String.format(Locale.US, if (it < 10) "%.1f %%/h" else "%.0f %%/h", it) }
+        }
+        return when (unit) {
+            "range" -> range() ?: r?.let { format(it) }
+            "pct" -> pct() ?: r?.let { format(it) } ?: range()
+            else -> r?.let { format(it) } ?: range()
+        }
+    }
 }

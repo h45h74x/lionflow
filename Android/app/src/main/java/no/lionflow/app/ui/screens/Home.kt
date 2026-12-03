@@ -684,8 +684,7 @@ fun chargingLine(st: no.lionflow.app.model.VehicleStatus?, s: AppSettings? = nul
     if (st == null) return "Waiting for data…"
     val next = no.lionflow.app.model.ChargePower.scheduledStart(st)?.let { no.lionflow.app.ui.l10n.TimeFmt.hm(it.first, it.second) }
     // How fast it charges: kW when known, else the range the car adds per hour (the car reports that from the start).
-    val speed = no.lionflow.app.model.ChargePower.label(st)
-        ?: st.chargingRateKmh?.takeIf { it > 0 }?.let { r -> if (s?.distanceUnit == "mi") "${Math.round(r * 0.621371)} mph" else "${Math.round(r)} km/h" }
+    val speed = no.lionflow.app.model.ChargePower.speed(st, s?.chargeSpeed ?: "kw", s?.distanceUnit == "mi")
     return when {
         st.isCharging -> "Charging" + (speed?.let { " at $it" } ?: "") + (no.lionflow.app.model.ChargePower.leftText(st) ?: "")
         st.plugged && next != null -> "Plugged in · charging from $next"

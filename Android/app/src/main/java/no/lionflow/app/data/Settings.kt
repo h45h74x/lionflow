@@ -45,6 +45,8 @@ data class AppSettings(
     val autoUpdate: Boolean = true,
     val chargerSource: String = "osm", // osm (free, no key) | nobil (needs key)
     val language: String = "system",
+    /** How charging speed is shown in the status line: "kw" (kW), "range" (km/h or mph) or "pct" (% per hour). */
+    val chargeSpeed: String = "kw",
     val timeFormat: String = "system",   // system | 24 | 12  // system | en | fr | de | es | nb
     val carActions: Boolean = true,     // remote actions from Android Auto
     val carVideo: Boolean = true,       // YouTube in Android Auto, only while parked
@@ -124,6 +126,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         chargerSource = p.getString("chargerSource", "osm") ?: "osm",
         carActions = p.getBoolean("carActions", true),
         language = p.getString("language", "system") ?: "system",
+        chargeSpeed = p.getString("chargeSpeed", "kw") ?: "kw",
         timeFormat = p.getString("timeFormat", "system") ?: "system",
         carVideo = p.getBoolean("carVideo", true),
         carVideoSync = p.getBoolean("carVideoSync", true),
@@ -197,6 +200,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putString("chargerSource", s.chargerSource)
             .putBoolean("carActions", s.carActions)
             .putString("language", s.language)
+            .putString("chargeSpeed", s.chargeSpeed)
             .putString("timeFormat", s.timeFormat)
             .putBoolean("carVideo", s.carVideo)
             .putBoolean("carVideoSync", s.carVideoSync)

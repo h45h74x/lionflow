@@ -8,8 +8,7 @@ func chargingLine(_ st: VehicleStatus?, _ s: AppSettings? = nil) -> String {
     let next = ChargePower.scheduledStart(st).map { TimeFmt.hm($0.hour, $0.minute) }
     if st.isCharging {
         // How fast it charges: kW when known, else the range the car adds per hour (the car reports that from the start).
-        let rate = st.chargingRateKmh.flatMap { $0 > 0 ? $0 : nil }.map { r in s?.distanceUnit == "mi" ? "\((r * 0.621371).roundToInt) mph" : "\(r.roundToInt) km/h" }
-        let power = (ChargePower.label(st) ?? rate).map { " at \($0)" } ?? ""
+        let power = ChargePower.speed(st, s?.chargeSpeed ?? "kw", s?.distanceUnit == "mi").map { " at \($0)" } ?? ""
         return "Charging" + power + (ChargePower.leftText(st) ?? "")
     }
     if st.plugged, let next = next { return "Plugged in · charging from \(next)" }
