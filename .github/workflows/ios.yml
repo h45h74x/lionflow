@@ -7,6 +7,11 @@ on:
     branches: [ main, ios ]
     paths: [ "iOS/**", ".github/workflows/ios.yml", ".github/scripts/ios-*", "Android/app/src/main/assets/**" ]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Walk-through: run only this test (for example test14Reports), on the iPhone and the iPad"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -251,6 +256,8 @@ jobs:
           grep -q "TEST BUILD SUCCEEDED" tour-build.log || { grep -E -A 30 "error" tour-build.log | head -120; exit 1; }
 
       - name: Walk through the app
+        env:
+          ONLY: ${{ github.event.inputs.only }}
         run: |
           perl -e 'alarm shift; exec @ARGV' 600 xcrun simctl bootstatus "$TOUR_DEVICE" > /dev/null 2>&1 || echo "the simulator took long to start"
           # The map may ask where the phone is: answered in advance, so the question doesn't stand in the way.
@@ -271,6 +278,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$TOUR_DEVICE" -destination-timeout 180 -derivedDataPath build-tour \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 900 \
             -retry-tests-on-failure -test-iterations 2 \
+            ${ONLY:+-only-testing:LionFlowTour/TourTests/$ONLY} \
             -skip-testing:LionFlowTour/TourTests/test11ThePullCircle > tour.log 2>&1
           status=$?
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|Executed [0-9]+ tests|\*\* TEST|LionFlow tour: " tour.log | cut -c1-500 | head -150
@@ -298,6 +306,8 @@ jobs:
       # The same pages and sheets on an iPad, where the screens are laid out differently.
       - name: Walk through the app on an iPad
         if: ${{ !cancelled() && steps.tourbuild.outcome == 'success' }}
+        env:
+          ONLY: ${{ github.event.inputs.only }}
         run: |
           # One simulator at a time: two make the machine too slow for a test that waits for things to appear.
           xcrun simctl shutdown "$TOUR_DEVICE" > /dev/null 2>&1 || true
@@ -314,6 +324,9 @@ jobs:
           done
           sleep 5; xcrun simctl terminate "$TOUR_PAD" no.lionflow.app > /dev/null 2>&1 || true
           mkdir -p tour-pad
+          t=-only-testing:LionFlowTour/TourTests
+          tests="$t/test01EveryTabOfTheElectricCar $t/test03CommandsChangeTheSampleCar $t/test04SheetsAndEditorsOpen $t/test08NothingShowsThroughTheClock $t/test09PullingHomeDownReadsTheCarAgain $t/test12UpdateAndSignatureNotes $t/test13TheTripPlanner $t/test14Reports"
+          if [ -n "$ONLY" ]; then tests="$t/$ONLY"; fi
           set +e
           # A test that fails is run once more: a simulator on a busy machine sometimes doesn't start the app in time.
           # A real fault fails both times.
@@ -321,10 +334,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$TOUR_PAD" -destination-timeout 180 -derivedDataPath build-tour \
             -retry-tests-on-failure -test-iterations 2 \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 900 \
-            -only-testing:LionFlowTour/TourTests/test01EveryTabOfTheElectricCar -only-testing:LionFlowTour/TourTests/test03CommandsChangeTheSampleCar \
-            -only-testing:LionFlowTour/TourTests/test04SheetsAndEditorsOpen -only-testing:LionFlowTour/TourTests/test08NothingShowsThroughTheClock \
-            -only-testing:LionFlowTour/TourTests/test09PullingHomeDownReadsTheCarAgain -only-testing:LionFlowTour/TourTests/test12UpdateAndSignatureNotes \
-            -only-testing:LionFlowTour/TourTests/test13TheTripPlanner \
+            $tests \
             > tour-pad.log 2>&1
           status=$?
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|Executed [0-9]+ tests|\*\* TEST|LionFlow tour: " tour-pad.log | cut -c1-500 | head -80

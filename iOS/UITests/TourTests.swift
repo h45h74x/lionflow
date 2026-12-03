@@ -550,6 +550,26 @@ final class TourTests: XCTestCase {
         snap("plan-result-lower")
         alive("planning a trip")
     }
+
+    // MARK: Reports
+
+    /// The Reports tab works the sample car's trips and charging into pages: each page is there, top to bottom.
+    func test14Reports() {
+        demo("Reports")
+        guard texts("Driving overview").firstMatch.waitForExistence(timeout: 15) else {
+            snap("MISSING-reports")
+            XCTFail("the Reports tab shows no \"Driving overview\" page")
+            return
+        }
+        // The weather history is fetched for the temperature pages: give it a moment.
+        Thread.sleep(forTimeInterval: 6.0)
+        snap("reports-top")
+        for i in 1...9 {
+            nudge(-0.55)
+            snap("reports-\(i)")
+        }
+        alive("reading the reports")
+    }
 }
 
 /** A picture taken beside the test while it holds a finger down. */
