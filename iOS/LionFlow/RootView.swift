@@ -164,6 +164,7 @@ private let allTabs = [
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
     NavItem(tab: .trips, label: "History", icon: LfIcons.route),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
+    NavItem(tab: .reports, label: "Reports", icon: "chart.bar"),
     NavItem(tab: .service, label: "Service", icon: LfIcons.wrench),
     NavItem(tab: .settings, label: "Settings", icon: LfIcons.gear),
 ]
@@ -173,6 +174,7 @@ private let railTabs = [
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
     NavItem(tab: .trips, label: "History", icon: LfIcons.route),
+    NavItem(tab: .reports, label: "Reports", icon: "chart.bar"),
     NavItem(tab: .service, label: "Service", icon: LfIcons.wrench),
     NavItem(tab: .settings, label: "Settings", icon: LfIcons.gear),
 ]
@@ -317,6 +319,7 @@ private struct TabContent: View {
         case .map: MapView()
         case .climate: ClimateView(wide: wide)
         case .trips: TripsView(wide: wide)
+        case .reports: ReportsView(wide: wide)
         case .service: ServiceView(wide: wide)
         case .settings: SettingsView(wide: wide)
         }

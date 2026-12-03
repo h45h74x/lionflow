@@ -194,6 +194,7 @@ private val allTabs = listOf(
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
     NavItem(Tab.Trips, "History", LfIcons.Route),
     NavItem(Tab.Map, "Map", LfIcons.Map),
+    NavItem(Tab.Reports, "Reports", LfIcons.Chart),
     NavItem(Tab.Service, "Service", LfIcons.Wrench),
     NavItem(Tab.Settings, "Settings", LfIcons.Gear),
 )
@@ -203,6 +204,7 @@ private val railTabs = listOf(
     NavItem(Tab.Map, "Map", LfIcons.Map),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
     NavItem(Tab.Trips, "History", LfIcons.Route),
+    NavItem(Tab.Reports, "Reports", LfIcons.Chart),
     NavItem(Tab.Service, "Service", LfIcons.Wrench),
     NavItem(Tab.Settings, "Settings", LfIcons.Gear),
 )
@@ -330,6 +332,7 @@ private fun TabScreens(vm: AppViewModel, ui: UiState, settings: AppSettings, wid
         Tab.Map -> MapScreen(vm, ui, settings)
         Tab.Climate -> ClimateScreen(vm, ui, settings, wide)
         Tab.Trips -> TripsScreen(vm, ui, settings, wide)
+        Tab.Reports -> ReportsScreen(vm, ui, settings, wide)
         Tab.Service -> ServiceScreen(vm, ui, settings, wide)
         Tab.Settings -> SettingsScreen(vm, ui, settings)
     }

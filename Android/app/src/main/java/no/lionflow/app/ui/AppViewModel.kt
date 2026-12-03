@@ -46,7 +46,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 enum class Phase { Loading, SignedOut, SetupRemote, Locked, Ready }
-enum class Tab { Home, Charging, Map, Climate, Service, Trips, Settings }
+enum class Tab { Home, Charging, Map, Climate, Service, Trips, Settings, Reports }
 
 data class ServiceEntry(val title: String, val note: String, val dateMillis: Long)
 
@@ -1213,6 +1213,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissWhatsNew() { whatsNewSince = null }
+
+    /** Hourly outside temperatures for the Reports tab (epoch hour → °C), and how the lookup stands: "" | loading | nopos | failed. */
+    var reportTemps by androidx.compose.runtime.mutableStateOf<Map<Long, Double>>(emptyMap())
+        private set
+    var reportTempsState by androidx.compose.runtime.mutableStateOf("")
+        private set
+    private var reportTempsFrom = Long.MAX_VALUE
+
+    /** Gets the temperatures back to [fromMs] for where the car is (else home, else this phone). Once per stretch of time. */
+    fun loadReportTemps(fromMs: Long) {
+        if (reportTempsState == "loading") return
+        if (reportTemps.isNotEmpty() && fromMs >= reportTempsFrom - 86_400_000L) return
+        val st = _ui.value.status
+        val home = no.lionflow.app.model.ChargeLog.places.value.home
+        val lat = st?.lat ?: home?.lat ?: _ui.value.myLat
+        val lon = st?.lon ?: home?.lon ?: _ui.value.myLon
+        if (lat == null || lon == null) { reportTempsState = "nopos"; return }
+        reportTempsState = "loading"
+        viewModelScope.launch {
+            try {
+                reportTemps = no.lionflow.app.api.TempHistory.load(lat, lon, fromMs)
+                reportTempsFrom = fromMs
+                reportTempsState = ""
+            } catch (e: Exception) {
+                remote.addLog("reports: no temperature history · ${no.lionflow.app.api.Http.describe(e)}")
+                reportTempsState = "failed"
+            }
+        }
+    }
 
     /** True when the brand's server said "no trips" on the first call: then the trips list explains it. */
     var tripsNone by androidx.compose.runtime.mutableStateOf(false)

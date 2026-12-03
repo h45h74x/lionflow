@@ -314,3 +314,47 @@ fun chargerFromJson(j: JSONObject) = Charger(
     id = j.optString("id"), name = j.optString("name"), lat = j.optDouble("lat"), lon = j.optDouble("lon"),
     maxKw = j.optDouble("kw", 0.0), points = j.optInt("points"), address = j.optString("address"), distanceM = null,
 )
+
+/** Hourly outside temperatures back in time (Open-Meteo: free, no key), for the Reports tab. */
+object TempHistory {
+    private fun url(base: String, lat: Double, lon: Double, extra: String) =
+        base + "?latitude=" + String.format(Locale.US, "%.2f", lat) + "&longitude=" + String.format(Locale.US, "%.2f", lon) + "&hourly=temperature_2m&timeformat=unixtime" + extra
+
+    /** The answer's hours (epoch hour → °C). */
+    fun parse(j: JSONObject, into: MutableMap<Long, Double>) {
+        val h = j.optJSONObject("hourly") ?: return
+        val t = h.optJSONArray("time") ?: return
+        val v = h.optJSONArray("temperature_2m") ?: return
+        for (i in 0 until minOf(t.length(), v.length())) {
+            val temp = v.optDouble(i, Double.NaN)
+            if (!temp.isNaN()) into[t.optLong(i) / 3600] = temp
+        }
+    }
+
+    private suspend fun get(url: String): JSONObject? = Http.json(Request.Builder().url(url).header("User-Agent", Http.CONTACT_AGENT).get().build()) as? JSONObject
+
+    /**
+     * Every hour from [fromMs] until now, near a place (the position is rounded to about 1 km): epoch hour → °C.
+     * The last three months come from the forecast service's own history; anything older from the weather archive.
+     */
+    suspend fun load(lat: Double, lon: Double, fromMs: Long): Map<Long, Double> {
+        val out = HashMap<Long, Double>()
+        val now = System.currentTimeMillis()
+        val days = ((now - fromMs) / 86_400_000L + 2).coerceIn(1L, 3650L)
+        get(url("https://api.open-meteo.com/v1/forecast", lat, lon, "&forecast_days=1&past_days=" + minOf(days, 92L)))?.let { parse(it, out) }
+        if (days > 92) {
+            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            try {
+                get(url("https://archive-api.open-meteo.com/v1/archive", lat, lon,
+                    "&start_date=" + day.format(java.util.Date(fromMs - 86_400_000L)) + "&end_date=" + day.format(java.util.Date(now - 90 * 86_400_000L))))?.let { older ->
+                    // The newer source wins where they overlap.
+                    val merged = HashMap<Long, Double>()
+                    parse(older, merged)
+                    merged.putAll(out)
+                    out.clear(); out.putAll(merged)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
+        return out
+    }
+}

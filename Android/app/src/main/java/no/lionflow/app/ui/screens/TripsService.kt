@@ -179,6 +179,10 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         // Petrol, diesel and hybrid cars: what the fuel cost, and the way in to months, fill-ups and records.
         if (no.lionflow.app.ui.Caps.fuel(ui.status)) FuelCard(vm, ui, s, list)
         TagStats(vm, ui, s, list)
+        Row(Modifier.clickable { vm.setTab(Tab.Reports) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LfIcon(LfIcons.Chart, c.accentInk, 18.dp)
+            Text("See all statistics in Reports", style = Type.label, color = c.accentInk)
+        }
         if (ui.tripsLoading) Row(verticalAlignment = Alignment.CenterVertically) { Busy(); Text("  Loading trips…", style = Type.small, color = c.muted) }
         if (list.isEmpty() && !ui.tripsLoading) {
             Text("No trips in this period.", style = Type.small, color = c.muted)

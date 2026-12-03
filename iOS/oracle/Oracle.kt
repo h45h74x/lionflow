@@ -79,7 +79,7 @@ fun main(args: Array<String>) {
                 .put("fuelRangeKm", d(st.fuelRangeKm)).put("isMildHybrid", st.isMildHybrid).put("heading", d(st.heading)).put("privacyState", n(st.privacyState))
                 .put("fogLightsOn", arr(st.fogLightsOn)).put("alarmOn", n(st.alarmOn?.toString())).put("fuelTotalRaw", d(st.fuelTotalRaw))
                 .put("isCharging", st.isCharging).put("privacyOn", st.privacyOn).put("programsJson", st.programsJson().toString())
-                .put("caps", arr(listOf(Caps.battery(st), Caps.fuel(st), Caps.position(st), Caps.climate(st), Caps.lockState(st)) + Tab.entries.map { Caps.tab(it, st) }))
+                .put("caps", arr(listOf(Caps.battery(st), Caps.fuel(st), Caps.position(st), Caps.climate(st), Caps.lockState(st)) + listOf(Tab.Home, Tab.Charging, Tab.Map, Tab.Climate, Tab.Service, Tab.Trips, Tab.Settings).map { Caps.tab(it, st) }))
                 .put("flatten", arr(CarData.flatten(st.raw).map { it.first + " = " + it.second })).put("pretty", CarData.pretty(st.raw))
                 .put("lifetimeLiters", d(FuelStats.lifetimeLiters(st))).put("lifetimeLPer100", d(FuelStats.lifetimeLPer100(st)))
             res.put(o)

@@ -98,6 +98,12 @@ struct TripsView: View {
             // Petrol, diesel and hybrid cars: what the fuel cost, and the way in to months, fill-ups and records.
             if Caps.fuel(ui.status) { FuelCard(trips: sum.list) }
             TagStats(trips: sum.list)
+            HStack(spacing: 8) {
+                LfIcon("chart.bar", c.accentInk, 18)
+                T("See all statistics in Reports").font(LfType.label).foregroundColor(c.accentInk)
+            }
+            .padding(.vertical, 4)
+            .tap { model.setTab(.reports) }
             if ui.tripsLoading {
                 HStack(spacing: 8) {
                     Busy()

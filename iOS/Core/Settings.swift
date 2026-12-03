@@ -7,6 +7,7 @@ struct AppSettings: Equatable {
     var autoRefresh = true
     /** Tag trips like ones the user tagged before (same distance and speed). */
     var autoTagTrips = false
+    var keepTrips = false             // save the trips downloaded from Peugeot on this phone (the server keeps ~2 months)
     var autoTagRoute = false
     var bioUnlock = true
     var remoteConfirm = true
@@ -74,7 +75,7 @@ struct AppSettings: Equatable {
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
     ]
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
-        ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
+        ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
         ("remoteBio", \.remoteBioOnly), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
         ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),

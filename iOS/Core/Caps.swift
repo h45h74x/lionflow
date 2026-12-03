@@ -2,7 +2,7 @@ import Foundation
 
 /** The app's main screens. (Called `Tab` in the Android code; SwiftUI has its own `Tab`.) */
 enum AppTab: String, CaseIterable {
-    case home = "Home", charging = "Charging", map = "Map", climate = "Climate", service = "Service", trips = "Trips", settings = "Settings"
+    case home = "Home", charging = "Charging", map = "Map", climate = "Climate", service = "Service", trips = "Trips", settings = "Settings", reports = "Reports"
 }
 
 /** What the current car can do, so screens can hide what doesn't apply. Unknown (no status yet) = show. */

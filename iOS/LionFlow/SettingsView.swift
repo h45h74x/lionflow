@@ -350,6 +350,12 @@ struct SettingsView: View {
                 if let file = try? model.exportTripsCsv() { platform.share([file]) } else { model.toastText("Couldn't make the file") }
             }
             LinkRow(title: "Import driving data", subtitle: "From LionFlow, or the official app's CSV or .myp export", icon: LfIcons.download) { importing = true }
+            ToggleRow(title: "Keep trip history on this phone",
+                      subtitle: "Peugeot keeps only about the last 2 months of trips. When on, every trip LionFlow downloads is also saved on this phone, with consumption and all details, so older periods stay available (a few MB a year, included in the backup). When off, you only see what Peugeot still has. Trips already gone from Peugeot can't be brought back.",
+                      on: s.keepTrips) { v in
+                model.update { $0.keepTrips = v }
+                if v { model.loadTrips() }
+            }
             ToggleRow(title: "Tag similar trips automatically", subtitle: "A trip with about the same distance and average speed as one you tagged gets the same tag", on: s.autoTagTrips) { v in model.setAutoTag(v) }
             ToggleRow(title: "Auto-refresh when open", subtitle: "When the app opens or is in use — at most every 5 min", on: s.autoRefresh) { v in model.update { $0.autoRefresh = v } }
             ToggleRow(title: "Wake car when app opens", subtitle: "Commands go through faster. Uses a little of the 12 V battery; at most every 10 min. When this is off, the car is only woken when you tap refresh",

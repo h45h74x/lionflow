@@ -242,3 +242,49 @@ enum Geocoder {
         return (lat, lon)
     }
 }
+
+/** Hourly outside temperatures back in time (Open-Meteo: free, no key), for the Reports tab. */
+enum TempHistory {
+    private static func url(_ base: String, _ lat: Double, _ lon: Double, _ extra: String) -> String {
+        base + "?latitude=" + Fmt.fixed(lat, 2) + "&longitude=" + Fmt.fixed(lon, 2) + "&hourly=temperature_2m&timeformat=unixtime" + extra
+    }
+
+    /** The answer's hours (epoch hour → °C). */
+    static func parse(_ j: JSONObject, into out: inout [Int64: Double]) {
+        guard let h = j.optJSONObject("hourly"), let t = h.optJSONArray("time"), let v = h.optJSONArray("temperature_2m") else { return }
+        for i in 0..<min(t.length(), v.length()) {
+            let temp = v.optDouble(i, Double.nan)
+            if !temp.isNaN { out[t.optLong(i) / 3600] = temp }
+        }
+    }
+
+    private static func get(_ url: String) async throws -> JSONObject? {
+        if case .object(let j)? = try await Http.json(try Http.request(url, headers: [("User-Agent", Http.contactAgent)])) { return j }
+        return nil
+    }
+
+    /// Every hour from `fromMs` until now, near a place (the position is rounded to about 1 km): epoch hour → °C.
+    /// The last three months come from the forecast service's own history; anything older from the weather archive.
+    static func load(_ lat: Double, _ lon: Double, _ fromMs: Int64) async throws -> [Int64: Double] {
+        var out: [Int64: Double] = [:]
+        let now = nowMillis()
+        let days = min(max((now - fromMs) / 86_400_000 + 2, 1), 3650)
+        if let j = try await get(url("https://api.open-meteo.com/v1/forecast", lat, lon, "&forecast_days=1&past_days=\(min(days, 92))")) { parse(j, into: &out) }
+        if days > 92 {
+            let day = DateFormatter()
+            day.locale = Locale(identifier: "en_US_POSIX")
+            day.timeZone = TimeZone(identifier: "UTC")
+            day.dateFormat = "yyyy-MM-dd"
+            func date(_ ms: Int64) -> String { day.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)) }
+            let extra = "&start_date=" + date(fromMs - 86_400_000) + "&end_date=" + date(now - 90 * 86_400_000)
+            if let older = try? await get(url("https://archive-api.open-meteo.com/v1/archive", lat, lon, extra)) {
+                // The newer source wins where they overlap.
+                var merged: [Int64: Double] = [:]
+                parse(older, into: &merged)
+                for (k, v) in out { merged[k] = v }
+                out = merged
+            }
+        }
+        return out
+    }
+}

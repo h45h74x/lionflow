@@ -272,7 +272,7 @@ final class AndroidParityTests: ParityTestCase {
             same(at("isCharging"), st.isCharging, w["isCharging"])
             same(at("privacyOn"), st.privacyOn, w["privacyOn"])
             sameJSONText(at("programsJson"), st.programsJson().toString(), w["programsJson"] as? String)
-            let caps: [Bool] = [Caps.battery(st), Caps.fuel(st), Caps.position(st), Caps.climate(st), Caps.lockState(st)] + AppTab.allCases.map { Caps.tab($0, st) }
+            let caps: [Bool] = [Caps.battery(st), Caps.fuel(st), Caps.position(st), Caps.climate(st), Caps.lockState(st)] + [AppTab.home, .charging, .map, .climate, .service, .trips, .settings].map { Caps.tab($0, st) }
             let wantCaps = (w["caps"] as? [Bool]) ?? []
             same(at("caps"), caps.map { String($0) }.joined(separator: ","), wantCaps.map { String($0) }.joined(separator: ","))
             sameList(at("flatten"), CarData.flatten(st.raw).map { $0.0 + " = " + $0.1 }, w["flatten"])

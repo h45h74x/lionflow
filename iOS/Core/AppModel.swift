@@ -1375,6 +1375,33 @@ final class AppModel: ObservableObject {
 
     // MARK: Trips
 
+    /** Hourly outside temperatures for the Reports tab (epoch hour → °C), and how the lookup stands: "" | loading | nopos | failed. */
+    @Published private(set) var reportTemps: [Int64: Double] = [:]
+    @Published private(set) var reportTempsState = ""
+    private var reportTempsFrom = Int64.max
+
+    /** Gets the temperatures back to `fromMs` for where the car is (else home, else this phone). Once per stretch of time. */
+    func loadReportTemps(_ fromMs: Int64) {
+        if reportTempsState == "loading" { return }
+        if !reportTemps.isEmpty && fromMs >= reportTempsFrom - 86_400_000 { return }
+        let home = ChargeLog.places.home
+        guard let lat = ui.status?.lat ?? home?.lat ?? ui.myLat, let lon = ui.status?.lon ?? home?.lon ?? ui.myLon else {
+            reportTempsState = "nopos"
+            return
+        }
+        reportTempsState = "loading"
+        Task {
+            do {
+                self.reportTemps = try await TempHistory.load(lat, lon, fromMs)
+                self.reportTempsFrom = fromMs
+                self.reportTempsState = ""
+            } catch {
+                self.remote.addLog("reports: no temperature history · \(Http.describe(error))")
+                self.reportTempsState = "failed"
+            }
+        }
+    }
+
     func loadTrips(_ daysAsked: Int = 30) {
         let days = min(max(daysAsked, tripsDays), 1100)
         tripsDays = days
@@ -1389,7 +1416,10 @@ final class AppModel: ObservableObject {
             do {
                 let res = try await self.api.allTrips(v, nowMillis() - Int64(days) * 86_400_000)
                 let vehicle = self.ui.vehicle.flatMap { $0.vin == v.vin ? $0 : nil } ?? v
-                let parsed = self.api.parseTrips(vehicle, res.trips)
+                // With "Keep trip history" on, trips saved earlier are added to what the server still has.
+                let raw = self.prefs.keepTrips ? TripHistory.merge(self.services.filesDir, v.vin, res.trips) : res.trips
+                if raw.count > res.trips.count { self.remote.addLog("trips: \(raw.count - res.trips.count) more from the history saved on this phone") }
+                let parsed = self.api.parseTrips(vehicle, raw)
                 let battery = self.ui.status.flatMap { $0.energyType == "Fuel" ? nil : ChargePower.usableKwh($0) }
                 let all = TripEnergy.fill(parsed, batteryKwh: battery, logged: CarTrips.list())
                 let fromCar = parsed.filter { ($0.kwh ?? 0) > 0 }.count
@@ -1407,7 +1437,9 @@ final class AppModel: ObservableObject {
                 self.autoTagNow()
             } catch {
                 self.ui.tripsLoading = false
-                self.ui.trips = AppModel.newestFirst(self.withCarTrips(self.loadImportedTrips()))
+                // Offline or a server error: the history saved on this phone (if kept) still shows.
+                let saved = self.prefs.keepTrips ? self.api.parseTrips(v, TripHistory.merge(self.services.filesDir, v.vin, [])) : []
+                self.ui.trips = AppModel.newestFirst(self.withCarTrips(AppModel.distinct(saved + self.loadImportedTrips())))
                 self.toast("Couldn't load trips — \(Http.describe(error))")
             }
         }
