@@ -27,11 +27,20 @@ shoot() { # name size density orientation(0 portrait,1 landscape)
   sleep 3
   mkdir -p shots/$name
   adb shell am force-stop $PKG
-  for tab in Home Charging Climate Trips Service Settings; do
+  for tab in ${SHOT_TABS:-Home Charging Climate Trips Service Settings}; do
     adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null
     adb shell am start -W -n $PKG/no.lionflow.app.MainActivity --es demo_tab $tab
     sleep 4
     adb exec-out screencap -p > shots/$name/$tab.png
+    # A long page (asked for by name) is followed down, one picture for each screenful.
+    if [ -n "$SHOT_TABS" ]; then
+      sleep 6; adb exec-out screencap -p > shots/$name/$tab.png
+      local w=${size%x*} h=${size#*x}; [ "$rot" = 1 ] && { local x=$w; w=$h; h=$x; }
+      for i in 1 2 3 4 5 6 7 8; do
+        adb shell input swipe $((w/2)) $((h*3/4)) $((w/2)) $((h/4)) 600; sleep 1
+        adb exec-out screencap -p > shots/$name/$tab-$i.png
+      done
+    fi
   done
 }
 shoot phone 1080x1920 420 0

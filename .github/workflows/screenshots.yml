@@ -1,6 +1,12 @@
 # Takes Google Play screenshots of demo mode on an emulator (phone 1080x1920, tablets) and pushes them to the "store" branch.
 name: Store screenshots
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      tabs:
+        description: "Only these tabs, followed down the page (for example Reports). The pictures then go to the branch shots-preview, not to store"
+        type: string
+        default: ""
 permissions:
   contents: write
 jobs:
@@ -28,10 +34,10 @@ jobs:
           target: google_apis
           profile: pixel_6
           disable-animations: true
-          script: bash .github/scripts/shots.sh
+          script: SHOT_TABS="${{ github.event.inputs.tabs }}" bash .github/scripts/shots.sh
       - name: Push to store branch
         run: |
           mkdir -p /tmp/out && cp -r shots /tmp/out/
           git config user.name "github-actions" && git config user.email "actions@github.com"
           git checkout --orphan store-tmp && git rm -rfq . && cp -r /tmp/out/shots . && git add shots
-          git commit -qm "Store screenshots" && git push -f origin store-tmp:store
+          git commit -qm "Store screenshots" && git push -f origin store-tmp:${{ github.event.inputs.tabs && 'shots-preview' || 'store' }}
