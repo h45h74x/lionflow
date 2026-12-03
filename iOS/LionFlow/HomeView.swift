@@ -532,7 +532,7 @@ private struct BatteryCard: View {
             if battery {
                 HStack(spacing: 10) {
                     LfIcon(st?.isCharging == true ? LfIcons.bolt : LfIcons.plug, st?.isCharging == true ? c.accentInk : c.text2, 20)
-                    T(chargingLine(st, s)).font(LfType.body).foregroundColor(c.text2).frame(maxWidth: .infinity, alignment: .leading)
+                    T(chargingLine(st, model.prefs)).font(LfType.body).foregroundColor(c.text2).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.top, 4)
             }
