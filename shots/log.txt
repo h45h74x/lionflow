@@ -1,0 +1,65 @@
+--------- beginning of system
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.GmsApiService in 1000ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.GmsBoundBrokerService in 10999ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.wallet.service.PaymentService in 20998ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.GmsIntentOperationService in 30998ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.container.ExternalFileApkService in 40996ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.icing.service.IndexService in 50996ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.common.stats.GmsCoreStatsService in 60946ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.location.network.NetworkLocationService in 70946ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.PersistentIntentOperationService in 80946ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.PersistentApiService in 90946ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.geotimezone.GeoTimeZoneService in 100945ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.location.internal.server.HardwareArProviderService in 110945ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.nearby.sharing.ReceiveSurfaceService in 120945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.thunderbird.EmergencyPersistentService in 130945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.location.reporting.service.ReportingAndroidService in 140945ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.contextmanager.service.ContextManagerService in 150945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.location.internal.GoogleLocationManagerService in 160945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.clearcut.debug.ClearcutDebugDumpService in 170945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.gcm.GcmService in 180945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.location.internal.server.GoogleLocationService in 190945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.deviceconnection.service.DeviceConnectionWatcherService in 200945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.PersistentBoundBrokerService in 210945ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.gcm.nts.SchedulerService in 220945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.auth.setup.devicesignals.LockScreenService in 230945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/com.google.android.location.fused.FusedLocationService in 240945ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.location.geocode.GeocodeService in 250945ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.nearby.messages.service.NearbyMessagesService in 260945ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.nearby.exposurenotification.service.ExposureMatchingService in 270944ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.PersistentDirectBootAwareApiService in 280944ms for connection
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.location.persistent.LocationPersistentService in 290944ms for start-requested
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.nearby.exposurenotification.service.ExposureNotificationInternalService in 300944ms for start-requested
+W/ActivityManager(  525): Rescheduling restart of crashed service com.google.android.gms/.chimera.GmsApiService in 852ms for other
+W/ActivityManager(  525): Rescheduling restart of crashed service com.google.android.gms/.chimera.GmsBoundBrokerService in 10852ms for other
+W/ActivityManager(  525): Rescheduling restart of crashed service com.google.android.gms/.wallet.service.PaymentService in 20852ms for other
+W/ActivityManager(  525): Rescheduling restart of crashed service com.google.android.gms/.chimera.GmsIntentOperationService in 30852ms for other
+W/ActivityManager(  525): Rescheduling restart of crashed service com.google.android.gms/.chimera.container.ExternalFileApkService in 40852ms for other
+W/ActivityManager(  525): Rescheduling restart of crashed service com.google.android.gms/.icing.service.IndexService in 50852ms for other
+W/ActivityManager(  525): Slow operation: 54ms so far, now at startProcess: done updating pids map
+W/ActivityManager(  525): Unable to start service Intent { act=android.settings.hats.START_SERVICE pkg=com.google.android.settings.intelligence (has extras) } U=0: not found
+W/ActivityManager(  525): Scheduling restart of crashed service com.google.android.gms/.chimera.UiIntentOperationService in 1438ms for start-requested
+W/ActivityManager(  525): Unable to start service Intent { act=com.google.android.gms.home.service.START pkg=com.google.android.gms } U=0: not found
+W/ActivityManager(  525): Unbind failed: could not find connection for android.os.BinderProxy@813e6e1
+W/ActivityManager(  525): Unable to start service Intent { act=com.google.android.gms.drive.ApiService.RESET_AFTER_BOOT flg=0x4 cmp=com.google.android.gms/.drive.api.ApiService (has extras) } U=0: not found
+W/ActivityManager(  525): Unable to start service Intent { act=android.settings.hats.START_SERVICE pkg=com.google.android.settings.intelligence (has extras) } U=0: not found
+W/ActivityManager(  525): setHasOverlayUi called on unknown pid: 5434
+W/ActivityManager(  525): Unable to start service Intent { act=android.settings.hats.START_SERVICE pkg=com.google.android.settings.intelligence (has extras) } U=0: not found
+W/ActivityManager(  525): ProcessRecord{841877 0:com.google.android.marvin.talkback/u0a138} is attached to a previous process 4443
+W/ActivityManager(  525): ProcessRecord{4f705a1 0:com.google.android.healthconnect.controller/u0a173} is attached to a previous process 4434
+W/ActivityManager(  525): ProcessRecord{cf82cf0 0:com.google.android.gms.ui/u0a131} is attached to a previous process 5721
+W/ActivityManager(  525): ProcessRecord{cf82cf0 0:com.google.android.gms.ui/u0a131} is attached to a previous process 5721
+W/ActivityManager(  525): ProcessRecord{da316f8 0:com.google.android.cellbroadcastreceiver/u0a170} is attached to a previous process 1298
+W/ActivityManager(  525): Slow operation: 59ms so far, now at startProcess: returned from zygote!
+W/ActivityManager(  525): Slow operation: 59ms so far, now at startProcess: done updating battery stats
+W/ActivityManager(  525): Slow operation: 60ms so far, now at startProcess: building log message
+W/ActivityManager(  525): Slow operation: 60ms so far, now at startProcess: starting to update pids map
+W/ActivityManager(  525): Slow operation: 60ms so far, now at startProcess: done updating pids map
+W/ActivityManager(  525): Slow operation: 61ms so far, now at startProcess: asking zygote to start proc
+W/ActivityManager(  525): Slow operation: 81ms so far, now at startProcess: returned from zygote!
+W/ActivityManager(  525): Slow operation: 82ms so far, now at startProcess: done updating battery stats
+W/ActivityManager(  525): Slow operation: 82ms so far, now at startProcess: building log message
+W/ActivityManager(  525): Slow operation: 82ms so far, now at startProcess: starting to update pids map
+W/ActivityManager(  525): Slow operation: 82ms so far, now at startProcess: done updating pids map
+W/ActivityManager(  525): Unable to start service Intent { act=android.settings.hats.START_SERVICE pkg=com.google.android.settings.intelligence (has extras) } U=0: not found
+W/ActivityManager(  525): setHasOverlayUi called on unknown pid: 6500
