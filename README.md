@@ -105,7 +105,7 @@ The watch app doesn't update itself. Install a new version the same way when you
 
 LionFlow is also being built for iPhone and iPad (iOS and iPadOS 15 or newer, so an iPhone 6s from 2015 or an iPad Air 2 from 2014 is new enough), with a small Apple Watch app. The code is in [`iOS/`](iOS), written in Swift from the Android app, part by part.
 
-**Where it stands.** Nobody has tried it yet **on a real iPhone, with a real account and a real car**. So treat it as a preview, expect rough edges, and please [tell me what you find](https://github.com/thocubeat/lionflow/issues). What is checked, by a build machine every time the code changes:
+**Where it stands.** A first user has tried it **on a real iPhone and Apple Watch, with a real account and a real car** (an E-5008 in the Netherlands, [report](https://github.com/thocubeat/lionflow/issues/22)): sign-in, battery, range, position, lock state, remote-control activation and the watch app all work. It is still a preview, so expect rough edges, and please [tell me what you find](https://github.com/thocubeat/lionflow/issues). What is checked, by a build machine every time the code changes:
 
 - the car logic gives the same answers as the Android app's own code, value by value;
 - the app builds for iPhone, iPad and Apple Watch, and every icon it uses exists on iOS 15;
@@ -178,13 +178,25 @@ open LionFlow.xcodeproj
 
 In `iOS/project.yml`, change `LF_BUNDLE_ID` to a name of your own (for example `com.yourname.lionflow`) and run `xcodegen` again. In Xcode, pick your Apple ID under *Signing & Capabilities* for both targets, choose your iPhone at the top, and press Run.
 
+**With a free Apple ID** (a *Personal Team*), also remove the two `com.apple.security.application-groups` lines from `iOS/project.yml` before you run `xcodegen`: a free account can't use App Groups, and Xcode then says the provisioning profile "doesn't match the entitlements file". The app works fine without them; only the home screen widget gets no data.
+
+If the Peugeot sign-in page keeps going back to an empty login form, turn off any VPN on the iPhone (LocalDevVPN for SideStore included) while you sign in.
+
 ### Apple Watch
 
 The watch app shows battery or fuel level and range, kilometres driven today and yesterday, and where the car is. It can lock or unlock, flash the lights and start pre-heating, and asks before each. Like the Wear OS app it has no sign-in of its own: it asks LionFlow on the iPhone. Choose what it shows under Settings → Home screens → Watch.
 
-What the watch asks and what the phone answers are tested against each other, and the watch's screens are looked at in the watch simulator. The link between a real watch and a real iPhone has not been tried yet.
+What the watch asks and what the phone answers are tested against each other, and the watch's screens are looked at in the watch simulator. It has also been tried on a real Apple Watch SE with a real iPhone and car, and it shows the car's data from the phone.
 
-The tools above can't put a watch app on the watch with a free Apple ID (they install the iPhone app only), so for now the watch app needs a Mac: build with Xcode as above, then choose the **LionFlowWatch** scheme and your watch at the top, and press Run. `LionFlow-with-Watch.ipa` on the [download page](https://github.com/thocubeat/lionflow/releases/tag/ios-latest) is the same app with the watch app inside, for tools that can install it.
+The tools above can't put a watch app on the watch with a free Apple ID (they install the iPhone app only), so for now the watch app needs a Mac and watchOS 9 or newer: build with Xcode as above, then choose the **LionFlowWatch** scheme and your watch at the top, and press Run.
+
+If installing from the iPhone's Watch app (*Available apps → Install*) hangs, put it straight on the watch instead:
+
+```
+xcrun devicectl device install app --device <your watch> <path to>/LionFlow.app/Watch/LionFlowWatch.app
+```
+
+The watch needs **Developer Mode** turned on (Settings → Privacy & Security). That option only shows up on the watch after Xcode has tried to use it once. `LionFlow-with-Watch.ipa` on the [download page](https://github.com/thocubeat/lionflow/releases/tag/ios-latest) is the same app with the watch app inside, for tools that can install it.
 
 
 ## Disclaimer

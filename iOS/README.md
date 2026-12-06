@@ -15,7 +15,7 @@ The Android app in [`../Android`](../Android), written again in Swift. How to in
 | `oracle/` | The program that made the fixtures by running the Android app's own Kotlin code. |
 | `l10n-ios.tsv` | The few texts only this app has. All the others are the Android app's own file, `../Android/app/src/main/assets/l10n.tsv`. |
 
-iOS 15 and watchOS 8 or newer, Swift 5, SwiftUI, no third-party libraries.
+iOS 15 and watchOS 9 or newer, Swift 5, SwiftUI, no third-party libraries.
 
 ## Build and test
 

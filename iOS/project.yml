@@ -5,7 +5,7 @@ options:
   bundleIdPrefix: no.lionflow
   deploymentTarget:
     iOS: "15.0"
-    watchOS: "8.0"
+    watchOS: "9.0"
   developmentLanguage: en
   createIntermediateGroups: true
 settings:
@@ -93,7 +93,8 @@ targets:
   LionFlowWatch:
     type: application
     platform: watchOS
-    deploymentTarget: "8.0"
+    # Xcode 27 builds for watchOS 9 and newer only (and no longer for the old armv7k watches).
+    deploymentTarget: "9.0"
     sources:
       - path: Watch
       # The watch's own logic: also part of the phone app's tests, so both ends are tested together.
