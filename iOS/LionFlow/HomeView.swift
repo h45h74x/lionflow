@@ -15,7 +15,6 @@ func chargingLine(_ st: VehicleStatus?, _ s: AppSettings? = nil) -> String {
     if st.plugged {
         switch st.chargingStatus {
         case "Finished": return "Plugged in · full"
-        case "Stopped": return "Plugged in · paused"
         default: return "Plugged in · not charging"
         }
     }

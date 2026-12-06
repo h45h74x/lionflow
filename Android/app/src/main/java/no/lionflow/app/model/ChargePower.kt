@@ -65,19 +65,44 @@ object ChargePower {
      */
     /** The last car reports, one line each, for the log (to see how the battery level moved). */
     /**
-     * The car reports its scheduled start time even when it is set to charge right away (the API has no on/off for it),
-     * so LionFlow remembers what it last sent. Null when there is no scheduled start, or LionFlow turned it off.
+     * The scheduled start, when LionFlow knows it is turned on. The car reports its start time also when the
+     * timer is turned off (in the car or in MyPeugeot), and the API has no on/off for it. So it is on when LionFlow
+     * turned it on, or when the car started charging at that time; off when LionFlow turned it off, or when the car
+     * started charging at another time. A car that is plugged in and not charging may as well be waiting for a
+     * charger that waits for power, so that alone says nothing.
      */
     fun scheduledStart(st: VehicleStatus): Pair<Int, Int>? {
         val h = st.nextDelayedHour ?: return null
-        // Plugged in and paused: the car is waiting for its start time (also when it was set in the car or in
-        // MyPeugeot after LionFlow last turned it off).
-        val waiting = st.plugged && st.chargingStatus == "Stopped"
-        val p = prefs
-        // The car waits for its time: it is set to start late. Keep showing the time once charging has started, until it is turned off.
-        if (waiting && p != null && p.getString(k("startMode"), "") != "delayed") p.edit().putString(k("startMode"), "delayed").apply()
-        if (!waiting && p?.getString(k("startMode"), "") == "immediate") return null
-        return h to (st.nextDelayedMinute ?: 0)
+        val m = st.nextDelayedMinute ?: 0
+        val p = prefs ?: return null
+        learnStartMode(p, st, h, m)
+        return if (p.getString(k("startMode"), "") == "delayed") h to m else null
+    }
+
+    /** Learns from when charging starts: between the last report without charging and this one. */
+    private fun learnStartMode(p: SharedPreferences, st: VehicleStatus, h: Int, m: Int) {
+        val at = st.updatedAtMillis ?: return
+        val last = p.getLong(k("modeSeenAt"), 0L)
+        if (at <= last) return
+        val wasCharging = p.getBoolean(k("modeSeenCharging"), true)
+        val e = p.edit().putLong(k("modeSeenAt"), at).putBoolean(k("modeSeenCharging"), st.isCharging)
+        // Fast (DC) charging doesn't wait for the timer, so it says nothing about it.
+        if (st.isCharging && !wasCharging && st.chargingMode != "Quick" && at - last < 36 * 3_600_000L) {
+            val start = nextAt(last, h, m)
+            e.putString(k("startMode"), if (start <= at + 5 * 60_000L) "delayed" else "immediate")
+        }
+        e.apply()
+    }
+
+    /** The first time it is h:m on the phone's clock after [from]. */
+    private fun nextAt(from: Long, h: Int, m: Int): Long {
+        val c = java.util.Calendar.getInstance().apply {
+            timeInMillis = from
+            set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, m)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (c.timeInMillis <= from) c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        return c.timeInMillis
     }
 
     fun rememberStartMode(immediate: Boolean) {

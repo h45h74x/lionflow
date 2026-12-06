@@ -142,23 +142,39 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(ChargePower.record(roof("Open")).openDoors, ["RoofWindow"])
     }
 
-    /// The car reports its scheduled start time also when it is set to charge right away: after LionFlow's
-    /// "Turn off" the time isn't shown as a scheduled start any more, unless the car is plugged in and waiting.
-    func testScheduledStartIsHiddenAfterTurningItOff() {
-        var st = status(pct: 50, plugged: false)
-        st.nextDelayedHour = 2
-        st.nextDelayedMinute = 0
-        XCTAssertEqual(ChargePower.scheduledStart(st)?.hour, 2)
-        ChargePower.rememberStartMode(immediate: true)
-        XCTAssertNil(ChargePower.scheduledStart(st))
-        // Plugged in and paused: the car waits for its time (set again with the timer button in the car).
-        var waiting = status(pct: 50, plugged: true)
-        waiting.nextDelayedHour = 23
-        XCTAssertEqual(ChargePower.scheduledStart(waiting)?.hour, 23)
+    /// The car reports its scheduled start time also when the timer is turned off, so the time is a scheduled start
+    /// only when LionFlow turned it on, or saw charging start at that time. Plugged in and not charging alone says
+    /// nothing: the charger may be waiting for power (issue #21).
+    func testScheduledStartOnlyWhenKnownToBeOn() {
+        func hourAt(_ ms: Int64) -> Int { Calendar.current.component(.hour, from: Date(timeIntervalSince1970: Double(ms) / 1000)) }
+        func report(charging: Bool, plugged: Bool, hour: Int) -> VehicleStatus {
+            var st = status(pct: 50, charging: charging, plugged: plugged)
+            st.nextDelayedHour = hour
+            st.nextDelayedMinute = 0
+            return st
+        }
+        let h = hourAt(now + 2 * 3_600_000)
+        // Plugged in, not charging, a start time reported: not shown as a scheduled start.
+        XCTAssertNil(ChargePower.scheduledStart(report(charging: false, plugged: true, hour: h)))
+        // Charging starts around that time: the timer was on.
+        now += 3 * 3_600_000
+        XCTAssertEqual(ChargePower.scheduledStart(report(charging: true, plugged: true, hour: h))?.hour, h)
+        now += 3_600_000
+        XCTAssertEqual(ChargePower.scheduledStart(report(charging: true, plugged: true, hour: h))?.hour, h)
+        // Unplugged, then plugged in and charging at once, long before the time: the timer is off.
+        now += 3_600_000
+        XCTAssertEqual(ChargePower.scheduledStart(report(charging: false, plugged: false, hour: h))?.hour, h)
+        now += 30 * 60_000
+        let early = hourAt(now + 6 * 3_600_000)
+        XCTAssertNil(ChargePower.scheduledStart(report(charging: true, plugged: true, hour: early)))
+        // LionFlow's own commands say it outright.
         ChargePower.rememberStartMode(immediate: false)
-        XCTAssertEqual(ChargePower.scheduledStart(st)?.minute, 0)
-        st.nextDelayedHour = nil
-        XCTAssertNil(ChargePower.scheduledStart(st))
+        XCTAssertEqual(ChargePower.scheduledStart(report(charging: true, plugged: true, hour: early))?.hour, early)
+        ChargePower.rememberStartMode(immediate: true)
+        XCTAssertNil(ChargePower.scheduledStart(report(charging: true, plugged: true, hour: early)))
+        var none = report(charging: false, plugged: false, hour: 2)
+        none.nextDelayedHour = nil
+        XCTAssertNil(ChargePower.scheduledStart(none))
     }
 
     func testBatterySizeFallsBackSensibly() {

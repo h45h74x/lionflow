@@ -688,7 +688,7 @@ fun chargingLine(st: no.lionflow.app.model.VehicleStatus?, s: AppSettings? = nul
     return when {
         st.isCharging -> "Charging" + (speed?.let { " at $it" } ?: "") + (no.lionflow.app.model.ChargePower.leftText(st) ?: "")
         st.plugged && next != null -> "Plugged in · charging from $next"
-        st.plugged -> "Plugged in · " + when (st.chargingStatus) { "Finished" -> "full"; "Stopped" -> "paused"; else -> "not charging" }
+        st.plugged -> "Plugged in · " + when (st.chargingStatus) { "Finished" -> "full"; else -> "not charging" }
         else -> "Not plugged in"
     }
 }

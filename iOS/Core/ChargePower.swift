@@ -94,18 +94,44 @@ enum ChargePower {
         p.set(k("hist"), ([line] + old).prefix(30).joined(separator: "\n"))
     }
 
-    /// The car reports its scheduled start time even when it is set to charge right away (the API has no on/off for it),
-    /// so LionFlow remembers what it last sent. Nil when there is no scheduled start, or LionFlow turned it off.
+    /// The scheduled start, when LionFlow knows it is turned on. The car reports its start time also when the
+    /// timer is turned off (in the car or in MyPeugeot), and the API has no on/off for it. So it is on when LionFlow
+    /// turned it on, or when the car started charging at that time; off when LionFlow turned it off, or when the car
+    /// started charging at another time. A car that is plugged in and not charging may as well be waiting for a
+    /// charger that waits for power, so that alone says nothing.
     static func scheduledStart(_ st: VehicleStatus) -> (hour: Int, minute: Int)? {
         guard let h = st.nextDelayedHour else { return nil }
-        // Plugged in and paused: the car is waiting for its start time (also when it was set in the car or in
-        // MyPeugeot after LionFlow last turned it off).
-        let waiting = st.plugged && st.chargingStatus == "Stopped"
+        let m = st.nextDelayedMinute ?? 0
         lock.lock(); defer { lock.unlock() }
-        // The car waits for its time: it is set to start late. Keep showing the time once charging has started, until it is turned off.
-        if waiting && prefs?.string(k("startMode")) != "delayed" { prefs?.set(k("startMode"), "delayed") }
-        if !waiting && prefs?.string(k("startMode")) == "immediate" { return nil }
-        return (h, st.nextDelayedMinute ?? 0)
+        guard let p = prefs else { return nil }
+        learnStartMode(p, st, h, m)
+        return p.string(k("startMode")) == "delayed" ? (h, m) : nil
+    }
+
+    /// Learns from when charging starts: between the last report without charging and this one.
+    private static func learnStartMode(_ p: KeyValueStore, _ st: VehicleStatus, _ h: Int, _ m: Int) {
+        guard let at = st.updatedAtMillis else { return }
+        let last = Int64(p.string(k("modeSeenAt")) ?? "") ?? 0
+        if at <= last { return }
+        let wasCharging = (p.string(k("modeSeenCharging")) ?? "true") == "true"
+        p.set(k("modeSeenAt"), String(at))
+        p.set(k("modeSeenCharging"), st.isCharging ? "true" : "false")
+        // Fast (DC) charging doesn't wait for the timer, so it says nothing about it.
+        if st.isCharging && !wasCharging && st.chargingMode != "Quick" && at - last < 36 * 3_600_000 {
+            let start = nextAt(last, h, m)
+            p.set(k("startMode"), start <= at + 5 * 60_000 ? "delayed" : "immediate")
+        }
+    }
+
+    /// The first time it is h:m on the phone's clock after `from`.
+    private static func nextAt(_ from: Int64, _ h: Int, _ m: Int) -> Int64 {
+        let cal = Calendar.current
+        let d = Date(timeIntervalSince1970: Double(from) / 1000)
+        var c = cal.dateComponents([.year, .month, .day], from: d)
+        c.hour = h; c.minute = m; c.second = 0
+        var t = cal.date(from: c) ?? d
+        if t <= d { t = cal.date(byAdding: .day, value: 1, to: t) ?? t.addingTimeInterval(86_400) }
+        return Int64((t.timeIntervalSince1970 * 1000).rounded())
     }
 
     static func rememberStartMode(immediate: Bool) {
