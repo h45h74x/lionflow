@@ -146,6 +146,20 @@ jobs:
           track: internal
           status: completed
 
+      # The same bundle to the closed test (Alpha). It replaces the release there; testers who opted in stay in,
+      # so the days counted towards production access go on. It waits for Google's review.
+      - name: Upload to Google Play (closed testing)
+        if: ${{ env.HAS_PLAY_KEY == 'true' && github.event.inputs.play != 'false' && !contains(github.event.head_commit.message, '[skip play]') }}
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: no.lionflow.app
+          releaseFiles: Android/LionFlow-${{ env.APP_VERSION_NAME }}.aab
+          releaseName: "${{ env.APP_VERSION_NAME }}"
+          track: alpha
+          status: completed
+
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
