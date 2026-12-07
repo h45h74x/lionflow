@@ -259,7 +259,7 @@ internal class SavedListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, ui)
             val stops = when (r.stops.size) { 0 -> "no charging stops"; 1 -> "1 charging stop"; else -> "${r.stops.size} charging stops" }
             ListModel.Row("r${r.id}", r.name.ifBlank { "—" }, fmtDistance(r.totalKm, s) + " · " + tr(stops), shape = ListModel.Shape(r.lat, r.lon))
         }
-        return ListModel(tr("Saved routes"), null, rows = rows, empty = tr("Plan a trip on your phone and tap Save trip."))
+        return ListModel(tr("Saved routes"), null, rows = rows, empty = tr("No saved routes yet."))
     }
 
     override fun picked(key: String) {

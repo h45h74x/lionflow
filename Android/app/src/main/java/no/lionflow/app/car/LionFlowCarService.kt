@@ -208,7 +208,7 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
     override fun build(): Template {
         val app = CarHub.app(carContext)
         if (!app.api.isSignedIn) {
-            return MessageTemplate.Builder(tr("Open LionFlow on your phone and sign in with your Peugeot account."))
+            return MessageTemplate.Builder(tr("Not signed in to a car account."))
                 .setTitle(tr("LionFlow")).setHeaderAction(Action.APP_ICON).build()
         }
         val s = app.settings.value
@@ -374,7 +374,7 @@ internal class SavedRoutesScreen(ctx: CarContext, private val ui: CarUi) : Scree
     override fun onGetTemplate(): Template {
         val s = CarHub.app(carContext).settings.value
         val saved = no.lionflow.app.plan.SavedRoutes.all(carContext)
-        if (saved.isEmpty()) return MessageTemplate.Builder(tr("Plan a trip on your phone and tap Save trip.")).setTitle(tr("Saved routes")).setHeaderAction(Action.BACK).build()
+        if (saved.isEmpty()) return MessageTemplate.Builder(tr("No saved routes yet.")).setTitle(tr("Saved routes")).setHeaderAction(Action.BACK).build()
         val list = ItemList.Builder()
         for (r in saved.take(carContext.listLimit())) {
             val stops = when (r.stops.size) { 0 -> "no charging stops"; 1 -> "1 charging stop"; else -> "${r.stops.size} charging stops" }

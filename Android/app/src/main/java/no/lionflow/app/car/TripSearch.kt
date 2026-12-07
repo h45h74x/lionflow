@@ -63,7 +63,7 @@ internal class TripSearchScreen(ctx: CarContext, private val ui: CarUi, first: S
             val starred = savedPlaces().filter { sp -> chargePlaces.none { (cp, _) -> no.lionflow.app.plan.Geo.km(cp.lat, cp.lon, sp.lat, sp.lon) < 0.1 } }
             chargePlaces + starred.map { it to R.drawable.ic_car_star }
         }
-        if (!typing && shown.isEmpty()) list.setNoItemsMessage(tr("Star places in the trip planner on your phone to see them here."))
+        if (!typing && shown.isEmpty()) list.setNoItemsMessage(tr("No starred places yet."))
         for ((p, ic) in shown.take(12)) {
             list.addItem(Row.Builder().setTitle(p.name.ifBlank { "—" }).apply { if (p.detail.isNotBlank()) addText(p.detail) }
                 .setImage(carContext.icon(ic))

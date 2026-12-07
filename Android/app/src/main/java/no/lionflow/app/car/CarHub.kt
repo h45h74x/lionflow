@@ -172,9 +172,9 @@ object CarHub {
     fun actionsAllowed(ctx: Context): String? {
         val app = app(ctx)
         return when {
-            !app.api.isSignedIn -> "Sign in to LionFlow on your phone first"
+            !app.api.isSignedIn -> "Not signed in"
             !app.settings.value.carActions -> "Remote actions in the car are off in LionFlow settings"
-            !app.remote.isSetUp -> "Set up remote control in LionFlow on your phone first"
+            !app.remote.isSetUp -> "Remote control isn't set up"
             else -> null
         }
     }
@@ -320,7 +320,7 @@ object CarHub {
     // ---------------- text for the car screens ----------------
 
     fun batteryLine(ctx: Context): String {
-        val st = _status.value ?: return if (app(ctx).api.isSignedIn) "Getting car status…" else "Sign in on your phone"
+        val st = _status.value ?: return if (app(ctx).api.isSignedIn) "Getting car status…" else "Not signed in"
         val s = app(ctx).settings.value
         return "${st.batteryPct?.toInt() ?: "—"} %  ·  ${fmtDistance(st.rangeKm, s)}"
     }
