@@ -238,6 +238,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?redirect_uri=${cfg.redirectUri}" +
             "&grant_type=authorization_code&code=${enc(code)}"
         tokenRequest(url)
+        secure.put(K_NOCARS, null) // a new sign-in may have cars: ask for the list again
     }
 
     /**
@@ -336,6 +337,17 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
 
     suspend fun vehicles(checkSelectedBranding: Boolean = false): List<Vehicle> {
         val requestProfile = profile
+        val result = runCatching { vehiclesRequest(requestProfile, checkSelectedBranding) }
+        // Remember "no car on this account" for the profile the request was made for (it may have changed meanwhile).
+        when (NoCars.flagAfter(result.exceptionOrNull())) {
+            true -> secure.put(K_NOCARS, "1", requestProfile)
+            false -> secure.put(K_NOCARS, null, requestProfile)
+            null -> {}
+        }
+        return result.getOrThrow()
+    }
+
+    private suspend fun vehiclesRequest(requestProfile: String, checkSelectedBranding: Boolean): List<Vehicle> {
         return authed { token ->
             if (profile != requestProfile) return@authed cachedVehiclesOf(requestProfile)
             val defaultBrand = no.lionflow.app.model.Brands.current.display
@@ -391,7 +403,8 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
 
     fun pick(list: List<Vehicle>): Vehicle? = list.firstOrNull { it.vin == selectedVin } ?: list.firstOrNull()
     fun cachedVehicle(): Vehicle? = pick(cachedVehicles())
-    suspend fun currentVehicle(): Vehicle? = cachedVehicle() ?: pick(vehicles())
+    suspend fun currentVehicle(): Vehicle? = cachedVehicle()
+        ?: NoCars.fetchUnlessEmpty(secure.get(K_NOCARS) != null) { pick(vehicles()) }
 
     fun isMildHybrid(vehicle: Vehicle): Boolean =
         vehicle.isMildHybrid(settings.mildHybridOverride(vehicle.vin))
@@ -583,6 +596,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         const val K_EXPIRES = "oauth_expires"
         const val K_CUSTOMER = "customer_id"
         const val K_VEHICLES = "vehicles"
+        const val K_NOCARS = "no_cars"
         const val K_SELECTED = "selected_vin"
     }
 }
