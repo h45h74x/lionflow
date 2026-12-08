@@ -39,6 +39,9 @@ object CarSources {
         return Source(s, c)
     }
 
+    /** True for a visible Bluetooth car: no server call may be made for it. */
+    fun isBluetooth(vin: String?): Boolean = forVin(vin) != null
+
     fun selected(): CarSource? = forVin(selectedVin())
 
     internal fun reset() {

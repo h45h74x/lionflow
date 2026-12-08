@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import no.lionflow.app.LionFlowApp
+import no.lionflow.app.bluetooth.status
 import no.lionflow.app.api.AuthExpiredException
 import no.lionflow.app.api.Charger
 import no.lionflow.app.api.CommandResult
@@ -603,7 +604,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun warmUpRemote() {
-        if (!remote.isSetUp) return
+        if (!remote.isSetUp || no.lionflow.app.bluetooth.CarSources.isBluetooth(_ui.value.vehicle?.vin)) return
         viewModelScope.launch {
             remote.warmUp()
             // If the car looks asleep, start waking it now so the first command is quick.
@@ -619,7 +620,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called the moment a remote-action button is tapped, before fingerprint/code confirmation. */
     fun prewakeForAction() {
-        if (remote.isSetUp) viewModelScope.launch { remote.preWake(minIntervalMs = 2 * 60_000) }
+        if (remote.isSetUp && !no.lionflow.app.bluetooth.CarSources.isBluetooth(_ui.value.vehicle?.vin)) viewModelScope.launch { remote.preWake(minIntervalMs = 2 * 60_000) }
     }
 
     fun onBackground() {
@@ -677,6 +678,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun refreshNow() {
         refresh()
+        if (no.lionflow.app.bluetooth.CarSources.isBluetooth(_ui.value.vehicle?.vin)) return // BT car: no wake
         if (isDemo || !remote.isSetUp || _ui.value.status?.moving == true) return
         viewModelScope.launch {
             remote.preWake(minIntervalMs = 60_000, force = true) { viewModelScope.launch { delay(4_000); refresh() } }
@@ -709,7 +711,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Just the car's position and heading, for the map while the car drives (the rest comes with [refresh]). */
     suspend fun refreshPosition() {
-        if (isDemo) return
+        if (isDemo || no.lionflow.app.bluetooth.CarSources.isBluetooth(_ui.value.vehicle?.vin)) return
         val v = _ui.value.vehicle ?: return
         val pos = try { api.lastPosition(v) } catch (_: Exception) { null } ?: return
         val c = pos.optJSONObject("geometry")?.optJSONArray("coordinates") ?: return
@@ -726,6 +728,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(status = no.lionflow.app.demo.Demo.status(), lastRefresh = now, now = now) }
             return
         }
+        no.lionflow.app.bluetooth.CarSources.forVin(_ui.value.vehicle?.vin)?.let { src -> applyBluetoothStatus(src); return }
         viewModelScope.launch {
             _ui.update { it.copy(refreshing = true) }
             val profile = api.profile
@@ -786,6 +789,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (_ui.value.refreshing && api.profile == profile) _ui.update { it.copy(refreshing = false) }
             }
         }
+    }
+
+    /** A Bluetooth car: status from its saved snapshot, no network. */
+    private fun applyBluetoothStatus(src: no.lionflow.app.bluetooth.CarSource) {
+        val vehicle = _ui.value.vehicle ?: return
+        val st = withTripFuel(applyHolds(src.status { api.parseStatus(vehicle, it) }), _ui.value.trips)
+        _ui.update { it.copy(status = st, lastRefresh = src.lastSync(vehicle.vin) ?: 0L, statusMissing = false, refreshing = false,
+            tab = if (Caps.tab(it.tab, st)) it.tab else Tab.Home) }
+        if (_ui.value.trips.isEmpty() && !_ui.value.tripsLoading) loadTrips()
     }
 
     // ---------------- remote commands ----------------
@@ -1267,6 +1279,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         reloadRoutes()
         if (isDemo) { _ui.update { it.copy(trips = no.lionflow.app.demo.Demo.trips(), tripsLoading = false) }; return }
         val v = _ui.value.vehicle ?: return
+        no.lionflow.app.bluetooth.CarSources.forVin(v.vin)?.let { src ->
+            val parsed = api.parseTrips(v, src.tripsJson(v.vin))
+            val battery = _ui.value.status?.takeIf { it.energyType != "Fuel" }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
+            _ui.update { it.copy(trips = no.lionflow.app.model.TripEnergy.fill(parsed, battery, no.lionflow.app.model.CarTrips.list()), tripsLoading = false) }
+            return
+        }
         viewModelScope.launch {
             _ui.update { it.copy(tripsLoading = true) }
             try {
