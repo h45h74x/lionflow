@@ -124,7 +124,7 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
             )
             if (missing.isNotEmpty()) {
                 Divider()
-                Text("Needs permission: ${missing.joinToString(", ")} — tap to fix", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                Text("Needs permission: ${missing.joinToString(", ") { no.lionflow.app.ui.l10n.L10n.tr(it) }} — tap to fix", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
                     modifier = Modifier.fillMaxWidth().clickable {
                         if (loc && !bg && Build.VERSION.SDK_INT >= 30) {
                             ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

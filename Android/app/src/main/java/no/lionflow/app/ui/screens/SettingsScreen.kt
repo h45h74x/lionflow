@@ -490,10 +490,15 @@ private fun DropdownRow(title: String, subtitle: String, options: List<Pair<Int,
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun SegRow(title: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     val c = LocalLf.current
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+    // Wraps the buttons below the title when both don't fit, instead of squeezing the title to one letter per line.
+    androidx.compose.foundation.layout.FlowRow(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = Type.label, color = c.text, maxLines = 1, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 12.dp))
         Segmented(options, selected, onSelect = onSelect)
     }
 }
