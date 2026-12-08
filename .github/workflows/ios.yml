@@ -12,6 +12,10 @@ on:
         description: "Walk-through: run only this test (for example test14Reports), on the iPhone and the iPad"
         type: string
         default: ""
+      store_shots:
+        description: "Pictures for the App Store: a few screens on the largest iPhone and iPad, full size (branch appstore-shots)"
+        type: boolean
+        default: false
       check_key:
         description: "Only check the App Store Connect key (nothing is built)"
         type: boolean
@@ -423,12 +427,23 @@ jobs:
 
       - name: Build the app and the walk-through
         id: tourbuild
+        env:
+          STORE: ${{ github.event.inputs.store_shots }}
         run: |
           device="$(xcrun simctl list devices available | grep -E "^[[:space:]]+iPhone" | grep -v -E "mini| SE " | tail -n 1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          # The App Store's pictures: the largest iPhone (6.9") and the largest iPad (13").
+          if [ "$STORE" = "true" ]; then
+            big="$(xcrun simctl list devices available | grep -E "^[[:space:]]+iPhone [0-9]+ Pro Max" | tail -n 1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+            [ -n "$big" ] && device="$big"
+          fi
           echo "simulator: $(xcrun simctl list devices available | grep "$device" | sed -E 's/^[[:space:]]+//')"
           echo "TOUR_DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" > /dev/null 2>&1 || true
           pad="$(xcrun simctl list devices available | grep -E "^[[:space:]]+iPad" | grep -v "mini" | tail -n 1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          if [ "$STORE" = "true" ]; then
+            big="$(xcrun simctl list devices available | grep -E "^[[:space:]]+iPad Pro 13" | tail -n 1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+            [ -n "$big" ] && pad="$big"
+          fi
           echo "and: $(xcrun simctl list devices available | grep "$pad" | sed -E 's/^[[:space:]]+//')"
           echo "TOUR_PAD=$pad" >> "$GITHUB_ENV"
           set -o pipefail
@@ -440,6 +455,7 @@ jobs:
       - name: Walk through the app
         env:
           ONLY: ${{ github.event.inputs.only }}
+          STORE: ${{ github.event.inputs.store_shots }}
         run: |
           perl -e 'alarm shift; exec @ARGV' 600 xcrun simctl bootstatus "$TOUR_DEVICE" > /dev/null 2>&1 || echo "the simulator took long to start"
           # The map may ask where the phone is: answered in advance, so the question doesn't stand in the way.
@@ -461,6 +477,7 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 900 \
             -retry-tests-on-failure -test-iterations 2 \
             ${ONLY:+-only-testing:LionFlowTour/TourTests/$ONLY} \
+            ${STORE:+$( [ "$STORE" = true ] && echo "-only-testing:LionFlowTour/TourTests/test01EveryTabOfTheElectricCar -only-testing:LionFlowTour/TourTests/test13TheTripPlanner -only-testing:LionFlowTour/TourTests/test14Reports" )} \
             -skip-testing:LionFlowTour/TourTests/test11ThePullCircle > tour.log 2>&1
           status=$?
           grep -E "Test Case .*(passed|failed)|error:|XCTAssert|Executed [0-9]+ tests|\*\* TEST|LionFlow tour: " tour.log | cut -c1-500 | head -150
@@ -475,7 +492,7 @@ jobs:
       # A picture of the small circle that comes down while a page is pulled. It has to be taken while a finger is
       # held down, which the test does from the side: good to have, but never a reason for this job to fail.
       - name: A picture of the pull circle
-        if: ${{ !cancelled() && steps.tourbuild.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tourbuild.outcome == 'success' && github.event.inputs.store_shots != 'true' }}
         continue-on-error: true
         run: |
           TEST_RUNNER_TOUR_OUT="$PWD/tour" perl -e 'alarm shift; exec @ARGV' 420 xcodebuild test-without-building -project LionFlow.xcodeproj -scheme LionFlowTour \
@@ -490,6 +507,7 @@ jobs:
         if: ${{ !cancelled() && steps.tourbuild.outcome == 'success' }}
         env:
           ONLY: ${{ github.event.inputs.only }}
+          STORE: ${{ github.event.inputs.store_shots }}
         run: |
           # One simulator at a time: two make the machine too slow for a test that waits for things to appear.
           xcrun simctl shutdown "$TOUR_DEVICE" > /dev/null 2>&1 || true
@@ -509,6 +527,7 @@ jobs:
           t=-only-testing:LionFlowTour/TourTests
           tests="$t/test01EveryTabOfTheElectricCar $t/test03CommandsChangeTheSampleCar $t/test04SheetsAndEditorsOpen $t/test08NothingShowsThroughTheClock $t/test09PullingHomeDownReadsTheCarAgain $t/test12UpdateAndSignatureNotes $t/test13TheTripPlanner $t/test14Reports"
           if [ -n "$ONLY" ]; then tests="$t/$ONLY"; fi
+          if [ "$STORE" = "true" ]; then tests="$t/test01EveryTabOfTheElectricCar $t/test13TheTripPlanner $t/test14Reports"; fi
           set +e
           # A test that fails is run once more: a simulator on a busy machine sometimes doesn't start the app in time.
           # A real fault fails both times.
@@ -528,9 +547,12 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          STORE: ${{ github.event.inputs.store_shots }}
         run: |
           [ -d tour ] && [ -n "$(ls tour 2>/dev/null)" ] || { echo "no pictures"; exit 0; }
-          for f in tour/*.png; do sips -Z 1400 "$f" > /dev/null 2>&1; done
+          branch=ios-previews-tour
+          # The App Store's pictures keep their full size, on a branch of their own.
+          if [ "$STORE" = "true" ]; then branch=appstore-shots; else for f in tour/*.png; do sips -Z 1400 "$f" > /dev/null 2>&1; done; fi
           work="$RUNNER_TEMP/tour"
           rm -rf "$work" && mkdir -p "$work" && cp tour/*.png "$work/"
           grep -E "Test Case .*(passed|failed)|: error: |Executed [0-9]+ tests" tour.log | cut -c1-500 > "$work/result.txt" 2>/dev/null || true
@@ -538,9 +560,9 @@ jobs:
           cat tour/notes.txt tour-pad/notes.txt >> "$work/result.txt" 2>/dev/null || true
           echo "A walk through the app at commit ${GITHUB_SHA} (${GITHUB_REF_NAME}), made by the iOS workflow. result.txt says how it went." > "$work/README.md"
           cd "$work"
-          git init -q -b ios-previews-tour
+          git init -q -b "$branch"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -q -m "A walk through the app at ${GITHUB_SHA}"
-          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ios-previews-tour
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
