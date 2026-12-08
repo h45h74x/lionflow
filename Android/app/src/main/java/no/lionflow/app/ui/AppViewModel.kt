@@ -52,6 +52,7 @@ enum class Tab { Home, Charging, Map, Climate, Service, Trips, Settings, Reports
 data class ServiceEntry(val title: String, val note: String, val dateMillis: Long)
 
 data class UiState(
+    val addCar: Boolean = false, // HOOK: server has no car, open the add-car flow
     val phase: Phase = Phase.Loading,
     val tab: Tab = Tab.Home,
     val busy: Boolean = false,
@@ -257,6 +258,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun btCurrent(server: List<Vehicle>) = no.lionflow.app.bluetooth.BtVehicles.current(btShown(server), api.selectedVin, api.pick(server))
     private fun btShownFor(id: String) = no.lionflow.app.bluetooth.BtVehicles.shown(api.cachedVehiclesOf(id), no.lionflow.app.bluetooth.CarSources.store(), api.customerIdOf(id), api.isSignedInTo(id))
 
+    private fun btNoCar() = no.lionflow.app.bluetooth.CarSources.store().visibleFor(api.customerId, api.isSignedIn).isEmpty()
+    fun closeAddCar() = _ui.update { it.copy(addCar = false) }
+
     /** Add a Bluetooth car, show it in the list and open it. */
     fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar) {
         no.lionflow.app.bluetooth.CarSources.store().add(car)
@@ -379,7 +383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (profile != api.profile) return@withLock
                 val all = try { api.vehicles(checkSelectedBranding = true) } catch (e: no.lionflow.app.api.ApiException) {
                     if (!e.noData) throw e
-                    toast("${no.lionflow.app.model.Brands.current.display} says no car is available on this account for the country you chose")
+                    if (btNoCar()) _ui.update { it.copy(addCar = true) } // HOOK: with Bluetooth cars shown, neither toast nor flow
                     return@withLock
                 }
                 if (profile != api.profile) return@withLock
@@ -439,7 +443,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 v?.let { no.lionflow.app.model.ChargeLog.setVin(it.vin); no.lionflow.app.model.ChargePower.setVin(it.vin) }
                 _ui.update { it.copy(vehicle = v, vehicles = btShown(all), signingIn = false, phase = if (keepRemote) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
                 if (keepRemote) { remote.addLog("signed in again · remote control kept"); onUnlocked() }
-                if (v == null) toast(if (none) "Signed in, but ${no.lionflow.app.model.Brands.current.display} says no car is available on this account for the country you chose. If the car shows in ${no.lionflow.app.model.Brands.current.app}, check that the country matches the one in that app. Some newer cars can't be reached by other apps yet."
+                if (none && btNoCar()) _ui.update { it.copy(addCar = true) } // HOOK
+                else if (v == null) toast(if (none) "Signed in, but ${no.lionflow.app.model.Brands.current.display} says no car is available on this account for the country you chose. If the car shows in ${no.lionflow.app.model.Brands.current.app}, check that the country matches the one in that app. Some newer cars can't be reached by other apps yet."
                     else "No car found on this account — add it in the MyPeugeot app first")
             } catch (e: Exception) {
                 _ui.update { it.copy(signingIn = false) }
