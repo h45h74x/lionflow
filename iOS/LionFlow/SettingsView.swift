@@ -533,7 +533,7 @@ private struct FeedbackSheet: View {
         allowed.insert(charactersIn: "-._~")
         let subject = "LionFlow feedback (\(model.services.version), iOS)".addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         let encoded = String(body.prefix(6000)).addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-        guard let url = URL(string: "mailto:antpqth@gmail.com?subject=\(subject)&body=\(encoded)"), UIApplication.shared.canOpenURL(url) else {
+        guard let url = URL(string: "mailto:antpqth@icloud.com?subject=\(subject)&body=\(encoded)"), UIApplication.shared.canOpenURL(url) else {
             // No e-mail app set up: the text goes to the share sheet instead.
             platform.share([body])
             return
