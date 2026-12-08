@@ -61,6 +61,11 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) } // bumps after the permission answer, to list the devices
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val devices = remember(tick) { pairedDevices(ctx) }
+    var myp by remember { mutableStateOf<List<MypVehicle>?>(null) }
+    val pickMyp = rememberMypPicker { vehicles, _ ->
+        myp = vehicles
+        vehicles.firstOrNull()?.vin?.uppercase()?.let { v -> s = s.copy(vin = v.take(17)) }
+    }
     BackHandler { onDone() }
 
     ScreenColumn(wide = true) {
@@ -85,6 +90,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             if (!RouteService.hasBluetooth(ctx)) {
                 SecondaryButton("Allow Bluetooth to pick your car", Modifier.fillMaxWidth()) { if (Build.VERSION.SDK_INT >= 31) ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT) }
             } else if (devices.isEmpty()) Text("Choose the car's Bluetooth device", style = Type.small, color = c.muted)
+            SecondaryButton("Fill from MyPeugeot export", Modifier.fillMaxWidth()) { pickMyp() }
             val vin = s.vin.trim()
             OutlinedTextField(
                 value = s.vin, onValueChange = { s = s.copy(vin = it.filter { ch -> !ch.isWhitespace() }.take(17).uppercase()) },
@@ -96,7 +102,11 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             Picker("Fuel", energies.first { it.first == s.energy }.second, energies.map { it.second }) { s = s.copy(energy = energies[it].first) }
             if (!vm.canAddBtCars) Text("Sign in first, then add your car", style = Type.small, color = c.muted)
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
-            PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) { vm.addBluetoothCar(ready); onDone() }
+            PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) {
+                vm.addBluetoothCar(ready)
+                myp?.let { m -> CarSources.store().get(ready.vin.uppercase())?.let { importAsync(ctx, it, m, vm) } }
+                onDone()
+            }
         }
         SecondaryButton("Cancel", Modifier.fillMaxWidth()) { onDone() }
     }

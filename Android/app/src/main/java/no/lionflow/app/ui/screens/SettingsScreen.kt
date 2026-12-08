@@ -126,6 +126,8 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         }
                         if (no.lionflow.app.bluetooth.CarSources.forVin(v.vin) != null) // HOOK: remove a Bluetooth car
                             Text("Remove car and its data", style = Type.small, color = c.accentInk, modifier = Modifier.clickable { removeVin = v.vin }.padding(horizontal = 16.dp, vertical = 6.dp))
+                        if (no.lionflow.app.bluetooth.CarSources.forVin(v.vin) != null) // HOOK(bluetooth): import a MyPeugeot export
+                            no.lionflow.app.bluetooth.MypImportButton(v.vin, vm)
                     }
                 }
             }
