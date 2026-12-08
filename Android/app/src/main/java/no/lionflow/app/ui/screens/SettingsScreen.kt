@@ -126,6 +126,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     }
                 }
             }
+            Text("Add a car", style = Type.label, color = c.accentInk, modifier = Modifier.fillMaxWidth().clickable { vm.openAddCar() }.padding(16.dp)) // HOOK
             // Not for a car that is plainly electric (e-5008, ë-C3 …), unless it was set by hand.
             val plainElectric = ui.vehicle?.let { v -> vm.vehicleKind(v) == "Electric" || ui.status?.let { it.energyType == "Electric" && it.fuelPct == null } == true } == true
             if (!vm.isDemo && !(plainElectric && ui.vehicle?.let { vm.settings.mildHybridOverride(it.vin) } == null)) ui.vehicle?.let { vehicle ->

@@ -104,7 +104,7 @@ fun LionFlowRoot(vm: AppViewModel, platform: Platform) {
                     Phase.SignedOut -> SignInScreen(vm, ui, settings)
                     Phase.SetupRemote -> RemoteSetupScreen(vm, ui)
                     Phase.Locked -> LockScreen(vm, settings)
-                    Phase.Ready -> MainShell(vm, ui, settings)
+                    Phase.Ready -> if (ui.addCar) no.lionflow.app.bluetooth.AddCarScreen(vm) { vm.closeAddCar() } else MainShell(vm, ui, settings) // HOOK
                 }
                 // After an update: what changed since the version last opened.
                 val since = vm.whatsNewSince
@@ -328,7 +328,7 @@ private fun TabContent(vm: AppViewModel, ui: UiState, settings: AppSettings, wid
 @Composable
 private fun TabScreens(vm: AppViewModel, ui: UiState, settings: AppSettings, wide: Boolean, expanded: Boolean) {
     when (ui.tab) {
-        Tab.Home -> HomeScreen(vm, ui, settings, wide, expanded)
+        Tab.Home -> if (ui.vehicle == null && !ui.refreshing && !vm.isDemo) no.lionflow.app.bluetooth.NoCarScreen(vm) else HomeScreen(vm, ui, settings, wide, expanded) // HOOK
         Tab.Charging -> ChargingScreen(vm, ui, settings, wide)
         Tab.Map -> MapScreen(vm, ui, settings)
         Tab.Climate -> ClimateScreen(vm, ui, settings, wide)

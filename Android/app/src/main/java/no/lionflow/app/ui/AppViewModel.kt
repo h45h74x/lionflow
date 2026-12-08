@@ -260,11 +260,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun btNoCar() = no.lionflow.app.bluetooth.CarSources.store().visibleFor(api.customerId, api.isSignedIn).isEmpty()
     fun closeAddCar() = _ui.update { it.copy(addCar = false) }
+    fun openAddCar() = _ui.update { it.copy(addCar = true) }
+    fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, api.customerId)
+    fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState) {
+        val acc = settings.accounts().firstOrNull { it.id == settings.activeAccount }
+        addBluetoothCar(no.lionflow.app.bluetooth.AddCarModel.toCar(s, api.customerId, api.profile, acc?.brand ?: settings.value.brand, acc?.country ?: settings.value.country))
+    }
 
     /** Add a Bluetooth car, show it in the list and open it. */
     fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar) {
         no.lionflow.app.bluetooth.CarSources.store().add(car)
-        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles())) }
+        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles()), addCar = false) }
         _ui.value.vehicles.firstOrNull { it.vin == car.vin }?.let { selectVehicle(it) }
     }
 
