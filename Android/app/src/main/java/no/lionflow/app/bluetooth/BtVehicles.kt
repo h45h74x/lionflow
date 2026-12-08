@@ -15,6 +15,10 @@ object BtVehicles {
         return server + bluetooth.distinctBy { it.vin }.filter { it.vin !in serverVins }.map(::toVehicle)
     }
 
+    /** The list to show: the raw server list plus the Bluetooth cars visible to this account. */
+    fun shown(server: List<Vehicle>, store: BtCarStore, customerId: String?, signedIn: Boolean) =
+        merge(server, store.visibleFor(customerId, signedIn))
+
     fun excludeBluetooth(server: List<Vehicle>, isBluetooth: (String) -> Boolean) =
         server.filter { !isBluetooth(it.vin) }
 
