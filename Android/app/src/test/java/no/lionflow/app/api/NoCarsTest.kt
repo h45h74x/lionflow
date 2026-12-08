@@ -21,6 +21,15 @@ class NoCarsTest {
         assertEquals("car", r)
     }
 
+    @Test fun noDataFromFetchGivesNull() = runBlocking {
+        assertNull(NoCars.fetchUnlessEmpty<String>(false) { throw ApiException(404, "x") })
+    }
+
+    @Test fun otherErrorFromFetchPropagates() {
+        try { runBlocking { NoCars.fetchUnlessEmpty<String>(false) { throw ApiException(500, "x") } }; org.junit.Assert.fail() }
+        catch (e: ApiException) { assertEquals(500, e.code) }
+    }
+
     @Test fun noDataSetsFlag() = assertEquals(true, NoCars.flagAfter(ApiException(404, "x")))
 
     @Test fun noDataByMessageSetsFlag() = assertEquals(true, NoCars.flagAfter(ApiException(0, "40400 No vehicle found")))
