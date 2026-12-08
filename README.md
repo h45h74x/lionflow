@@ -6,6 +6,8 @@
 
 **[ iPhone, iPad and Apple Watch: install with TestFlight](https://testflight.apple.com/join/Bqx4RD2t)** · open the link on your iPhone, install Apple's free TestFlight app, and tap Install. Widget and watch app included, updates come by themselves. [More about the iPhone version](#iphone-ipad-and-apple-watch-preview)
 
+**☕ Like LionFlow?** It's free, has no ads and never will, and I build it in my spare time. If it makes your car a little nicer to live with, a small donation is a lovely way to say thanks and helps keep the updates coming. No pressure, and thank you either way! [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/thocubeat)
+
 ## What is LionFlow?
 
 LionFlow is a free, open-source Android app (with an iPhone and iPad version on the way) for your own connected Peugeot, Citroën, DS, Opel or Vauxhall. It's an unofficial alternative to the MyPeugeot, MyCitroën, MyDS, myOpel and MyVauxhall apps. It signs in with your normal account for your car's brand and talks to the same Stellantis servers, so it shows the same car data and sends the same remote commands. The difference is how it's built and what it does with that data.
