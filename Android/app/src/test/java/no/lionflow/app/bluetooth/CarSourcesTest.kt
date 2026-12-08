@@ -22,6 +22,11 @@ class CarSourcesTest {
     @After fun tearDown() = CarSources.reset()
 
     @Test fun forVinNullForOnlineCar() { store.add(car()); assertNull(CarSources.forVin("ONLINE")) }
+    @Test fun isBluetoothOnlyForVisibleBluetoothCar() {
+        store.add(car())
+        assertTrue(CarSources.isBluetooth("V1")); assertFalse(CarSources.isBluetooth("ONLINE")); assertFalse(CarSources.isBluetooth(null))
+        signedIn = false; assertFalse(CarSources.isBluetooth("V1"))
+    }
     @Test fun forVinNullForNullVin() { store.add(car()); assertNull(CarSources.forVin(null)) }
     @Test fun forVinNullWhenLocked() { store.add(car()); signedIn = false; assertNull(CarSources.forVin("V1")) }
 
