@@ -1,0 +1,12 @@
+Test Case '-[LionFlowTour.TourTests test01EveryTabOfTheElectricCar]' passed (162.665 seconds).
+Test Case '-[LionFlowTour.TourTests test13TheTripPlanner]' passed (44.450 seconds).
+Test Case '-[LionFlowTour.TourTests test14Reports]' passed (50.432 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 257.546 (257.551) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 257.546 (257.552) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 257.546 (257.554) seconds
+Test Case '-[LionFlowTour.TourTests test01EveryTabOfTheElectricCar]' passed (151.506 seconds).
+Test Case '-[LionFlowTour.TourTests test13TheTripPlanner]' passed (51.371 seconds).
+Test Case '-[LionFlowTour.TourTests test14Reports]' passed (66.042 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 268.919 (268.925) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 268.919 (268.926) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 268.919 (268.928) seconds
