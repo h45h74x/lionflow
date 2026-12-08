@@ -20,7 +20,7 @@ Today's target is an installable debug prototype: a Bluetooth car is added, show
 4. T15a: only the add-car state (`UiState.addCar`) and the 40400 -> add-car hop (part of T15).
 5. T16 (`AddCarModel`), T17 (`AddCarScreen`).
 6. T18a: only "Remove car and its data" (part of T18; no lock UI).
-7. T-IMPORT (to be added): MyPeugeot SQLite import. It must write through `BtCarStore.add` / `saveSnapshot` and produce status/trip JSON in the server formats; it uses `AppViewModel.addBluetoothCar` (T13) to refresh the list.
+7. T-IMPORT (after T17 and T18a): import a MyPeugeot export (`.myp`, JSON text) into a Bluetooth car. Pure converter `MypImport` (server-format trips and a derived status), written through `BtCarStore.saveSnapshot`, entry points on AddCarScreen and on an existing Bluetooth car; `vm.addBluetoothCar(car)` (T13) refreshes the screen. See "Task T-IMPORT".
 
 Deferred past the prototype: T11 (KeepAlive, with its own renewal design), T15b (customer-ID retry, locked reason, `signOut()` keeps the account), T18b (locked rows, sign-in message), T19, Phase 2 (T20-T25), Phase 3.
 
@@ -481,6 +481,325 @@ object BtRemoval {
 - [ ] **Step 5: Run** `$GRADLE :app:assembleDebug` and the `bluetooth.*` tests. Expected: PASS.
 - [ ] **Step 6: Commit.**
 
+### Task T-IMPORT: Import a MyPeugeot export (.myp) into a Bluetooth car
+
+Self-contained. Goal: the user picks a `.myp` file (MyPeugeot app, "export trips") and LionFlow fills a Bluetooth car's stored snapshot with its trips, odometer, fuel level, range, last position and service data. This is the first writer of the snapshot ("sync source") before the Bluetooth protocol exists (Phase 3). It is the owner's test path for the prototype. No server call, no Android dependency in the converter.
+
+**Format facts you need (do not read any real export; none may be used in code, tests or fixtures).** A `.myp` file is plain UTF-8 JSON text: an array of vehicles `[ { "vin": "<17 chars>", "trips": [ <trip>, ... ] } ]`. Each trip has: `idPims` (int, always), `id` (int, missing on MERGED trips), `start` and `end` (objects with `date` ISO-8601 UTC like `2024-03-05T07:30:00.000Z`, `mileage` odometer km, `latitude`, `longitude`; `start` may lack lat/lon; `quality` 0 = no fix), `distance` (km), `travelTime` (seconds), `fuelConsumption` (micro-litres; 0 = unknown; about 2147483600 = INT_MAX sentinel = unknown), `fuelLevel` (% at trip end), `fuelAutonomy` (km), `priceFuel`, `daysUntilNextMaintenance` (days, 4095 = unknown), `distanceToNextMaintenance` (unit unclear: treated as km when plausible, see below), `maintenancePassed`, `source` (`"CEA"` or `"MERGED"`), `mergedTrips` (array; non-empty only on MERGED parents; the parent's distance, time and fuel are the totals of its children), plus address and label fields. Trips are not in chronological order.
+
+**Files**
+- Create: `MAIN/bluetooth/MypImport.kt` (pure converter and the write), `MAIN/bluetooth/MypPicker.kt` (the Storage Access Framework picker, shared by both entry points)
+- Modify: `MAIN/bluetooth/AddCarScreen.kt` (created in Task 17: the "Fill from MyPeugeot export" button)
+- Modify (HOOK): the car-list screen file that Task 18a edited for "Remove car and its data": add the "Import MyPeugeot export" button next to it (the Bluetooth car's details/settings). Mark it `// HOOK(bluetooth): import a MyPeugeot export`, three lines at most, calling `MypPicker`. No other upstream edit: do NOT touch `TripImport.kt` (upstream; its `parseMyp` is broken on real files, and fixing it is a separate upstream PR, deferred) and do NOT touch `AppViewModel` (`vm.addBluetoothCar(car)` from Task 13 is the refresh trigger).
+- Modify: `ASSETS/l10n-bluetooth.tsv`
+- Create: `TEST/bluetooth/MypImportTest.kt`, `Android/app/src/test/resources/myp/sample.myp` (the directory `src/test/resources` does not exist yet; Gradle puts it on the test classpath by default)
+- Do not touch `iOS/`, `research/`, `ASSETS/l10n.tsv`.
+
+**Interfaces (exact)**
+```kotlin
+package no.lionflow.app.bluetooth
+
+data class MypVehicle(
+    val vin: String,
+    val tripsJson: String,         // JSON array text of server-format trips, newest-first order not required
+    val tripCount: Int,            // trips after filtering (what the toast reports)
+    val statusJson: String?,       // server-format status derived from the newest trip; null when no trip survived
+    val syncMillis: Long?,         // end time of the newest surviving trip; null when none
+)
+object MypImport {
+    /** Parses .myp JSON text; one entry per vehicle in the file. Throws IllegalArgumentException when the text is not a .myp (not a JSON array, or an element without "vin"). */
+    fun parse(text: String): List<MypVehicle>
+    /** The VIN to pre-fill: the first vehicle's VIN upper-cased, or null. */
+    fun firstVin(text: String): String?
+    /** Writes [v] into the car's snapshot through the existing store API and returns the number of trips imported. Re-importing the same file changes nothing (trips are merged by id, the imported one wins). */
+    fun apply(store: BtCarStore, v: MypVehicle): Int
+}
+```
+`apply` uses only `BtCarStore.snapshot(vin)` and `BtCarStore.saveSnapshot(vin, statusJson, tripsJson, atMillis)` from Task 4; **no new store API is needed.** Logic: read `old = store.snapshot(vin)`; trips = old trips (JSON array text, may be null) merged with the imported ones by `"id"` (imported wins), written as one JSON array string; status = `v.statusJson` only if `v.syncMillis` is newer than `old?.syncedAtMillis` (or `old` has none), else `old.statusJson`; `atMillis = max(old?.syncedAtMillis ?: 0, v.syncMillis ?: 0)`. Return `v.tripCount`. If the VIN has no stored car yet (add-car flow), `saveSnapshot` still works on the key `snap:<vin>`; if the store rejects an unknown VIN, call `add` first (the add-car flow always has the car saved at that point, see "UI").
+
+**Converter rules.** Trips: take each top-level trip of the vehicle; never visit `mergedTrips` (MERGED parents are kept, their children are not emitted, so nothing is counted twice). Skip a trip when `distance < 0.1`, `travelTime < 0`, or `start.date` / `end.date` does not parse. Dates: parse with `java.time.Instant.parse`, emit `Instant.toString()` truncated to seconds (`2024-03-05T07:30:00Z`; the app's `VehicleStatus.parseIso` reads it).
+
+**Field mapping, trip (.myp -> server trip JSON that `Trip.parse` reads; `StellantisApi.parseTrips` is `Trip.parse` per object)**
+
+| .myp | server trip JSON | notes |
+|---|---|---|
+| `id`, else `idPims` | `id` (string) | `"myp-" + id`, or `"myp-p" + idPims` when `id` is missing (MERGED parents), so the two number spaces never collide |
+| `start.date` | `startedAt` | ISO UTC, seconds |
+| `end.date` | `stoppedAt` | ISO UTC, seconds |
+| `distance` | `distance` | km, as is |
+| `travelTime` | `duration` | seconds, as is (`Trip.parse` derives average speed) |
+| `fuelConsumption` / 1,000,000 | `energyConsumptions: [{"type":"Fuel","consumption": litres}]` | omit the whole array when `fuelConsumption` is 0 or >= 2,000,000,000. `Trip.litersOf` tries scale 1.0 first and accepts the first scale that gives 2 to 30 l/100 km, so litres pass through unchanged; a trip outside that range, or under 0.5 km, gets `liters = null` (known limit of the upstream parser, accepted) |
+| `fuelLevel` | `endEnergies: [{"type":"Fuel","level": pct}]` | only when 0..100. No start value exists, so `startEnergies` is left out (`fuelStartPct = null`) |
+
+Dropped (the server trip format has no place for them): `idPims` as a number, start/end addresses and `destination`, start/end latitude and longitude per trip, `start.mileage` / `end.mileage` (only used for the status), `quality`, `altitude`, `priceFuel`, `fuelAutonomy` (status only), `distanceToNextMaintenance` and `daysUntilNextMaintenance` (status only), `maintenancePassed`, `source`, `categoryLabel`, `defaultCategoryEnum`, `category`, `privacy`, `otherEnergy*`, `alerts`, `mergedTrips` children, `kinetic.avgSpeed`, any electric data (the file has none).
+
+**Field mapping, status (derived from the newest surviving trip = latest `end.date`; server status JSON that `VehicleStatus.parse` reads)**
+
+| source (newest trip) | server status JSON | `VehicleStatus` field |
+|---|---|---|
+| `end.mileage` (only if > 0) | `odometer: {"mileage": km}` | `odometerKm` |
+| `fuelLevel` | `energies: [{"type":"Fuel","level": pct,"autonomy": km}]` | `fuelPct`, `batteryPct`, `energyType = "Fuel"` |
+| `fuelAutonomy` (km) | same entry, `autonomy` | `rangeKm`, `fuelRangeKm` |
+| `end.latitude`, `end.longitude` (skip when missing, or both 0, or `end.quality == 0`) | `lastPosition: {"geometry":{"coordinates":[lon, lat]}}` (order lon, lat) | `lon`, `lat` |
+| `end.date` | `updatedAt` | `updatedAtMillis` |
+| `daysUntilNextMaintenance` (omit when >= 4095) | `maintenance: {"daysBeforeMaintenance": days}` | `daysToService` |
+| `distanceToNextMaintenance` (omit when > 50,000 or < 0) | `maintenance: {"mileageBeforeMaintenance": km}` | `kmToService` |
+
+`VehicleStatus.parse` reads `j.optJSONObject("maintenance")` when no separate maintenance object is passed, so the server format does have a place for both service values. **Gap:** the unit of `distanceToNextMaintenance` in a `.myp` is not certain (values above 50,000 are cap or garbage and are dropped; the rest are read as km, which fits a 10,000 to 30,000 km service interval). If the owner sees a wrong "Next service" km, this is the field to check. Omit `maintenance` entirely when both values are dropped. Status also drops: `maintenancePassed`, `otherEnergy*`, doors, locks, climate, charging (none exist in a `.myp`).
+
+**Tests, `TEST/bluetooth/MypImportTest.kt`** (plain JUnit; `org.json` is on the unit-test classpath already, see the other `TEST/` files). The existing tests load no resource files from the classpath; `L10nBluetoothTest` (Task 12) reads files relative to the Gradle working directory (`Android/app/`). Do the same here: `File("src/test/resources/myp/sample.myp").readText()`. Assertions go through `Trip.parse(JSONObject)` and `VehicleStatus.parse(JSONObject, null)` (the exact functions `parseTrips` / `parseStatus` call, without needing `StellantisApi` and a `Context`).
+- `vinIsRead`: `MypImport.parse(sample)` has one vehicle, VIN `VF3SAMPLE00000000`; `firstVin(sample)` equals it.
+- `mergedTripCountedOnce`: `tripCount == 3` (two CEA trips plus the MERGED parent; its child, idPims 31, is not counted); the parsed trips contain exactly one trip starting `2024-03-06T08:00:00Z`.
+- `tripsRoundTripThroughParse`: parse each element of `tripsJson` with `Trip.parse`. The trip `myp-1001`: `distanceKm == 10.0`, `startMillis == Instant.parse("2024-03-05T07:30:00Z").toEpochMilli()`, `endMillis` for `07:45:00Z`, `durationSec == 900.0`, `liters == 0.5` (within 1e-9), `avgLPer100 == 5.0`, `fuelEndPct == 60.0`, `fuelStartPct == null`. The MERGED parent `myp-p3`: `distanceKm == 17.5`, `liters == 1.1`.
+- `statusRoundTripsThroughParse`: `VehicleStatus.parse(JSONObject(statusJson), null)` has `odometerKm == 10040.0`, `fuelPct == 60.0`, `rangeKm == 450.0`, `fuelRangeKm == 450.0`, `energyType == "Fuel"`, `lat == 10.2`, `lon == 20.2`, `kmToService == 12000.0`, `daysToService == 200.0`, and `updatedAtMillis == syncMillis`.
+- `syncTimeIsNewestTripEnd`: `syncMillis == Instant.parse("2024-03-06T08:30:00Z").toEpochMilli()`.
+- `filtersAndSentinels`: build text from the sample with `JSONObject` edits (do not add a second fixture file): trip 1 `distance = 0.05` is skipped (`tripCount == 2`); trip 2 `fuelConsumption = 0` and the parent's `fuelConsumption = 2147483600` give trips with `liters == null` and no `energyConsumptions` key; `daysUntilNextMaintenance = 4095` on the newest trip leaves `daysToService == null`; `travelTime = -5` skips the trip; a text that is `{}` or has an element without `vin` throws `IllegalArgumentException`; a vehicle whose trips are all skipped gives `statusJson == null` and `syncMillis == null`.
+- `applyWritesSnapshotAndIsIdempotent`: with `BtCarStore(MemoryBtStorage())`: `apply` returns 3; `store.snapshot(vin)` has `syncedAtMillis == syncMillis`, 3 trips in `tripsJson`, and `statusJson` equal to the converter's; a second `apply` leaves 3 trips (not 6); an older `syncMillis` (edit the sample dates to 2020) does not replace a newer stored status.
+
+Create `Android/app/src/test/resources/myp/sample.myp` with exactly this content (synthetic, no real data; one vehicle, 3 top-level trips, the third is MERGED with one child):
+```json
+[
+  {
+    "vin": "VF3SAMPLE00000000",
+    "trips": [
+      {
+        "mergedTrips": [],
+        "idPims": 1,
+        "id": 1001,
+        "start": {
+          "street": "Sample Street",
+          "streetNumber": "1",
+          "intersection": "",
+          "city": "Exampletown",
+          "postalCode": "00000",
+          "country": "Examplia",
+          "quality": 255,
+          "mileage": 10000.0,
+          "altitude": 0,
+          "longitude": 20.0,
+          "latitude": 10.0,
+          "date": "2024-03-05T07:30:00.000Z"
+        },
+        "end": {
+          "street": "Sample Street",
+          "streetNumber": "1",
+          "intersection": "",
+          "city": "Exampletown",
+          "postalCode": "00000",
+          "country": "Examplia",
+          "quality": 255,
+          "mileage": 10010.0,
+          "altitude": 0,
+          "longitude": 20.1,
+          "latitude": 10.1,
+          "date": "2024-03-05T07:45:00.000Z"
+        },
+        "destination": {
+          "street": "",
+          "streetNumber": "",
+          "intersection": "",
+          "city": "",
+          "postalCode": "",
+          "country": ""
+        },
+        "maintenancePassed": false,
+        "fuelLevel": 60,
+        "fuelConsumption": 500000,
+        "distanceToNextMaintenance": 12000,
+        "travelTime": 900,
+        "fuelAutonomy": 450,
+        "source": "CEA",
+        "daysUntilNextMaintenance": 200,
+        "priceFuel": 1.7,
+        "distance": 10.0,
+        "alerts": [],
+        "categoryLabel": "Sonstiges",
+        "defaultCategoryEnum": "OTHER",
+        "otherEnergyLevel": 0,
+        "otherEnergyAutonomy": 1022,
+        "otherEnergyType": 0,
+        "privacy": 2
+      },
+      {
+        "mergedTrips": [],
+        "idPims": 2,
+        "id": 1002,
+        "start": {
+          "street": "Sample Street",
+          "streetNumber": "1",
+          "intersection": "",
+          "city": "Exampletown",
+          "postalCode": "00000",
+          "country": "Examplia",
+          "quality": 255,
+          "mileage": 10010.0,
+          "date": "2024-03-05T16:00:00.000Z"
+        },
+        "end": {
+          "street": "Sample Street",
+          "streetNumber": "1",
+          "intersection": "",
+          "city": "Exampletown",
+          "postalCode": "00000",
+          "country": "Examplia",
+          "quality": 255,
+          "mileage": 10022.5,
+          "altitude": 0,
+          "longitude": 20.0,
+          "latitude": 10.0,
+          "date": "2024-03-05T16:20:00.000Z"
+        },
+        "destination": {
+          "street": "",
+          "streetNumber": "",
+          "intersection": "",
+          "city": "",
+          "postalCode": "",
+          "country": ""
+        },
+        "maintenancePassed": false,
+        "fuelLevel": 60,
+        "fuelConsumption": 700000,
+        "distanceToNextMaintenance": 12000,
+        "travelTime": 1200,
+        "fuelAutonomy": 450,
+        "source": "CEA",
+        "daysUntilNextMaintenance": 200,
+        "priceFuel": 1.75,
+        "distance": 12.5,
+        "alerts": [],
+        "categoryLabel": "Sonstiges",
+        "defaultCategoryEnum": "OTHER"
+      },
+      {
+        "mergedTrips": [
+          {
+            "mergedTrips": [],
+            "idPims": 31,
+            "id": 1031,
+            "start": {
+              "street": "Sample Street",
+              "streetNumber": "1",
+              "intersection": "",
+              "city": "Exampletown",
+              "postalCode": "00000",
+              "country": "Examplia",
+              "quality": 255,
+              "mileage": 10022.5,
+              "date": "2024-03-06T08:00:00.000Z"
+            },
+            "end": {
+              "street": "Sample Street",
+              "streetNumber": "1",
+              "intersection": "",
+              "city": "Exampletown",
+              "postalCode": "00000",
+              "country": "Examplia",
+              "quality": 255,
+              "mileage": 10030.0,
+              "date": "2024-03-06T08:10:00.000Z"
+            },
+            "destination": {
+              "street": "",
+              "streetNumber": "",
+              "intersection": "",
+              "city": "",
+              "postalCode": "",
+              "country": ""
+            },
+            "maintenancePassed": false,
+            "fuelLevel": 60,
+            "fuelConsumption": 500000,
+            "distanceToNextMaintenance": 12000,
+            "travelTime": 900,
+            "fuelAutonomy": 450,
+            "source": "CEA",
+            "daysUntilNextMaintenance": 200,
+            "priceFuel": 1.7,
+            "distance": 10.0
+          }
+        ],
+        "idPims": 3,
+        "start": {
+          "street": "Sample Street",
+          "streetNumber": "1",
+          "intersection": "",
+          "city": "Exampletown",
+          "postalCode": "00000",
+          "country": "Examplia",
+          "quality": 255,
+          "mileage": 10022.5,
+          "altitude": 0,
+          "longitude": 20.0,
+          "latitude": 10.0,
+          "date": "2024-03-06T08:00:00.000Z"
+        },
+        "end": {
+          "street": "Sample Street",
+          "streetNumber": "1",
+          "intersection": "",
+          "city": "Exampletown",
+          "postalCode": "00000",
+          "country": "Examplia",
+          "quality": 255,
+          "mileage": 10040.0,
+          "altitude": 0,
+          "longitude": 20.2,
+          "latitude": 10.2,
+          "date": "2024-03-06T08:30:00.000Z"
+        },
+        "destination": {
+          "street": "",
+          "streetNumber": "",
+          "intersection": "",
+          "city": "",
+          "postalCode": "",
+          "country": ""
+        },
+        "maintenancePassed": false,
+        "fuelLevel": 60,
+        "fuelConsumption": 1100000,
+        "distanceToNextMaintenance": 12000,
+        "travelTime": 1800,
+        "fuelAutonomy": 450,
+        "source": "MERGED",
+        "daysUntilNextMaintenance": 200,
+        "priceFuel": 1.7,
+        "distance": 17.5,
+        "alerts": [],
+        "categoryLabel": "0",
+        "defaultCategoryEnum": null,
+        "category": "0"
+      }
+    ]
+  }
+]
+```
+
+**UI**
+- `MypPicker.kt` holds the whole flow so both entry points are three lines:
+  `@Composable fun rememberMypPicker(onFile: (text: String, displayName: String?) -> Unit): () -> Unit` uses `rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument())` and launches with `arrayOf("*/*")` (Storage Access Framework, `ACTION_OPEN_DOCUMENT`; some providers give `.myp` no MIME type, hence `*/*`). On a result it reads the text with `contentResolver.openInputStream(uri)` on `Dispatchers.IO` (about 8 MB, fine), takes the display name from `OpenableColumns.DISPLAY_NAME`, and calls `onFile`. A name that does not end in `.myp` (ignore case), a read error, or `MypImport.parse` throwing shows the toast `tr("That is not a MyPeugeot export")` and does nothing else.
+  `fun importInto(ctx: Context, car: BtCar, text: String, vm: AppViewModel)`: `val v = MypImport.parse(text).firstOrNull { it.vin.equals(car.vin, true) }`. No match: toast `tr("This export is for another car (VIN {0})").replace("{0}", MypImport.firstVin(text) ?: "?")` and write nothing. Match: `val n = MypImport.apply(CarSources.store(), v)`, then `vm.addBluetoothCar(car)` (same car again: it replaces the car record, keeps the snapshot, and its `refresh()` makes the screen show the new snapshot), then toast `tr("Imported {0} trips").replace("{0}", "$n")` (that string already exists in `l10n.tsv`: reuse it, do not add it).
+- **AddCarScreen** ("Add a car", Bluetooth only): a text button `tr("Fill from MyPeugeot export")` above the VIN field. It opens the picker; with the file text, `MypImport.firstVin(text)` pre-fills the VIN field (still editable, still checked by `AddCarModel.vinValid`) and the screen remembers the text. When the user taps Save and `canSave` is true: save as Task 17 does, but call `importInto(ctx, car, text, vm)` (after the car is built, before `onDone()`); a VIN the user edited so it no longer matches the file just skips the import with the mismatch toast, the car is still saved. No file chosen: Save behaves exactly as in Task 17.
+- **Existing Bluetooth car:** in the car list -> car details (where Task 18a put "Remove car and its data"), shown only for a car with `CarSources.forVin(car.vin) != null`, a button `tr("Import MyPeugeot export")` that opens the picker and calls `importInto(ctx, car, text, vm)`. A VIN mismatch shows the message and imports nothing.
+
+**Strings (all 11 languages, columns `en fr de es nb nl fi da pt pl it`, append to `l10n-bluetooth.tsv`; check with grep first that none exists in `l10n.tsv`; `Imported {0} trips` already does, so it is not added):**
+
+| en | fr | de | es | nb | nl | fi | da | pt | pl | it |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Fill from MyPeugeot export | Remplir depuis un export MyPeugeot | Aus MyPeugeot-Export übernehmen | Rellenar desde una exportación de MyPeugeot | Fyll ut fra MyPeugeot-eksport | Invullen vanuit MyPeugeot-export | Täytä MyPeugeot-viennistä | Udfyld fra MyPeugeot-eksport | Preencher a partir de uma exportação MyPeugeot | Wypełnij z eksportu MyPeugeot | Compila da un'esportazione MyPeugeot |
+| Import MyPeugeot export | Importer un export MyPeugeot | MyPeugeot-Export importieren | Importar exportación de MyPeugeot | Importer MyPeugeot-eksport | MyPeugeot-export importeren | Tuo MyPeugeot-vienti | Importér MyPeugeot-eksport | Importar exportação MyPeugeot | Importuj eksport MyPeugeot | Importa esportazione MyPeugeot |
+| This export is for another car (VIN {0}) | Cet export concerne une autre voiture (VIN {0}) | Dieser Export gehört zu einem anderen Auto (VIN {0}) | Esta exportación es de otro coche (VIN {0}) | Denne eksporten gjelder en annen bil (VIN {0}) | Deze export hoort bij een andere auto (VIN {0}) | Tämä vienti on toiselle autolle (VIN {0}) | Denne eksport hører til en anden bil (VIN {0}) | Esta exportação é de outro carro (VIN {0}) | Ten eksport dotyczy innego auta (VIN {0}) | Questa esportazione riguarda un'altra auto (VIN {0}) |
+| That is not a MyPeugeot export | Ce n'est pas un export MyPeugeot | Das ist kein MyPeugeot-Export | Eso no es una exportación de MyPeugeot | Det er ikke en MyPeugeot-eksport | Dit is geen MyPeugeot-export | Tämä ei ole MyPeugeot-vienti | Det er ikke en MyPeugeot-eksport | Isto não é uma exportação MyPeugeot | To nie jest eksport MyPeugeot | Questo non è un'esportazione MyPeugeot |
+
+Write them as TAB-separated rows (the table above is for reading). `L10nBluetoothTest` (Task 12) checks column count, duplicates and `{0}` placeholders.
+
+- [ ] **Step 1: Write the fixture and `MypImportTest`** with the assertions above. **Step 2: Run** the commands from `.superpowers/sdd/2026-12-08-bluetooth-car-mode/task-1-report.md` for `'no.lionflow.app.bluetooth.MypImportTest'`. Expected: FAIL (class missing).
+- [ ] **Step 3: Implement `MypImport.kt`** (use `org.json` and `java.time.Instant` only). **Step 4: Run** the same test. Expected: PASS.
+- [ ] **Step 5: Add the strings, `MypPicker.kt`, the AddCarScreen button and the one HOOK.** **Step 6: Run** the commands from `.superpowers/sdd/2026-12-08-bluetooth-car-mode/task-1-report.md` for the full `no.lionflow.app.bluetooth.*` tests (this includes `L10nBluetoothTest`) and for `:app:assembleDebug :wear:assembleDebug`. Expected: PASS, BUILD SUCCESSFUL.
+- [ ] **Step 7: Manual check** (device, owner's own export): add a Bluetooth petrol car via "Fill from MyPeugeot export": VIN pre-filled, toast "Imported N trips", Trips tab shows them, home shows odometer, fuel %, range, parked position. On an existing Bluetooth car, "Import MyPeugeot export" with a file of another VIN shows the mismatch message and changes nothing. No network entry in the in-app log.
+- [ ] **Step 8: Commit** "Bluetooth cars: import trips and car data from a MyPeugeot export".
+
 ### Task 18b: Locked entry and sign-in message (DEFERRED past the prototype)
 
 **Files:**
@@ -590,4 +909,4 @@ Pending the protocol research in `research/mypeugeot/`. Not planned here. The co
 
 ## Counts
 
-Phase 0: 3 tasks (1-3). Phase 1: 16 tasks (4-19; 15 and 18 are each split in two: 15a/15b, 18a/18b). Phase 2: 6 tasks (20-25). Phase 3: placeholder. T-IMPORT is added separately. Total 25 numbered tasks.
+Phase 0: 3 tasks (1-3). Phase 1: 16 tasks (4-19; 15 and 18 are each split in two: 15a/15b, 18a/18b). Phase 2: 6 tasks (20-25). Phase 3: placeholder. T-IMPORT (unnumbered, after Task 18a) is added separately. Total 25 numbered tasks.
