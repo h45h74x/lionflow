@@ -12,6 +12,10 @@ on:
         description: "Walk-through: run only this test (for example test14Reports), on the iPhone and the iPad"
         type: string
         default: ""
+      check_key:
+        description: "Only check the App Store Connect key (nothing is built)"
+        type: boolean
+        default: false
       testflight:
         description: "Also send this build to TestFlight"
         type: boolean
@@ -25,7 +29,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Only checks that the App Store Connect key works: prints the HTTP answers, never the key.
+  check-key:
+    if: ${{ github.event.inputs.check_key == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask App Store Connect
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          pip install -q pyjwt cryptography
+          python3 - <<'PY'
+          import os, time, jwt, urllib.request, urllib.error, json
+          p8 = os.environ["P8"].strip()
+          kid = os.environ["KID"].strip(); iss = os.environ["ISS"].strip()
+          print("key id length", len(kid), "| issuer id length", len(iss))
+          print("key starts with BEGIN PRIVATE KEY:", p8.startswith("-----BEGIN PRIVATE KEY-----"), "| ends with END:", p8.endswith("-----END PRIVATE KEY-----"), "| lines:", len(p8.splitlines()))
+          if kid != os.environ["KID"] or iss != os.environ["ISS"]: print("note: a secret had spaces or line breaks around it")
+          def ask(claims, label):
+              now = int(time.time())
+              tok = jwt.encode({**claims, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}, p8, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+              for path in ["/v1/apps?limit=5", "/v1/certificates?limit=5", "/v1/bundleIds?limit=10"]:
+                  req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": "Bearer " + tok})
+                  try:
+                      with urllib.request.urlopen(req) as r:
+                          d = json.load(r)
+                          names = [x.get("attributes", {}).get("bundleId") or x.get("attributes", {}).get("identifier") or x.get("attributes", {}).get("name") or x.get("attributes", {}).get("certificateType") for x in d.get("data", [])]
+                          print(label, path, r.status, names)
+                  except urllib.error.HTTPError as e:
+                      body = e.read().decode()[:300]
+                      print(label, path, e.code, body)
+          try:
+              ask({"iss": iss}, "team key:")
+              ask({"sub": "user"}, "individual key:")
+          except Exception as e:
+              print("could not use the key:", type(e).__name__, e)
+          PY
+
   build:
+    if: ${{ github.event.inputs.check_key != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -316,6 +360,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/asc"
 
   tour:
+    if: ${{ github.event.inputs.check_key != 'true' }}
     runs-on: macos-26
     timeout-minutes: 95
     defaults:
