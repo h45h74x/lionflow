@@ -261,6 +261,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun btNoCar() = no.lionflow.app.bluetooth.CarSources.store().visibleFor(api.customerId, api.isSignedIn).isEmpty()
     fun closeAddCar() = _ui.update { it.copy(addCar = false) }
     fun openAddCar() = _ui.update { it.copy(addCar = true) }
+    val canAddBtCars: Boolean get() = api.isSignedIn && api.customerId != null
+    /** The server knows no car on this account and no Bluetooth car is shown. */
+    val showNoCar: Boolean get() = api.knownNoCars && btNoCar()
     fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, api.customerId)
     fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState) {
         val acc = settings.accounts().firstOrNull { it.id == settings.activeAccount }

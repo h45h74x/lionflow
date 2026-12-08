@@ -328,7 +328,7 @@ private fun TabContent(vm: AppViewModel, ui: UiState, settings: AppSettings, wid
 @Composable
 private fun TabScreens(vm: AppViewModel, ui: UiState, settings: AppSettings, wide: Boolean, expanded: Boolean) {
     when (ui.tab) {
-        Tab.Home -> if (ui.vehicle == null && !ui.refreshing && !vm.isDemo) no.lionflow.app.bluetooth.NoCarScreen(vm) else HomeScreen(vm, ui, settings, wide, expanded) // HOOK
+        Tab.Home -> if (ui.vehicle == null && !vm.isDemo && vm.showNoCar) no.lionflow.app.bluetooth.NoCarScreen(vm) else HomeScreen(vm, ui, settings, wide, expanded) // HOOK
         Tab.Charging -> ChargingScreen(vm, ui, settings, wide)
         Tab.Map -> MapScreen(vm, ui, settings)
         Tab.Climate -> ClimateScreen(vm, ui, settings, wide)

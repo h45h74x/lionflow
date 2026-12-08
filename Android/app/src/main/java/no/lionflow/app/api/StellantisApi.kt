@@ -406,6 +406,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
 
     fun pick(list: List<Vehicle>): Vehicle? = BtVehicles.pick(list, selectedVin) { CarSources.forVin(it) != null } // HOOK: Bluetooth cars
     fun cachedVehicle(): Vehicle? = pick(cachedVehicles())
+    val knownNoCars: Boolean get() = secure.get(K_NOCARS) != null // HOOK: the server said this account has no car
     suspend fun currentVehicle(): Vehicle? {
         if (CarSources.selected() != null) return null // HOOK: Bluetooth car, no server call
         return cachedVehicle()
