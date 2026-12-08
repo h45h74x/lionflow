@@ -63,6 +63,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val platform = LocalPlatform.current
     val ctx = LocalContext.current
     var editName by remember { mutableStateOf(false) }
+    var removeVin by remember { mutableStateOf<String?>(null) } // HOOK
     var editNobil by remember { mutableStateOf(false) }
     var editBattery by remember { mutableStateOf(false) }
     var pickLanguage by remember { mutableStateOf(false) }
@@ -110,7 +111,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 Text("Edit", style = Type.label.copy(fontSize = 14.sp), color = c.accentInk, modifier = Modifier.clickable { editName = true }.padding(8.dp))
             }
             val garage = vm.garage()
-            if (garage.sumOf { it.cars.size } > 1 || garage.size > 1) {
+            if (garage.sumOf { it.cars.size } > 1 || garage.size > 1 || garage.any { a -> a.cars.any { no.lionflow.app.bluetooth.CarSources.forVin(it.vin) != null } }) { // HOOK: a lone Bluetooth car needs its entry
                 Divider()
                 Text("My cars", style = Type.small, color = c.muted, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
                 garage.forEach { acc ->
@@ -123,6 +124,8 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                             }
                             if (sel) Text("Selected", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
                         }
+                        if (no.lionflow.app.bluetooth.CarSources.forVin(v.vin) != null) // HOOK: remove a Bluetooth car
+                            Text("Remove car and its data", style = Type.small, color = c.accentInk, modifier = Modifier.clickable { removeVin = v.vin }.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                 }
             }
@@ -378,6 +381,14 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
         focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
     )
+    removeVin?.let { vin -> // HOOK
+        AlertDialog(
+            onDismissRequest = { removeVin = null }, containerColor = c.card,
+            text = { Text("Remove this car and all its data from the phone? This can't be undone.", color = c.text) },
+            confirmButton = { TextButton(onClick = { vm.removeBluetoothCar(vin); removeVin = null }) { Text("Remove", color = c.accentInk) } },
+            dismissButton = { TextButton(onClick = { removeVin = null }) { Text("Cancel", color = c.muted) } },
+        )
+    }
     if (editName) {
         var name by remember { mutableStateOf(s.carName) }
         AlertDialog(

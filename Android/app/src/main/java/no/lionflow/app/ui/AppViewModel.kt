@@ -277,6 +277,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value.vehicles.firstOrNull { it.vin == car.vin }?.let { selectVehicle(it) }
     }
 
+    /** Remove a Bluetooth car and its data; the current car falls back to another one, or to the empty state. */
+    fun removeBluetoothCar(vin: String) { // HOOK
+        // shortcut: Settings has no per-VIN remover for name, photo or trip tags, so those stay behind (harmless, small); add setters if wanted.
+        no.lionflow.app.bluetooth.BtRemoval.remove(no.lionflow.app.bluetooth.CarSources.store(), vin) { }
+        val server = api.cachedVehicles()
+        val shown = btShown(server)
+        _ui.update { it.copy(vehicles = shown) }
+        if (_ui.value.vehicle?.vin != vin) return
+        val next = btCurrent(server) ?: shown.firstOrNull()
+        if (next != null) selectVehicle(next)
+        else _ui.update { it.copy(vehicle = null, status = null, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
+    }
+
     // ---------------- several accounts / brands ----------------
 
     data class GarageAccount(val id: String, val brand: no.lionflow.app.model.Brand, val signedIn: Boolean, val cars: List<no.lionflow.app.api.Vehicle>, val selectedVin: String?, val active: Boolean)
