@@ -6,6 +6,8 @@ import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import no.lionflow.app.bluetooth.BtVehicles
+import no.lionflow.app.bluetooth.CarSources
 import no.lionflow.app.data.SecureStore
 import no.lionflow.app.data.SettingsStore
 import no.lionflow.app.model.Trip
@@ -389,6 +391,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     /** Cars cached for another account (used by the car list in Settings). */
     fun cachedVehiclesOf(profile: String): List<Vehicle> =
         secure.get(K_VEHICLES, profile)?.let { s -> JSONArray(s).objects().map { Vehicle.fromJson(it) } }.orEmpty()
+            .let { BtVehicles.excludeBluetooth(it) { vin -> CarSources.forVin(vin) != null } } // HOOK: Bluetooth cars
     fun selectedVinOf(profile: String): String? = secure.get(K_SELECTED, profile)?.ifEmpty { null }
     fun isSignedInTo(profile: String): Boolean = secure.get(K_REFRESH, profile) != null
     fun switchProfile(profile: String) { secure.profile = profile }
@@ -401,9 +404,10 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         get() = secure.get(K_SELECTED)?.ifEmpty { null }
         set(v) = secure.put(K_SELECTED, v ?: "")
 
-    fun pick(list: List<Vehicle>): Vehicle? = list.firstOrNull { it.vin == selectedVin } ?: list.firstOrNull()
+    fun pick(list: List<Vehicle>): Vehicle? = BtVehicles.pick(list, selectedVin) { CarSources.forVin(it) != null } // HOOK: Bluetooth cars
     fun cachedVehicle(): Vehicle? = pick(cachedVehicles())
-    suspend fun currentVehicle(): Vehicle? = cachedVehicle()
+    suspend fun currentVehicle(): Vehicle? = if (CarSources.selected() != null) null // HOOK: Bluetooth car, no server call
+        else cachedVehicle()
         ?: NoCars.fetchUnlessEmpty(secure.get(K_NOCARS) != null) { pick(vehicles()) }
 
     fun isMildHybrid(vehicle: Vehicle): Boolean =
