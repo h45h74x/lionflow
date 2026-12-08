@@ -85,6 +85,7 @@ jobs:
       - name: Tools
         run: |
           # Newest Xcode on the machine (not a beta), so the app is built with the newest iOS SDK.
+          ls -d /Applications/Xcode*.app || true
           X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i -e beta -e rc | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
@@ -305,6 +306,7 @@ jobs:
         if: ${{ env.HAS_KEY == 'true' }}
         run: |
           # Newest Xcode on the machine (not a beta), so the app is built with the newest iOS SDK.
+          ls -d /Applications/Xcode*.app || true
           X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i -e beta -e rc | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
