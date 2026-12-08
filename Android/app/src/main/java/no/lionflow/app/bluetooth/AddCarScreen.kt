@@ -61,7 +61,6 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) } // bumps after the permission answer, to list the devices
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val devices = remember(tick) { pairedDevices(ctx) }
-    val signedIn = vm.canAddBtCar(s.copy(connection = Connection.Bluetooth, vin = "A".repeat(17), deviceAddress = "x"))
     BackHandler { onDone() }
 
     ScreenColumn(wide = true) {
@@ -82,7 +81,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
                     Text(featureLabels.getValue(f), style = Type.body, color = c.text)
                 }
             }
-            Picker("Car's Bluetooth", devices.firstOrNull { it.second == s.deviceAddress }?.first, devices.map { it.first }) { s = s.copy(deviceAddress = devices[it].second) }
+            Picker("Car's Bluetooth", devices.firstOrNull { it.second == s.deviceAddress }?.first, devices.map { it.first }, translate = false) { s = s.copy(deviceAddress = devices[it].second) }
             if (!RouteService.hasBluetooth(ctx)) {
                 SecondaryButton("Allow Bluetooth to pick your car", Modifier.fillMaxWidth()) { if (Build.VERSION.SDK_INT >= 31) ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT) }
             } else if (devices.isEmpty()) Text("Choose the car's Bluetooth device", style = Type.small, color = c.muted)
@@ -95,7 +94,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             )
             val energies = listOf(BtEnergy.Petrol to "Petrol", BtEnergy.Diesel to "Diesel", BtEnergy.Hybrid to "Hybrid", BtEnergy.Electric to "Electric")
             Picker("Fuel", energies.first { it.first == s.energy }.second, energies.map { it.second }) { s = s.copy(energy = energies[it].first) }
-            if (!signedIn) Text("Sign in first, then add your car", style = Type.small, color = c.muted)
+            if (!vm.canAddBtCars) Text("Sign in first, then add your car", style = Type.small, color = c.muted)
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
             PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) { vm.addBluetoothCar(ready); onDone() }
         }
@@ -107,17 +106,17 @@ private fun Set<BtFeature>.toggle(f: BtFeature) = if (f in this) this - f else t
 
 /** A read-only field that opens a menu of choices. */
 @Composable
-private fun Picker(label: String, value: String?, options: List<String>, onPick: (Int) -> Unit) {
+private fun Picker(label: String, value: String?, options: List<String>, translate: Boolean = true, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedTextField(
-            value = value?.let { tr(it) } ?: "", onValueChange = {}, readOnly = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
+            value = value?.let { if (translate) tr(it) else it } ?: "", onValueChange = {}, readOnly = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }.also { src ->
                 androidx.compose.runtime.LaunchedEffect(src) { src.interactions.collect { if (it is androidx.compose.foundation.interaction.PressInteraction.Release) open = true } }
             },
         )
         DropdownMenu(open, { open = false }) {
-            options.forEachIndexed { i, o -> DropdownMenuItem(text = { Text(o) }, onClick = { open = false; onPick(i) }) }
+            options.forEachIndexed { i, o -> DropdownMenuItem(text = { if (translate) Text(o) else androidx.compose.material3.Text(o) }, onClick = { open = false; onPick(i) }) }
         }
     }
 }
