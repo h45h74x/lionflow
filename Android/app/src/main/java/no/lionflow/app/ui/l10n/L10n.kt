@@ -60,7 +60,7 @@ object L10n {
 
     private fun load(ctx: Context) {
         try {
-            val lines = ctx.assets.open("l10n.tsv").bufferedReader(Charsets.UTF_8).readLines().drop(1)
+            val lines = listOf("l10n.tsv", "l10n-bluetooth.tsv").flatMap { f -> try { ctx.assets.open(f).bufferedReader(Charsets.UTF_8).readLines().drop(1) } catch (e: java.io.FileNotFoundException) { emptyList() } }
             val ex = HashMap<String, Array<String>>()
             val tp = ArrayList<Triple<Regex, String, Array<String>>>()
             for (line in lines) {
