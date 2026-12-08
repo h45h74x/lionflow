@@ -2,8 +2,7 @@
 """Makes what the TestFlight build is signed with, through the App Store Connect API: an Apple Distribution
 certificate (with a new private key, made here) and an App Store profile for each of the app's identifiers.
 
-Nothing is kept between runs: each run makes a new certificate and revokes the ones earlier runs made (only
-certificates made through the API: Apple names those "Created via API").
+Nothing is kept between runs: each run makes a new certificate and revokes the distribution certificates before it.
 Revoking a distribution certificate doesn't touch builds already on TestFlight or the App Store.
 
 usage: asc-signing.py <out dir> <bundle id> [<bundle id> ...]
@@ -37,12 +36,13 @@ def call(method, path, body=None):
 
 os.makedirs(out + "/profiles", exist_ok=True)
 
-# Earlier runs' certificates go first (there is room for only a few distribution certificates).
+# Earlier runs' certificates go first: there is room for only a few distribution certificates, and Apple names
+# them after the account holder, so they can't be told apart from others. The team signs only here (Xcode's own
+# cloud-managed certificates are not listed, and are not touched).
 for c in call("GET", "/v1/certificates?filter[certificateType]=DISTRIBUTION,IOS_DISTRIBUTION&limit=200")["data"]:
     a = c["attributes"]
-    if "Created via API" in (a.get("name") or "") + (a.get("displayName") or ""):
-        print("revoking", a.get("displayName") or a.get("name"), a.get("serialNumber"))
-        call("DELETE", "/v1/certificates/" + c["id"])
+    print("revoking an earlier distribution certificate", a.get("serialNumber"))
+    call("DELETE", "/v1/certificates/" + c["id"])
 
 subprocess.run(["openssl", "genrsa", "-out", out + "/dist.key", "2048"], check=True, capture_output=True)
 csr = subprocess.run(["openssl", "req", "-new", "-key", out + "/dist.key", "-subj", "/CN=LionFlow CI/O=LionFlow/C=NO"],
@@ -65,7 +65,12 @@ for bid in ids:
                           "certificates": {"data": [{"type": "certificates", "id": cert["id"]}]}}}})["data"]
     open(f"{out}/profiles/{bid}.mobileprovision", "wb").write(base64.b64decode(prof["attributes"]["profileContent"]))
     names[bid] = name
-    print("made profile", name)
+    caps = [c["attributes"].get("capabilityType") for c in call("GET", f"/v1/bundleIds/{bundles[bid]}/bundleIdCapabilities")["data"]]
+    plist = subprocess.run(["openssl", "smime", "-inform", "der", "-verify", "-noverify", "-in", f"{out}/profiles/{bid}.mobileprovision"],
+                           capture_output=True, text=True).stdout
+    groups = plist.split("com.apple.security.application-groups")[1].split("</array>")[0] if "application-groups" in plist else ""
+    groups = [g.split("</string>")[0] for g in groups.split("<string>")[1:]]
+    print("made profile", name, "| capabilities:", caps, "| app groups:", groups or "none")
 
 with open(out + "/profiles.plist", "w") as f:
     f.write('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n')
