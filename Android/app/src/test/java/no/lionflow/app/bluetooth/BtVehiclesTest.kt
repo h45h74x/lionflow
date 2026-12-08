@@ -59,4 +59,12 @@ class BtVehiclesTest {
     @Test fun pickNullListIsNull() {
         assertNull(BtVehicles.pick(emptyList(), "V1") { false })
     }
+
+    @Test fun shownMergesOnlyVisibleCars() {
+        val store = BtCarStore(MemoryBtStorage())
+        store.add(bt("V3").copy(customerId = "c1"))
+        val srv = listOf(online("V1"))
+        assertEquals(listOf("id-V1", "bt:V3"), BtVehicles.shown(srv, store, "c1", true).map { it.id })
+        assertEquals(srv, BtVehicles.shown(srv, store, "c1", false))
+    }
 }

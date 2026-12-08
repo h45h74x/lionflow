@@ -223,7 +223,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val v = api.cachedVehicle()
-        _ui.update { it.copy(vehicle = v, vehicles = api.cachedVehicles()) }
+        _ui.update { it.copy(vehicle = v, vehicles = btShown(api.cachedVehicles())) }
         // The app is locked with the MyPeugeot security code (or fingerprint) once remote control is set up.
         _ui.update { it.copy(phase = if (remote.hasPin) Phase.Locked else Phase.Ready) }
         if (_ui.value.phase == Phase.Ready) onUnlocked()
@@ -251,6 +251,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
+    private fun btShown(server: List<Vehicle>) = no.lionflow.app.bluetooth.BtVehicles.shown(server, no.lionflow.app.bluetooth.CarSources.store(), api.customerId, api.isSignedIn)
+
+    /** Add a Bluetooth car, show it in the list and open it. */
+    fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar) {
+        no.lionflow.app.bluetooth.CarSources.store().add(car)
+        api.selectedVin = car.vin
+        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles()), vehicle = no.lionflow.app.bluetooth.BtVehicles.toVehicle(car), status = null, alerts = emptyList(), photoPath = settings.photoFor(car.vin)) }
+        refresh()
+    }
+
     // ---------------- several accounts / brands ----------------
 
     data class GarageAccount(val id: String, val brand: no.lionflow.app.model.Brand, val signedIn: Boolean, val cars: List<no.lionflow.app.api.Vehicle>, val selectedVin: String?, val active: Boolean)
@@ -259,7 +269,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun garage(): List<GarageAccount> {
         val active = settings.activeAccount
         val list = settings.accounts().map { a ->
-            GarageAccount(a.id, no.lionflow.app.model.Brand.of(a.brand), api.isSignedInTo(a.id), if (a.id == active) _ui.value.vehicles else api.cachedVehiclesOf(a.id), api.selectedVinOf(a.id), a.id == active)
+            GarageAccount(a.id, no.lionflow.app.model.Brand.of(a.brand), api.isSignedInTo(a.id), if (a.id == active) _ui.value.vehicles else no.lionflow.app.bluetooth.BtVehicles.shown(api.cachedVehiclesOf(a.id), no.lionflow.app.bluetooth.CarSources.store(), api.customerIdOf(a.id), api.isSignedInTo(a.id)), api.selectedVinOf(a.id), a.id == active)
         }.filter { it.signedIn || it.active }
         // The same car can be on two accounts (shared with family) or listed twice: show each car once, from the open account first.
         val seen = HashSet<String>()
@@ -384,7 +394,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun applyVehicleMetadata(all: List<Vehicle>, vehicle: Vehicle?) {
         val previous = _ui.value.vehicle
-        _ui.update { it.copy(vehicles = all, vehicle = vehicle) }
+        _ui.update { it.copy(vehicles = btShown(all), vehicle = vehicle) }
         if (vehicle != null && previous?.vin == vehicle.vin && vehicleKind(vehicle) != vehicleKind(previous)) {
             updateMildHybridStatus()
         }
@@ -423,7 +433,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 settings.saveAccounts(if (accs.any { it.id == cur }) accs.map { if (it.id == cur) it.copy(brand = settings.value.brand, country = settings.value.country) else it }
                     else accs + no.lionflow.app.data.SettingsStore.Account(cur, settings.value.brand, settings.value.country))
                 v?.let { no.lionflow.app.model.ChargeLog.setVin(it.vin); no.lionflow.app.model.ChargePower.setVin(it.vin) }
-                _ui.update { it.copy(vehicle = v, vehicles = all, signingIn = false, phase = if (keepRemote) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
+                _ui.update { it.copy(vehicle = v, vehicles = btShown(all), signingIn = false, phase = if (keepRemote) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
                 if (keepRemote) { remote.addLog("signed in again · remote control kept"); onUnlocked() }
                 if (v == null) toast(if (none) "Signed in, but ${no.lionflow.app.model.Brands.current.display} says no car is available on this account for the country you chose. If the car shows in ${no.lionflow.app.model.Brands.current.app}, check that the country matches the one in that app. Some newer cars can't be reached by other apps yet."
                     else "No car found on this account — add it in the MyPeugeot app first")
