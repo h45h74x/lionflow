@@ -174,6 +174,7 @@ private fun CarSwitcher(vm: AppViewModel, ui: UiState, name: @Composable () -> U
                     )
                 }
             }
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Add a car", style = Type.body, color = c.accentInk) }, onClick = { open = false; vm.openAddCar() }) // HOOK
         }
     }
 }
