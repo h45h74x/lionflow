@@ -32,6 +32,7 @@ open class LionFlowApp : Application() {
         secure = SecureStore(this)
         secure.profile = settings.activeAccount
         api = StellantisApi(this, secure, settings)
+        no.lionflow.app.bluetooth.BtWiring.init(this)
         remote = RemoteControl(api, secure)
         remote.low12V = { no.lionflow.app.model.Battery12.lowNow(this) }
         no.lionflow.app.model.ChargePower.init(this, settings, api.cachedVehicle()?.vin)
