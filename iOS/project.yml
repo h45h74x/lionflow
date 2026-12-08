@@ -13,6 +13,8 @@ settings:
     # The app's identifier. Building with your own Apple ID? Change this one line to something of your own
     # (for example com.yourname.lionflow): the watch app's identifier follows it.
     LF_BUNDLE_ID: no.lionflow.app
+    # The App Group the app shares with its widget. The TestFlight build sets its own (see .github/workflows/ios.yml).
+    LF_APP_GROUP: group.$(LF_BUNDLE_ID)
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
@@ -75,7 +77,7 @@ targets:
     entitlements:
       path: LionFlow/LionFlow.entitlements
       properties:
-        com.apple.security.application-groups: [group.$(LF_BUNDLE_ID)]
+        com.apple.security.application-groups: [$(LF_APP_GROUP)]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LF_BUNDLE_ID)
@@ -135,7 +137,7 @@ targets:
     entitlements:
       path: Widget/LionFlowWidget.entitlements
       properties:
-        com.apple.security.application-groups: [group.$(LF_BUNDLE_ID)]
+        com.apple.security.application-groups: [$(LF_APP_GROUP)]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LF_BUNDLE_ID).widget

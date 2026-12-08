@@ -12,6 +12,10 @@ on:
         description: "Walk-through: run only this test (for example test14Reports), on the iPhone and the iPad"
         type: string
         default: ""
+      testflight:
+        description: "Also send this build to TestFlight"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -225,6 +229,90 @@ jobs:
   # A walk through the whole app in the simulator, tapping and scrolling the way a person would: every tab from top
   # to bottom, the sheets and editors, commands to the sample car, the first screens. It fails when a screen doesn't
   # open or the app stops, and its pictures go to the branch "ios-previews-tour".
+  # The signed build for TestFlight: every build of main, once the App Store Connect key is in the repository's
+  # secrets (ASC_ISSUER_ID, ASC_KEY_ID, ASC_KEY_P8). Xcode signs it in the cloud with that key, so no certificate
+  # or profile is kept here. The identifiers are the team's own: the app, the widget and the watch app under
+  # no.antpath.lionflow, sharing the App Group group.no.antpath.lionflow.
+  testflight:
+    needs: build
+    if: ${{ github.event.inputs.testflight == 'true' || (github.ref == 'refs/heads/main' && github.event_name == 'push') }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: iOS
+    env:
+      HAS_KEY: ${{ secrets.ASC_KEY_P8 != '' }}
+      TEAM_ID: TCK2BQSL72
+      BUNDLE_ID: no.antpath.lionflow
+      APP_GROUP: group.no.antpath.lionflow
+    steps:
+      - uses: actions/checkout@v4
+        if: ${{ env.HAS_KEY == 'true' }}
+
+      - name: Tools
+        if: ${{ env.HAS_KEY == 'true' }}
+        run: |
+          xcodebuild -version
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+          base="$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9]+)\.([0-9]+).*/\1.\2/')"
+          echo "IOS_VERSION=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: The App Store Connect key
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$P8" > "$RUNNER_TEMP/asc/key.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/key.p8" >> "$GITHUB_ENV"
+
+      - name: Archive, signed
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild -project LionFlow.xcodeproj -scheme LionFlow -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/LionFlow.xcarchive" -derivedDataPath build \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic LF_BUNDLE_ID="$BUNDLE_ID" LF_APP_GROUP="$APP_GROUP" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MARKETING_VERSION="$IOS_VERSION" \
+            archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)|\*\* " || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log || { grep -iE "error|provision|certificate|sign" archive.log | sort -u | head -80; exit 1; }
+
+      - name: Upload to TestFlight
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/LionFlow.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee export.log | tail -40
+          grep -q "EXPORT SUCCEEDED\|Upload succeeded\|Uploaded" export.log || { grep -iE "error" export.log | sort -u | head -60; exit 1; }
+          echo "Sent $IOS_VERSION ($GITHUB_RUN_NUMBER) to TestFlight. Apple processes it for a few minutes before it shows up."
+
+      - name: Remove the key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
+
   tour:
     runs-on: macos-26
     timeout-minutes: 95

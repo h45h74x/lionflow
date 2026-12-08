@@ -18,6 +18,9 @@ final class AppUpdates: ObservableObject {
     let signedUntil: Date?
     /** For the walk-through: a newer build and a signature that runs out soon, without asking anyone. */
     private let sample: Bool
+    /// Installed from TestFlight (or the App Store): Apple's copy has no provisioning profile inside, and its
+    /// updates come from TestFlight, not from LionFlow's GitHub source.
+    let fromApple: Bool
 
     private let defaults = UserDefaults.standard
     private static let checkedKey = "iosUpdateChecked"
@@ -31,6 +34,11 @@ final class AppUpdates: ObservableObject {
         dismissed = UserDefaults.standard.integer(forKey: Self.dismissedKey)
         // "-sample-updates" for the pictures and the walk-through: a build 0.1.9999 and 20 hours of signature left.
         sample = ProcessInfo.processInfo.arguments.contains("-sample-updates")
+        #if targetEnvironment(simulator)
+        fromApple = false
+        #else
+        fromApple = !sample && bundle.url(forResource: "embedded", withExtension: "mobileprovision") == nil
+        #endif
         if sample {
             signedUntil = Date().addingTimeInterval(20 * 3600)
             latest = IOSRelease.Build(version: "0.1.9999", build: 9999, downloadURL: IOSRelease.pageURL,
@@ -47,9 +55,12 @@ final class AppUpdates: ObservableObject {
     /// be newer than all of them).
     var builtByHand: Bool { !sample && (Int(build) ?? 1) <= 1 }
 
+    /** Whether this copy looks for new builds on GitHub at all. */
+    private var checksGitHub: Bool { !builtByHand && !fromApple }
+
     /** The newer build there is, if any. */
     var available: IOSRelease.Build? {
-        guard let l = latest, !builtByHand, IOSRelease.isNewer(l, thanVersion: version, build: build) else { return nil }
+        guard let l = latest, checksGitHub, IOSRelease.isNewer(l, thanVersion: version, build: build) else { return nil }
         return l
     }
 
@@ -71,7 +82,7 @@ final class AppUpdates: ObservableObject {
     }
 
     func check() async {
-        if checking || sample || builtByHand { return }
+        if checking || sample || !checksGitHub { return }
         checking = true
         defer { checking = false }
         do {

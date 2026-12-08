@@ -371,7 +371,11 @@ struct SettingsView: View {
     /// the list again; a copy built in Xcode, or one that couldn't check, gets the download page.
     @ViewBuilder private var newVersions: some View {
         let mine = model.services.version
-        if updates.builtByHand {
+        if updates.fromApple {
+            LinkRow(title: "New versions", subtitle: "You have \(mine). New versions come through TestFlight", icon: LfIcons.download) {
+                platform.openUrl("itms-beta://")
+            }
+        } else if updates.builtByHand {
             LinkRow(title: "New versions", subtitle: "You have \(mine). Newer ones are on LionFlow's page on GitHub", icon: LfIcons.download) {
                 platform.openUrl(IOSRelease.pageURL)
             }
