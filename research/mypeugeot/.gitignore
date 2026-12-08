@@ -1,0 +1,7 @@
+# MyPeugeot binaries and decompiled output are Stellantis code: never commit them (this repo is public).
+input/
+out/
+*.apkm
+*.apk
+*.xapk
+*.myp
