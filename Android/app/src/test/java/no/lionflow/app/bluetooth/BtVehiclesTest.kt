@@ -67,4 +67,11 @@ class BtVehiclesTest {
         assertEquals(listOf("id-V1", "bt:V3"), BtVehicles.shown(srv, store, "c1", true).map { it.id })
         assertEquals(srv, BtVehicles.shown(srv, store, "c1", false))
     }
+
+    @Test fun currentFallsBackToSelectedBluetoothCar() {
+        val m = BtVehicles.merge(listOf(online("V1")), listOf(bt("V3")))
+        assertEquals("bt:V3", BtVehicles.current(m, "V3", null)?.id)
+        assertEquals("id-V1", BtVehicles.current(m, "V3", m[0])?.id)
+        assertNull(BtVehicles.current(m, "V9", null))
+    }
 }

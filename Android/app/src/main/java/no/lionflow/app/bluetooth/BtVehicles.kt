@@ -19,6 +19,10 @@ object BtVehicles {
     fun shown(server: List<Vehicle>, store: BtCarStore, customerId: String?, signedIn: Boolean) =
         merge(server, store.visibleFor(customerId, signedIn))
 
+    /** The car to open: the server pick, or the selected Bluetooth car from the merged list (the pick is null for those). */
+    fun current(merged: List<Vehicle>, selectedVin: String?, picked: Vehicle?): Vehicle? =
+        picked ?: merged.firstOrNull { it.vin == selectedVin }
+
     fun excludeBluetooth(server: List<Vehicle>, isBluetooth: (String) -> Boolean) =
         server.filter { !isBluetooth(it.vin) }
 

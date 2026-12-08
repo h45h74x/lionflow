@@ -222,7 +222,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(phase = Phase.SignedOut) }
             return
         }
-        val v = api.cachedVehicle()
+        val v = btCurrent(api.cachedVehicles())
         _ui.update { it.copy(vehicle = v, vehicles = btShown(api.cachedVehicles())) }
         // The app is locked with the MyPeugeot security code (or fingerprint) once remote control is set up.
         _ui.update { it.copy(phase = if (remote.hasPin) Phase.Locked else Phase.Ready) }
@@ -253,12 +253,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun btShown(server: List<Vehicle>) = no.lionflow.app.bluetooth.BtVehicles.shown(server, no.lionflow.app.bluetooth.CarSources.store(), api.customerId, api.isSignedIn)
 
+    private fun btCurrent(server: List<Vehicle>) = no.lionflow.app.bluetooth.BtVehicles.current(btShown(server), api.selectedVin, api.pick(server))
+    private fun btShownFor(id: String) = no.lionflow.app.bluetooth.BtVehicles.shown(api.cachedVehiclesOf(id), no.lionflow.app.bluetooth.CarSources.store(), api.customerIdOf(id), api.isSignedInTo(id))
+
     /** Add a Bluetooth car, show it in the list and open it. */
     fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar) {
         no.lionflow.app.bluetooth.CarSources.store().add(car)
-        api.selectedVin = car.vin
-        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles()), vehicle = no.lionflow.app.bluetooth.BtVehicles.toVehicle(car), status = null, alerts = emptyList(), photoPath = settings.photoFor(car.vin)) }
-        refresh()
+        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles())) }
+        _ui.value.vehicles.firstOrNull { it.vin == car.vin }?.let { selectVehicle(it) }
     }
 
     // ---------------- several accounts / brands ----------------
@@ -269,7 +271,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun garage(): List<GarageAccount> {
         val active = settings.activeAccount
         val list = settings.accounts().map { a ->
-            GarageAccount(a.id, no.lionflow.app.model.Brand.of(a.brand), api.isSignedInTo(a.id), if (a.id == active) _ui.value.vehicles else no.lionflow.app.bluetooth.BtVehicles.shown(api.cachedVehiclesOf(a.id), no.lionflow.app.bluetooth.CarSources.store(), api.customerIdOf(a.id), api.isSignedInTo(a.id)), api.selectedVinOf(a.id), a.id == active)
+            GarageAccount(a.id, no.lionflow.app.model.Brand.of(a.brand), api.isSignedInTo(a.id), if (a.id == active) _ui.value.vehicles else btShownFor(a.id), api.selectedVinOf(a.id), a.id == active)
         }.filter { it.signedIn || it.active }
         // The same car can be on two accounts (shared with family) or listed twice: show each car once, from the open account first.
         val seen = HashSet<String>()
@@ -296,6 +298,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val entry = no.lionflow.app.model.Garage.allEntries(app).firstOrNull { it.accountId == id && (vin == null || it.vehicle.vin == vin) }
         if (entry != null) no.lionflow.app.model.Garage.activate(app, entry)
         else { api.switchProfile(id); settings.activeAccount = id; settings.update { it.copy(brand = target.brand, country = target.country) } }
+        if (vin != null && no.lionflow.app.bluetooth.CarSources.store().get(vin) != null) api.selectedVin = vin
         resyncFromStore()
     }
 
@@ -309,11 +312,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Called when the app comes forward: another surface may have changed the car. */
     private fun syncIfSwitchedElsewhere() {
         if (isDemo || _ui.value.phase == Phase.SignedOut) return
-        val v = api.cachedVehicle() ?: return
+        val v = btCurrent(api.cachedVehicles()) ?: return
         if (v.vin != _ui.value.vehicle?.vin) resyncFromStore()
     }
 
-    private fun curPhoto(): String? = api.cachedVehicle()?.vin?.let { settings.photoFor(it) }
+    private fun curPhoto(): String? = btCurrent(api.cachedVehicles())?.vin?.let { settings.photoFor(it) }
 
     /** Start signing in to another account (maybe another brand). The current one stays signed in. */
     fun addAccount() {
@@ -379,7 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     return@withLock
                 }
                 if (profile != api.profile) return@withLock
-                val vehicle = api.pick(all)
+                val vehicle = btCurrent(all)
                 vehicle?.let { brandingAttempts.add(profile to it.vin) }
                 applyVehicleMetadata(all, vehicle)
             }
@@ -427,7 +430,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!e.noData) throw e
                     none = true; emptyList()
                 }
-                val v = api.pick(all)
+                val v = btCurrent(all)
                 val cur = settings.activeAccount
                 val accs = settings.accounts()
                 settings.saveAccounts(if (accs.any { it.id == cur }) accs.map { if (it.id == cur) it.copy(brand = settings.value.brand, country = settings.value.country) else it }
