@@ -165,8 +165,20 @@ object ChargePower {
         return if (doors.size == st.openDoors.size) st else st.copy(openDoors = doors)
     }
 
+    /**
+     * Some cars (early e-208 and Corsa-e) report a battery size and energy left far below the real ones. When the
+     * user has entered the battery size and the car reports clearly less, the user's size wins and the energy left
+     * is worked out from the battery %, so charging power, charged kWh and battery health are not scaled down.
+     */
+    private fun fixCapacity(st: VehicleStatus): VehicleStatus {
+        val own = settings?.value?.batteryKwh?.takeIf { it > 0 } ?: return st
+        val cap = st.capacityKwh ?: return st
+        if (st.energyType == "Fuel" || cap >= own * 0.85) return st
+        return st.copy(capacityKwh = own, residualKwh = st.batteryPct?.let { it / 100.0 * own })
+    }
+
     fun record(raw: VehicleStatus): VehicleStatus {
-        val st = applyPendingPrograms(fixRange(fixRoof(raw)))
+        val st = applyPendingPrograms(fixRange(fixRoof(fixCapacity(raw))))
         try { ChargeLog.observe(st) } catch (_: Exception) { }
         try { CarTrips.observe(st) } catch (_: Exception) { }
         val p = prefs ?: return st

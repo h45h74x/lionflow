@@ -188,12 +188,24 @@ enum ChargePower {
         return out
     }
 
+    /// Some cars (early e-208 and Corsa-e) report a battery size and energy left far below the real ones. When the
+    /// user has entered the battery size and the car reports clearly less, the user's size wins and the energy left
+    /// is worked out from the battery %, so charging power, charged kWh and battery health are not scaled down.
+    private static func fixCapacity(_ st: VehicleStatus) -> VehicleStatus {
+        guard let own = settings?.value.batteryKwh, own > 0, let cap = st.capacityKwh,
+              st.energyType != "Fuel", cap < own * 0.85 else { return st }
+        var out = st
+        out.capacityKwh = own
+        out.residualKwh = st.batteryPct.map { $0 / 100.0 * own }
+        return out
+    }
+
     /// Call on every fresh car report. Fixes a missing/0 range and remembers charging samples.
     /// Returns the status to use.
     static func record(_ raw: VehicleStatus) -> VehicleStatus {
         lock.lock()
         defer { lock.unlock() }
-        let st = applyPendingPrograms(fixRange(fixRoof(raw)))
+        let st = applyPendingPrograms(fixRange(fixRoof(fixCapacity(raw))))
         ChargeLog.observe(st)
         CarTrips.observe(st)
         guard let p = prefs else { return st }
