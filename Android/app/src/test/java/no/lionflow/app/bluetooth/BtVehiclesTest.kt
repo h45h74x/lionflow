@@ -11,9 +11,22 @@ class BtVehiclesTest {
         vin, "My $vin", energy, "AA:BB", emptySet(), null, "p", "opel", "NO",
     )
 
-    @Test fun mergeSameVinShowsOneBluetoothCar() {
-        val r = BtVehicles.merge(listOf(online("V1")), listOf(bt("V1")))
-        assertEquals(listOf(Vehicle("bt:V1", "V1", "electric", "opel", null, null, "My V1")), r)
+    @Test fun mergeSameVinShowsOneServerCar() {
+        val srv = online("V1")
+        val r = BtVehicles.merge(listOf(srv), listOf(bt("V1"), bt("V1")))
+        assertEquals(listOf(srv), r)
+        assertEquals("id-V1", r[0].id)
+        assertEquals("208", r[0].modelLabel)
+        assertEquals("http://p", r[0].pictureUrl)
+    }
+
+    @Test fun mergeMixedKeepsOrderAndFields() {
+        val s = listOf(online("V1"), online("V2"))
+        val r = BtVehicles.merge(s, listOf(bt("V3"), bt("V2"), bt("V3")))
+        assertEquals(listOf("id-V1", "id-V2", "bt:V3"), r.map { it.id })
+        assertEquals(s, r.take(2))
+        assertEquals("My V3", r[2].modelLabel)
+        assertNull(r[2].pictureUrl)
     }
 
     @Test fun mergeAppendsBluetoothOnlyCar() {
