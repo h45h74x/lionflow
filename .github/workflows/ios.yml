@@ -288,7 +288,8 @@ jobs:
   testflight:
     needs: build
     if: ${{ github.event.inputs.testflight == 'true' || (github.ref == 'refs/heads/main' && github.event_name == 'push') }}
-    runs-on: macos-26
+    # Apple wants App Store builds made with the newest SDK, so this job runs on the Xcode 27 image.
+    runs-on: xcode-27
     timeout-minutes: 45
     defaults:
       run:
