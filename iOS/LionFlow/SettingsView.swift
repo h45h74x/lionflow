@@ -417,6 +417,15 @@ struct SettingsView: View {
             }
             LinkRow(title: "Send feedback", subtitle: "Ideas, problems or bugs, straight to the developer", icon: "envelope.fill", last: true) { sheet = .feedback }
         }
+        if updates.fromApple {
+            // App Store and TestFlight: no payment links (App Review guideline 3.1.1), just the project page.
+            GroupCard {
+                LinkRow(title: "LionFlow on GitHub", subtitle: "Open source: the code, what's new and where to report problems",
+                        icon: "chevron.left.forwardslash.chevron.right", last: true) {
+                    platform.openUrl("https://github.com/thocubeat/lionflow")
+                }
+            }
+        } else {
         SectionTitle("Support LionFlow")
         GroupCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -425,6 +434,7 @@ struct SettingsView: View {
                 PrimaryButton("Buy me a coffee on Ko-fi") { platform.openUrl("https://ko-fi.com/thocubeat") }
             }
             .padding(16)
+        }
         }
     }
 
