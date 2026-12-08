@@ -1,0 +1,43 @@
+# Checks that the App Store Connect key in the repository's secrets works, without building anything.
+# Run it by hand from the Actions tab. It prints only HTTP answers, never the key.
+name: Check the App Store Connect key
+
+on: workflow_dispatch
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask App Store Connect
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+          KID: ${{ secrets.ASC_KEY_ID }}
+          ISS: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          pip install -q pyjwt cryptography
+          python3 - <<'PY'
+          import os, time, jwt, urllib.request, urllib.error, json
+          p8 = os.environ["P8"].strip()
+          kid = os.environ["KID"].strip(); iss = os.environ["ISS"].strip()
+          print("key id length", len(kid), "| issuer id length", len(iss))
+          print("key starts with BEGIN PRIVATE KEY:", p8.startswith("-----BEGIN PRIVATE KEY-----"), "| ends with END:", p8.endswith("-----END PRIVATE KEY-----"), "| lines:", len(p8.splitlines()))
+          if kid != os.environ["KID"] or iss != os.environ["ISS"]: print("note: a secret had spaces or line breaks around it")
+          def ask(claims, label):
+              now = int(time.time())
+              tok = jwt.encode({**claims, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}, p8, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+              for path in ["/v1/apps?limit=5", "/v1/certificates?limit=5", "/v1/bundleIds?limit=10"]:
+                  req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, headers={"Authorization": "Bearer " + tok})
+                  try:
+                      with urllib.request.urlopen(req) as r:
+                          d = json.load(r)
+                          names = [x.get("attributes", {}).get("bundleId") or x.get("attributes", {}).get("identifier") or x.get("attributes", {}).get("name") or x.get("attributes", {}).get("certificateType") for x in d.get("data", [])]
+                          print(label, path, r.status, names)
+                  except urllib.error.HTTPError as e:
+                      body = e.read().decode()[:300]
+                      print(label, path, e.code, body)
+          try:
+              ask({"iss": iss}, "team key:")
+              ask({"sub": "user"}, "individual key:")
+          except Exception as e:
+              print("could not use the key:", type(e).__name__, e)
+          PY
