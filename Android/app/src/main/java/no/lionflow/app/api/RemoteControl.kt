@@ -281,6 +281,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private val stopping: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private suspend fun send(service: String, params: JSONObject, tracker: Tracker, retried: Boolean = false): CommandResult = lock.withLock {
+        if (no.lionflow.app.bluetooth.CarSources.selected() != null) return@withLock CommandResult.Failed("Not available for a Bluetooth car") // HOOK: a Bluetooth car never touches the server
         try {
             if (client?.isConnected != true || retried) tracker.onProgress("Connecting…")
             ensureToken(force = retried)
