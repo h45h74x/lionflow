@@ -32,7 +32,7 @@ struct ServiceView: View {
                     Spacer(minLength: 0)
                 }
             }
-            ServiceTimeline()
+            ServiceTimeline(onEdit: { editing = PickedEntry(entry: $0) })
             SecondaryButton("Find a workshop") {
                 platform.openUrl("https://www.google.com/maps/search/" + Brands.current.workshopQuery)
             }
@@ -102,6 +102,12 @@ struct ServiceView: View {
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
                     .tap { editing = PickedEntry(entry: e) }
+                }
+                if !ui.serviceHistory.isEmpty {
+                    LfDivider()
+                    T("Tap an entry to change or delete it.").font(LfType.tiny).foregroundColor(c.muted)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
                 }
             }
         }
@@ -193,6 +199,7 @@ private struct ServiceTimeline: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
     @State private var editInterval = false
+    var onEdit: (ServiceEntry) -> Void = { _ in }
 
     private func inText(_ days: Double) -> String {
         let m = JSONValue.javaInt(days / 30.4)
@@ -245,7 +252,10 @@ private struct ServiceTimeline: View {
                         T("Done " + TimeFmt.format(last.dateMillis, "d MMM yyyy")).font(LfType.small).foregroundColor(c.okText)
                         Plain(last.title).font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                         if !last.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Plain(last.note).font(LfType.small).foregroundColor(c.muted) }
+                        T("Change").font(.system(size: 13, weight: .semibold)).foregroundColor(c.accentInk)
                     }
+                    .contentShape(Rectangle())
+                    .tap { onEdit(last) }
                 }
             }
         }

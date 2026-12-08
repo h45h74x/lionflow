@@ -468,7 +468,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
 
         // Timeline: next service (top), today, last logged service (bottom)
         LaunchedEffect(Unit) { if (ui.trips.isEmpty() && !ui.tripsLoading) vm.loadTrips() }
-        ServiceTimeline(vm, ui, s)
+        ServiceTimeline(vm, ui, s) { editing = it }
         SecondaryButton("Find a workshop", Modifier.fillMaxWidth()) {
             platform.openUrl("https://www.google.com/maps/search/" + no.lionflow.app.model.Brands.current.workshopQuery)
         }
@@ -506,6 +506,10 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
                     }
                     Text(fmt.format(Date(e.dateMillis)), style = Type.small, color = c.muted)
                 }
+            }
+            if (ui.serviceHistory.isNotEmpty()) {
+                Divider()
+                Text("Tap an entry to change or delete it.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
             }
         }
     }
@@ -564,7 +568,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
 
 /** Next service, today and the last logged service as a vertical timeline (like the MyPeugeot app). */
 @Composable
-private fun ServiceTimeline(vm: AppViewModel, ui: UiState, s: AppSettings) {
+private fun ServiceTimeline(vm: AppViewModel, ui: UiState, s: AppSettings, onEdit: (ServiceEntry) -> Unit) {
     val c = LocalLf.current
     var editInterval by remember { mutableStateOf(false) }
     // Peugeot doesn't send the interval; default 12 500 km / 1 year (as in the MyPeugeot plan).
@@ -635,9 +639,12 @@ private fun ServiceTimeline(vm: AppViewModel, ui: UiState, s: AppSettings) {
         }
         // Last logged service
         if (last != null) TimelineRow(icon = LfIcons.Check, dotColor = c.okText, big = true, lineBelow = false) {
-            Text("Done " + SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale).format(Date(last.dateMillis)), style = Type.small, color = c.okText)
-            Text(last.title, style = Type.stat.copy(fontSize = 20.sp), color = c.text)
-            if (last.note.isNotBlank()) Text(last.note, style = Type.small, color = c.muted)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onEdit(last) }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Done " + SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale).format(Date(last.dateMillis)), style = Type.small, color = c.okText)
+                Text(last.title, style = Type.stat.copy(fontSize = 20.sp), color = c.text)
+                if (last.note.isNotBlank()) Text(last.note, style = Type.small, color = c.muted)
+                Text("Change", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
+            }
         }
     }
     if (editInterval) IntervalDialog(intKm, intMonths, onDismiss = { editInterval = false }) { km, months ->
