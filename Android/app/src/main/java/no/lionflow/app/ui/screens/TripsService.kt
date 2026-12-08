@@ -449,6 +449,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
     val st = ui.status
     val platform = LocalPlatform.current
     var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ServiceEntry?>(null) }
     var toDelete by remember { mutableStateOf<ServiceEntry?>(null) }
 
     ScreenColumn(wide) {
@@ -497,7 +498,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
             val fmt = SimpleDateFormat("MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
             ui.serviceHistory.forEachIndexed { i, e ->
                 Divider()
-                Row(Modifier.fillMaxWidth().clickable { toDelete = e }.padding(horizontal = 18.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { editing = e }.padding(horizontal = 18.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.padding(top = 5.dp).size(10.dp).clip(CircleShape).background(if (i < 2) c.blueInk else c.bar))
                     Column(Modifier.weight(1f)) {
                         Text(e.title, style = Type.label, color = c.text)
@@ -509,25 +510,45 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
         }
     }
 
-    if (adding) {
-        var title by remember { mutableStateOf("") }
-        var note by remember { mutableStateOf("") }
+    if (adding || editing != null) {
+        val old = editing
+        var title by remember(old) { mutableStateOf(old?.title ?: "") }
+        var note by remember(old) { mutableStateOf(old?.note ?: "") }
+        var date by remember(old) { mutableStateOf(old?.dateMillis ?: System.currentTimeMillis()) }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val close = { adding = false; editing = null }
         val colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
             focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
         )
         AlertDialog(
-            onDismissRequest = { adding = false },
+            onDismissRequest = close,
             containerColor = c.card,
-            title = { Text("Add to history", color = c.text) },
+            title = { Text(if (old == null) "Add to history" else "Edit entry", color = c.text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(title, { title = it }, label = { Text("What was done") }, singleLine = true, colors = colors)
                     OutlinedTextField(note, { note = it }, label = { Text("Workshop, km, notes") }, colors = colors)
+                    val dayFmt = SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
+                    SecondaryButton("Date: ${dayFmt.format(Date(date))}", Modifier.fillMaxWidth()) {
+                        val cal = java.util.Calendar.getInstance().apply { timeInMillis = date }
+                        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                            date = java.util.Calendar.getInstance().apply { set(y, m, d, 12, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+                        }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                    }
+                    if (old != null) TextButton(onClick = { toDelete = old; close() }) { Text("Delete entry", color = c.danger) }
                 }
             },
-            confirmButton = { TextButton(onClick = { if (title.isNotBlank()) vm.addServiceEntry(title.trim(), note.trim()); adding = false }) { Text("Save", color = c.accentInk) } },
-            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel", color = c.muted) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (title.isNotBlank()) {
+                        if (old == null) vm.addServiceEntry(title.trim(), note.trim(), date)
+                        else vm.updateServiceEntry(old, ServiceEntry(title.trim(), note.trim(), date))
+                    }
+                    close()
+                }) { Text("Save", color = c.accentInk) }
+            },
+            dismissButton = { TextButton(onClick = close) { Text("Cancel", color = c.muted) } },
         )
     }
     toDelete?.let { e ->

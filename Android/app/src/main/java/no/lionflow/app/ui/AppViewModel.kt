@@ -1370,8 +1370,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             .sortedByDescending { it.dateMillis }
     } catch (_: Exception) { emptyList() }
 
-    fun addServiceEntry(title: String, note: String) {
-        val list = loadHistory() + ServiceEntry(title, note, System.currentTimeMillis())
+    fun addServiceEntry(title: String, note: String, dateMillis: Long = System.currentTimeMillis()) {
+        saveHistory(loadHistory() + ServiceEntry(title, note, dateMillis))
+    }
+
+    /** Changes an entry the user logged: what was done, the note and the date. */
+    fun updateServiceEntry(old: ServiceEntry, new: ServiceEntry) {
+        val list = loadHistory().toMutableList()
+        val i = list.indexOf(old)
+        if (i < 0) return
+        list[i] = new
+        saveHistory(list)
+    }
+
+    private fun saveHistory(list: List<ServiceEntry>) {
         settings.serviceHistoryJson = JSONArray(list.map { JSONObject().put("title", it.title).put("note", it.note).put("date", it.dateMillis) }).toString()
         _ui.update { it.copy(serviceHistory = loadHistory()) }
     }

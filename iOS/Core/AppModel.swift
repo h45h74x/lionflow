@@ -1578,8 +1578,16 @@ final class AppModel: ObservableObject {
         ui.serviceHistory = loadHistory()
     }
 
-    func addServiceEntry(_ title: String, _ note: String) {
-        saveHistory(loadHistory() + [ServiceEntry(title: title, note: note, dateMillis: nowMillis())])
+    func addServiceEntry(_ title: String, _ note: String, dateMillis: Int64? = nil) {
+        saveHistory(loadHistory() + [ServiceEntry(title: title, note: note, dateMillis: dateMillis ?? nowMillis())])
+    }
+
+    /** Changes an entry the user logged: what was done, the note and the date. */
+    func updateServiceEntry(_ old: ServiceEntry, _ new: ServiceEntry) {
+        var list = loadHistory()
+        guard let i = list.firstIndex(of: old) else { return }
+        list[i] = new
+        saveHistory(list)
     }
 
     func deleteServiceEntry(_ e: ServiceEntry) {
