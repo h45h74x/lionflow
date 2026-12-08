@@ -26,7 +26,7 @@ Status, battery, range, trips and service data come with your brand account. Cha
 - **Everything the car reports:** all values in plain words, every single value under the carmaker's own name, and the raw data. Warnings from the car, where it is parked and which way it faces (with the walk to it in Google Maps), and notes when it is being driven, when privacy mode is on or when fog lights are left on.
 - **Fuel cars and hybrids:** fuel cost per trip and per month, monthly totals, fill-ups read from the fuel gauge, records, and the average since new.
 - **Stays signed in:** the carmaker hands out a new sign-in token at every renewal and the old one stops working. LionFlow writes the new one to encrypted storage before it does anything else, and never runs two renewals at once.
-- **Your language:** English, French, German, Spanish, Norwegian, Dutch, Finnish or Danish (Settings → Appearance → Language), or follow the phone.
+- **Your language:** English, French, German, Spanish, Norwegian, Dutch, Finnish, Danish, Portuguese or Polish (Settings → Appearance → Language), or follow the phone.
 - **Several cars:** switch between the cars on your MyPeugeot account, including petrol and diesel ones (fuel level and range).
 - **Private and secure:** no ads, no analytics, no tracking. Sign-in tokens are encrypted on the phone, and remote actions can require your fingerprint. All the code is public, so anyone can check what it does.
 

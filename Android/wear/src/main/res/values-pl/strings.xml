@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LionFlow</string>
+    <string name="battery">Akumulator</string>
+    <string name="fuel">Paliwo</string>
+    <string name="range">Zasięg</string>
+    <string name="today">Dzisiaj</string>
+    <string name="yesterday">Wczoraj</string>
+    <string name="unlock">Odblokuj</string>
+    <string name="lock">Zablokuj</string>
+    <string name="flash">Mignij</string>
+    <string name="preheat">Ogrzej</string>
+    <string name="find_car">Samochód stoi</string>
+    <string name="refresh">Odśwież</string>
+    <string name="loading">Pobieranie statusu samochodu…</string>
+    <string name="no_phone">Otwórz LionFlow na telefonie. Zegarek pobiera dane stamtąd.</string>
+    <string name="confirm_unlock">Odblokować samochód?</string>
+    <string name="confirm_lock">Zablokować samochód?</string>
+    <string name="confirm_flash">Mignąć światłami?</string>
+    <string name="confirm_preheat">Włączyć ogrzewanie wstępne?</string>
+    <string name="yes">Tak</string>
+    <string name="no">Nie</string>
+    <string name="sending">Wysyłanie do samochodu…</string>
+    <string name="updated" formatted="false">Odświeżono %s</string>
+    <string name="switch_car">Zmień samochód</string>
+    <string name="garage_door">Brama garażowa</string>
+    <string name="open_close">Otwórz / zamknij</string>
+    <string name="open">Otwórz</string>
+    <string name="close">Zamknij</string>
+    <string name="cancel">Anuluj</string>
+</resources>

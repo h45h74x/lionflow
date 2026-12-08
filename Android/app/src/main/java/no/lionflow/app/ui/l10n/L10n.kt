@@ -24,8 +24,10 @@ object L10n {
         "nl" to "Nederlands",
         "fi" to "Suomi",
         "da" to "Dansk",
+        "pt" to "Português",
+        "pl" to "Polski",
     )
-    private val COLUMNS = listOf("fr", "de", "es", "nb", "nl", "fi", "da")
+    private val COLUMNS = listOf("fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl")
 
     /** The language in use right now (never "system"). Compose re-draws when it changes. */
     var lang by mutableStateOf("en")
