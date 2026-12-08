@@ -717,7 +717,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(refreshing = true) }
             val profile = api.profile
             try {
-                val cached = _ui.value.vehicle ?: api.currentVehicle() ?: throw IllegalStateException("No car on this account")
+                val cached = _ui.value.vehicle ?: api.currentVehicle() ?: run { _ui.update { it.copy(refreshing = false) }; return@launch }
                 val v = refreshVehicleBranding(cached, profile)
                 if (profile != api.profile || _ui.value.vehicle?.let { it.vin != v.vin } == true) return@launch
                 var missing = false
