@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import no.lionflow.app.route.RouteService
 import no.lionflow.app.ui.AppViewModel
@@ -62,7 +61,6 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) } // bumps after the permission answer, to list the devices
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val devices = remember(tick) { pairedDevices(ctx) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var myp by remember { mutableStateOf<List<MypVehicle>?>(null) }
     val pickMyp = rememberMypPicker { vehicles, _ ->
         myp = vehicles
@@ -106,7 +104,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
             PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) {
                 vm.addBluetoothCar(ready)
-                myp?.let { m -> CarSources.store().get(ready.vin.uppercase())?.let { scope.launch { importInto(ctx, it, m, vm) } } }
+                myp?.let { m -> CarSources.store().get(ready.vin.uppercase())?.let { importAsync(ctx, it, m, vm) } }
                 onDone()
             }
         }
