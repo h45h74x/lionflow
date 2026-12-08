@@ -2,7 +2,9 @@
 
 ![Downloads](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/thocubeat/lionflow/stats/downloads.json) ![Active users (last 24h)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/thocubeat/lionflow/stats/devices.json)
 
-**[⬇ Download the latest version (APK)](https://github.com/thocubeat/lionflow/releases/latest/download/LionFlow.apk)** · [All releases](https://github.com/thocubeat/lionflow/releases) · [iPhone and iPad (preview)](#iphone-ipad-and-apple-watch-preview)
+**[⬇ Android: download the latest version (APK)](https://github.com/thocubeat/lionflow/releases/latest/download/LionFlow.apk)** · [All releases](https://github.com/thocubeat/lionflow/releases)
+
+**[ iPhone, iPad and Apple Watch: install with TestFlight](https://testflight.apple.com/join/Bqx4RD2t)** · open the link on your iPhone, install Apple's free TestFlight app, and tap Install. Widget and watch app included, updates come by themselves. [More about the iPhone version](#iphone-ipad-and-apple-watch-preview)
 
 ## What is LionFlow?
 
@@ -113,13 +115,17 @@ LionFlow is also being built for iPhone and iPad (iOS and iPadOS 15 or newer, so
 - most of that walk-through again on iOS 16, the oldest system the simulator can still get, as an iPhone 8, and the main screens as an iPad from 2017 ([pictures](https://github.com/thocubeat/lionflow/tree/ios-previews-old-ios16-macos-26)). iOS 15 itself is no longer offered for the simulator, so nothing has been run on it;
 - the carmaker's servers accept the kind of encrypted connection iOS insists on.
 
-**What it has:** sign-in on the brand's own page, status, the Home screen you arrange yourself, charging with the charging log, places and prices, pre-heating and its schedules, trips with fuel and hybrid statistics, tags and CSV export/import, service, the charger map (Apple Maps), car data, several cars and accounts, remote control (lock, lights, horn, pre-heating, charging) confirmed with Face ID, Touch ID or your security code, the demo mode, all eight languages, iPad layouts, and a home-screen widget in three sizes (it shows what the app last read; iOS lets the app read the car in the background now and then, often about once an hour, and the widget's ↻ opens the app and reads it right away).
+**What it has:** sign-in on the brand's own page, status, the Home screen you arrange yourself, charging with the charging log, places and prices, pre-heating and its schedules, trips with fuel and hybrid statistics, tags and CSV export/import, service, the charger map (Apple Maps), car data, several cars and accounts, remote control (lock, lights, horn, pre-heating, charging) confirmed with Face ID, Touch ID or your security code, the demo mode, all ten languages, iPad layouts, and a home-screen widget in three sizes (it shows what the app last read; iOS lets the app read the car in the background now and then, often about once an hour, and the widget's ↻ opens the app and reads it right away).
 
 **What it doesn't have (yet):** CarPlay (Apple has to approve each app for it), drive recording over Bluetooth, the in-app updater, and everything the Android app does on its own while it is closed: notifications, LionFlow's own charge limit, charging times and the smart pre-heating schedule. iOS gives an app that is not open very little time to work. The car's own daily charge limit, start/stop charging and the pre-heating schedules stored in the car all work.
 
+### Install with TestFlight (easiest)
+
+**[Join the LionFlow beta on TestFlight](https://testflight.apple.com/join/Bqx4RD2t)**. Open the link on your iPhone or iPad, install Apple's free [TestFlight](https://apps.apple.com/app/testflight/id899247664) app when it asks, and tap **Install**. No computer and no renewing every 7 days: TestFlight installs new versions as they come out. The home-screen widget and the Apple Watch app are included (the watch app installs itself on a paired watch). Feedback and screenshots can be sent straight from TestFlight.
+
 ### Install on iPhone or iPad (outside the App Store)
 
-LionFlow isn't in the App Store. You install it with a free tool that signs the app with your own Apple ID, which Apple allows for personal use. A normal, free Apple ID is enough, with Apple's limits for those:
+Would you rather build or sign it yourself? You install it with a free tool that signs the app with your own Apple ID, which Apple allows for personal use. A normal, free Apple ID is enough, with Apple's limits for those:
 
 - Apple's signature on the app lasts **7 days**. Then it has to be renewed ("refreshed"), or the app won't open. Your sign-in and data stay either way. The tools below can do this by themselves (see *Keep it working by itself*).
 - at most **3** apps installed this way at a time (SideStore itself is one of them).
