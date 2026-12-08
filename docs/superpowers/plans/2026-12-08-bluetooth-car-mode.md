@@ -53,7 +53,7 @@ Known prototype limits: no keep-alive (the sign-in can go stale, the car then lo
 Failure modes the spec implies; the test that pins each is in the task named.
 
 1. An account with no online car and no Bluetooth car, opened twice: the second `refresh()` makes no request and shows no toast (Task 2, 3). After a new sign-in, the car list is fetched again (Task 2).
-2. The same VIN in the server list and in `BtCarStore`: one car, connection setting wins (Task 7).
+2. The same VIN in the server list and in `BtCarStore`: one car, it stays the server `Vehicle`; Bluetooth-ness comes from `CarSources.forVin` (Task 7).
 3. Sign out while a Bluetooth car is selected: the car is locked, not shown, and `pick()` falls back to a visible car without error (Task 7, 9; the locked row is Task 18b).
 4. `loadUserInfo()` fails at sign-in, so there is no customer ID: Bluetooth cars stay locked with the reason shown, nothing is deleted (Task 4, 15b).
 5. `KeepAlive` with two accounts where one refresh token is already dead: the other account is still renewed, no car data is deleted, the dead one just locks (Task 11).
@@ -235,7 +235,7 @@ object CarSources {
 ```kotlin
 object BtVehicles {
     fun toVehicle(car: BtCar): Vehicle                       // id = "bt:<vin>", motorization = car.energy.motorization, brand = car.brand, pictureUrl = null, maintenanceHref = null, modelLabel = car.name
-    fun merge(server: List<Vehicle>, bluetooth: List<BtCar>): List<Vehicle>   // server cars whose VIN is Bluetooth are replaced by toVehicle (same VIN = one car, Bluetooth setting wins); extra Bluetooth cars appended
+    fun merge(server: List<Vehicle>, bluetooth: List<BtCar>): List<Vehicle>   // server cars are kept unchanged (same VIN = one car, stays the server Vehicle); Bluetooth-only cars are appended
     fun excludeBluetooth(server: List<Vehicle>, isBluetooth: (String) -> Boolean): List<Vehicle>
     fun pick(list: List<Vehicle>, selectedVin: String?, isBluetooth: (String) -> Boolean): Vehicle?   // null if selectedVin is Bluetooth; else the old rule: matching VIN, else first
 }
@@ -281,10 +281,10 @@ No lock/command helpers: there are no commands for a Bluetooth car, and the `Cap
 - Test: covered by `BtVehiclesTest` (Task 7); compile check here
 
 **Interfaces:**
-- Consumes: `BtVehicles.excludeBluetooth`, `BtVehicles.pick`, `CarSources.forVin`, `CarSources.selected()` (Task 6, which returns an empty store and `null` before init).
+- Consumes: `BtVehicles.pick`, `CarSources.forVin`, `CarSources.selected()` (Task 6, which returns an empty store and `null` before init).
 - Produces: nothing new. There is no `renewProfile` here: it belongs to the deferred Task 11, to be designed with the token lock there.
 
-- [ ] **Step 1:** `cachedVehiclesOf(profile)`: wrap the result with `BtVehicles.excludeBluetooth(list) { CarSources.forVin(it) != null }`. `pick(list)`: `= BtVehicles.pick(list, selectedVin) { CarSources.forVin(it) != null }`. The predicate is `forVin(...) != null` (visible Bluetooth car), not `store.isBluetooth`: a locked car, or another account's car with the same VIN, then behaves like an online car and `pick()` falls back to the first car (Review Focus 3).
+- [ ] **Step 1:** `cachedVehiclesOf`/`cachedVehicles` stay unchanged (the server entry of a same-VIN car must survive for the merge). `pick(list)`: `= BtVehicles.pick(list, selectedVin) { CarSources.forVin(it) != null }`. The predicate is `forVin(...) != null` (visible Bluetooth car), not `store.isBluetooth`: a locked car, or another account's car with the same VIN, then behaves like an online car and `pick()` falls back to the first car (Review Focus 3).
 - [ ] **Step 2:** `currentVehicle()`: first line `if (CarSources.selected() != null) return null` (HOOK comment), so a selected Bluetooth car never causes a car-list fetch for any caller (workers, watch, Android Auto, `StatusWorker`); the Task 2 line stays after it. This guard is what keeps the Global Constraint "no server call".
 - [ ] **Step 3: Run** `$GRADLE :app:assembleDebug :wear:assembleDebug` and `$GRADLE :app:testDebugUnitTest --tests 'no.lionflow.app.*'`. Expected: PASS (existing tests unchanged; `CarRealScreensTest` never runs `BtWiring`, so these hooks must be no-ops before `CarSources.init`).
 - [ ] **Step 4: Commit.**
