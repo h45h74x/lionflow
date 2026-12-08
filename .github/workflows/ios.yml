@@ -268,7 +268,9 @@ jobs:
           printf '%s\n' "$P8" > "$RUNNER_TEMP/asc/key.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/key.p8" >> "$GITHUB_ENV"
 
-      - name: Archive, signed
+      # The archive is only signed ad hoc (with its entitlements, the App Group among them). The export below signs it
+      # for the App Store with the team's distribution certificate, which Apple keeps in the cloud.
+      - name: Archive
         if: ${{ env.HAS_KEY == 'true' }}
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -277,9 +279,8 @@ jobs:
           set -o pipefail
           xcodebuild -project LionFlow.xcodeproj -scheme LionFlow -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/LionFlow.xcarchive" -derivedDataPath build \
-            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic LF_BUNDLE_ID="$BUNDLE_ID" LF_APP_GROUP="$APP_GROUP" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            PROVISIONING_PROFILE_SPECIFIER= LF_BUNDLE_ID="$BUNDLE_ID" LF_APP_GROUP="$APP_GROUP" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MARKETING_VERSION="$IOS_VERSION" \
             archive 2>&1 | tee archive.log | grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)|\*\* " || true
           grep -q "ARCHIVE SUCCEEDED" archive.log || { grep -iE "error|provision|certificate|sign" archive.log | sort -u | head -80; exit 1; }
@@ -299,6 +300,7 @@ jobs:
             <key>destination</key><string>upload</string>
             <key>teamID</key><string>${TEAM_ID}</string>
             <key>signingStyle</key><string>automatic</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
             <key>uploadSymbols</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
           </dict></plist>
