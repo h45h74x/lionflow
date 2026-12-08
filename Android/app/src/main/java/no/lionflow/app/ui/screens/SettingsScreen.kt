@@ -189,7 +189,13 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             }
             if (showChargingSettings) {
                 Divider()
-                LinkRow("Battery size", if (s.batteryKwh > 0) "${s.batteryKwh.toInt()} kWh usable · used to work out charging kW" else "Automatic (from the car) · used to work out charging kW and energy", LfIcons.Bolt, last = true) { editBattery = true }
+                // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
+                val reported = ui.status?.capacityKwh?.takeIf { ui.status?.energyType == "Electric" && it in 10.0..42.0 }
+                LinkRow("Battery size", when {
+                    s.batteryKwh > 0 -> "${s.batteryKwh.toInt()} kWh usable · used to work out charging kW"
+                    reported != null -> no.lionflow.app.ui.l10n.L10n.tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replace("{0}", "%.1f".format(no.lionflow.app.ui.l10n.L10n.locale, reported))
+                    else -> "Automatic (from the car) · used to work out charging kW and energy"
+                }, LfIcons.Bolt, last = true) { editBattery = true }
             }
         }
 
@@ -271,35 +277,6 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             }
         }
 
-        SectionTitle("App updates")
-        GroupCard {
-            LinkRow("What's new", "Everything added and fixed, version by version", LfIcons.Bolt) { vm.loadReleases(); showChanges = true }
-            LinkRow("Send feedback", "Ideas, problems or bugs, straight to the developer", LfIcons.Mail, last = true) { showFeedback = true }
-        }
-        if (showChanges) androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showChanges = false }, containerColor = c.card,
-            title = { Text("What's new", color = c.text) },
-            text = {
-                if (vm.releases.isEmpty()) Text("Loading…", style = Type.small, color = c.muted)
-                else ChangeList(vm.releases, Modifier.heightIn(max = 480.dp))
-            },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { showChanges = false }) { Text("Close", color = c.muted) } },
-        )
-        if (vm.fromPlay) {
-            GroupCard {
-                LinkRow("Updates come from Google Play", "You have ${BuildConfig.VERSION_NAME}. Installed from Play, so Android Auto trusts it", LfIcons.Download) { }
-            }
-        } else {
-            GroupCard {
-                LinkRow(
-                    if (ui.update != null) "Install ${ui.update?.tag}" else "Check for updates",
-                    ui.updateStatus ?: "You have ${BuildConfig.VERSION_NAME}",
-                    LfIcons.Download,
-                ) { if (ui.update != null) { if (ui.needsInstallPermission) platform.openInstallPermission() else vm.installUpdate() } else vm.checkForUpdate(force = true) }
-                ToggleRow("Check for updates when the app opens", "Shows a popup when a new version is ready. Only versions signed with LionFlow's key are installed", s.autoUpdate, showDivider = false) { v -> set { it.copy(autoUpdate = v) } }
-            }
-        }
-
         SectionTitle("Integrations")
         GroupCard {
             val garageCfg by no.lionflow.app.door.GarageDoor.config.collectAsState()
@@ -347,6 +324,35 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 },
                 confirmButton = { TextButton(onClick = { pickLanguage = false }) { Text("Close", color = c.muted) } },
             )
+        }
+
+        SectionTitle("App updates")
+        GroupCard {
+            LinkRow("What's new", "Everything added and fixed, version by version", LfIcons.Bolt) { vm.loadReleases(); showChanges = true }
+            LinkRow("Send feedback", "Ideas, problems or bugs, straight to the developer", LfIcons.Mail, last = true) { showFeedback = true }
+        }
+        if (showChanges) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showChanges = false }, containerColor = c.card,
+            title = { Text("What's new", color = c.text) },
+            text = {
+                if (vm.releases.isEmpty()) Text("Loading…", style = Type.small, color = c.muted)
+                else ChangeList(vm.releases, Modifier.heightIn(max = 480.dp))
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showChanges = false }) { Text("Close", color = c.muted) } },
+        )
+        if (vm.fromPlay) {
+            GroupCard {
+                LinkRow("Updates come from Google Play", "You have ${BuildConfig.VERSION_NAME}. Installed from Play, so Android Auto trusts it", LfIcons.Download) { }
+            }
+        } else {
+            GroupCard {
+                LinkRow(
+                    if (ui.update != null) "Install ${ui.update?.tag}" else "Check for updates",
+                    ui.updateStatus ?: "You have ${BuildConfig.VERSION_NAME}",
+                    LfIcons.Download,
+                ) { if (ui.update != null) { if (ui.needsInstallPermission) platform.openInstallPermission() else vm.installUpdate() } else vm.checkForUpdate(force = true) }
+                ToggleRow("Check for updates when the app opens", "Shows a popup when a new version is ready. Only versions signed with LionFlow's key are installed", s.autoUpdate, showDivider = false) { v -> set { it.copy(autoUpdate = v) } }
+            }
         }
 
         SectionTitle("Support LionFlow")

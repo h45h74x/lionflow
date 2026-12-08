@@ -58,6 +58,8 @@ data class AppSettings(
     val chargeForce: Boolean = false,
     /** Only charge between two times (minutes after midnight). */
     val chargeWindowOn: Boolean = false,
+    /** Start charging whenever the car is plugged in and waits for its own scheduled start. */
+    val chargeRightAway: Boolean = false,
     val chargeWindowFrom: Int = 22 * 60,
     val chargeWindowTo: Int = 6 * 60,
     val oilChangeMillis: Long = 0L,     // when the engine oil was last changed (plug-in hybrids): counts engine km since
@@ -136,6 +138,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         chargeLimitPct = p.getInt("chargeLimitPct", 80),
         chargeForce = p.getBoolean("chargeForce", false),
         chargeWindowOn = p.getBoolean("chargeWindowOn", false),
+        chargeRightAway = p.getBoolean("chargeRightAway", false),
         chargeWindowFrom = p.getInt("chargeWindowFrom", 22 * 60),
         chargeWindowTo = p.getInt("chargeWindowTo", 6 * 60),
         routeTracking = p.getBoolean("routeTracking", false),
@@ -210,6 +213,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putInt("chargeLimitPct", s.chargeLimitPct)
             .putBoolean("chargeForce", s.chargeForce)
             .putBoolean("chargeWindowOn", s.chargeWindowOn)
+            .putBoolean("chargeRightAway", s.chargeRightAway)
             .putInt("chargeWindowFrom", s.chargeWindowFrom)
             .putInt("chargeWindowTo", s.chargeWindowTo)
             .putBoolean("routeTracking", s.routeTracking)

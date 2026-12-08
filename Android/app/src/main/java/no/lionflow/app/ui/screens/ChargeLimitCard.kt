@@ -120,6 +120,17 @@ fun ChargeLimitCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         // 3) Only charge between two times
         Divider()
         ChargeWindowSection(vm, s, st)
+        // 4) Always charge right away (not together with the charging times)
+        if (!s.chargeWindowOn) {
+            Divider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Always charge right away", style = Type.body.copy(fontWeight = FontWeight.SemiBold), color = if (s.chargeRightAway) c.text else c.muted)
+                    Text("If the car turns its own scheduled start back on and waits when you plug in, LionFlow starts charging. Once each time you plug in, and not after you stop charging yourself.", style = Type.tiny, color = c.muted)
+                }
+                Toggle(s.chargeRightAway, "Always charge right away") { on -> vm.settings.update { it.copy(chargeRightAway = on) } }
+            }
+        }
     }
 }
 

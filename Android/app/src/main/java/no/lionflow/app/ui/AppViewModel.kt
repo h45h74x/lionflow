@@ -746,6 +746,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!missing) loadAlerts(selected)
                 if (Caps.battery(st) && !st.preconditioningOn && no.lionflow.app.work.ChargeLimit.due(getApplication(), st)) viewModelScope.launch {
                     no.lionflow.app.work.ChargeLimit.check(getApplication(), st)?.let { toast(it); kotlinx.coroutines.delay(4000); refresh() }
+                } else if (Caps.battery(st) && !st.preconditioningOn && settings.value.chargeRightAway && _ui.value.commandInProgress == null) viewModelScope.launch {
+                    no.lionflow.app.work.ChargeRightAway.check(getApplication(), st)?.let { toast(it); kotlinx.coroutines.delay(6000); refresh() }
                 }
             } catch (e: CancellationException) {
                 throw e

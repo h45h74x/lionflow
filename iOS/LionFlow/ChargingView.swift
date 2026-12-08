@@ -102,6 +102,11 @@ struct ChargingView: View {
                         },
                         onCancel: { pickStart = false })
                 }
+            if model.remoteReady {
+                ToggleRow(title: "Always charge right away",
+                          subtitle: "If the car turns its own scheduled start back on and waits when you plug in, LionFlow starts charging when you open the app. Once each time you plug in, and not after you stop charging yourself.",
+                          on: s.chargeRightAway) { v in model.update { $0.chargeRightAway = v } }
+            }
             LfDivider()
             DetailRow(label: "Battery health", value: health, translate: false)
             EstimatedHealth(compact: false)

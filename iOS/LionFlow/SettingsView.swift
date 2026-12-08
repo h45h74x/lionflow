@@ -319,8 +319,12 @@ struct SettingsView: View {
             }
             if Caps.battery(model.ui.status) {
                 LfDivider()
+                // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
+                let st = model.ui.status
+                let reported = st?.energyType == "Electric" ? st?.capacityKwh.flatMap { (10...42).contains($0) ? $0 : nil } : nil
                 LinkRow(title: "Battery size", subtitle: s.batteryKwh > 0 ? "\(JSONValue.javaInt(s.batteryKwh)) kWh usable · used to work out charging kW"
-                    : "Automatic (from the car) · used to work out charging kW and energy", icon: LfIcons.bolt, last: true) { sheet = .battery }
+                    : reported.map { tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replacingOccurrences(of: "{0}", with: String(format: "%.1f", $0)) }
+                    ?? "Automatic (from the car) · used to work out charging kW and energy", icon: LfIcons.bolt, last: true) { sheet = .battery }
             }
         }
     }
@@ -397,6 +401,11 @@ struct SettingsView: View {
 
     @ViewBuilder private var about: some View {
         let s = model.prefs
+        SectionTitle("Appearance")
+        GroupCard {
+            LinkRow(title: "Language", subtitle: s.language == "system" ? tr("System default") : (L10n.options.first { $0.0 == s.language }?.1 ?? tr("System default")),
+                    icon: "globe", last: true, translateSubtitle: false) { sheet = .language }
+        }
         SectionTitle("App")
         GroupCard {
             newVersions
@@ -407,11 +416,6 @@ struct SettingsView: View {
                 }
             }
             LinkRow(title: "Send feedback", subtitle: "Ideas, problems or bugs, straight to the developer", icon: "envelope.fill", last: true) { sheet = .feedback }
-        }
-        SectionTitle("Appearance")
-        GroupCard {
-            LinkRow(title: "Language", subtitle: s.language == "system" ? tr("System default") : (L10n.options.first { $0.0 == s.language }?.1 ?? tr("System default")),
-                    icon: "globe", last: true, translateSubtitle: false) { sheet = .language }
         }
         SectionTitle("Support LionFlow")
         GroupCard {

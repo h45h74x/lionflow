@@ -55,7 +55,8 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 if (ChargeLimit.restoreWhenUnplugged(app, st)) return@run
                 ChargeLimit.force(app, st)?.let { msg -> if (msg.isNotBlank()) notify(7, "Charge limit", msg); return@run }
                 ChargeLimit.recheck(app, st)?.let { msg -> notify(7, "Charge limit", msg); return@run }
-                ChargeWindow.check(app, st)?.let { msg -> notify(8, "Charging times", msg) }
+                ChargeWindow.check(app, st)?.let { msg -> notify(8, "Charging times", msg); return@run }
+                ChargeRightAway.check(app, st)?.let { msg -> notify(8, "Charging", msg) }
             }
             if (st.energyType != "Fuel") ChargeWindow.schedule(app)
             if (st.isCharging) {

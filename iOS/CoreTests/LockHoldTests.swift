@@ -84,6 +84,19 @@ final class LockHoldTests: XCTestCase {
         XCTAssertEqual(WatchText.table["pl"]?["Lock"], "Zablokuj")
     }
 
+    func testItalianIsOfferedAndTranslates() throws {
+        XCTAssertTrue(L10n.options.contains { $0.0 == "it" && $0.1 == "Italiano" })
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let android = here.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Android/app/src/main/assets/l10n.tsv")
+        let ios = here.deletingLastPathComponent().appendingPathComponent("l10n-ios.tsv")
+        L10n.load([try String(contentsOf: android, encoding: .utf8), try String(contentsOf: ios, encoding: .utf8)])
+        defer { L10n.setPreference("en") }
+        L10n.setPreference("it")
+        XCTAssertEqual(tr("Lock"), "Blocca")
+        XCTAssertEqual(tr("Use Face ID or Touch ID"), "Usa Face ID o Touch ID")
+        XCTAssertEqual(WatchText.table["it"]?["Lock"], "Blocca")
+    }
+
     func testFinnishIsOfferedAndTranslates() throws {
         XCTAssertTrue(L10n.options.contains { $0.0 == "fi" && $0.1 == "Suomi" })
         XCTAssertTrue(L10n.columns.contains("fi"))

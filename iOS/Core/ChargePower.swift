@@ -137,6 +137,38 @@ enum ChargePower {
     static func rememberStartMode(immediate: Bool) {
         lock.lock(); defer { lock.unlock() }
         prefs?.set(k("startMode"), immediate ? "immediate" : "delayed")
+        prefs?.set(k("startModeAt"), String(Int64(Date().timeIntervalSince1970 * 1000)))
+    }
+
+    /// "Always charge right away": whether to start charging now. The car can turn its own scheduled start back on
+    /// (set in the car or in the brand's app), so a plugged-in car may wait for it. Once each time the car is plugged
+    /// in (two tries, five minutes apart), never after LionFlow itself stopped charging while it was plugged in, and
+    /// not when it is full, at the charge limit or pre-heating. `rightAwayTried` is called when a try is sent.
+    /// The same as in the Android app (model/ChargePower.kt).
+    static func rightAwayDue(_ st: VehicleStatus, limitPct: Int?, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let p = prefs else { return false }
+        if !st.plugged { p.set(k("nowSession"), ""); return false }
+        let parts = (p.string(k("nowSession")) ?? "").split(separator: ",").map(String.init)
+        var since = parts.count > 0 ? Int64(parts[0]) : nil
+        if since == nil { since = now; p.set(k("nowSession"), "\(now),0,0") }
+        let tries = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+        let last = parts.count > 2 ? Int64(parts[2]) ?? 0 : 0
+        let bat = st.batteryPct ?? 100
+        let waiting = !st.isCharging && !st.preconditioningOn && st.chargingStatus != "Finished" && bat < 99 &&
+            (limitPct == nil || bat < Double(limitPct! - 1))
+        let stoppedByLionFlow = p.string(k("startMode")) == "delayed" && (Int64(p.string(k("startModeAt")) ?? "") ?? 0) >= since! - 60_000
+        let fresh = now - (st.updatedAtMillis ?? 0) < 30 * 60_000
+        return waiting && fresh && tries < 2 && now - last >= 5 * 60_000 && !stoppedByLionFlow
+    }
+
+    static func rightAwayTried(now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        lock.lock(); defer { lock.unlock() }
+        guard let p = prefs else { return }
+        let parts = (p.string(k("nowSession")) ?? "").split(separator: ",").map(String.init)
+        let since = parts.count > 0 ? Int64(parts[0]) ?? now : now
+        let tries = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+        p.set(k("nowSession"), "\(since),\(tries + 1),\(now)")
     }
 
     private static func doubles(_ text: String?) -> [Double] {

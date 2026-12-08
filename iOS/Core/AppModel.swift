@@ -1028,6 +1028,7 @@ final class AppModel: ObservableObject {
             ui = next
             if ui.trips.isEmpty && !ui.tripsLoading { loadTrips() }
             if !missing { loadAlerts(selected) }
+            chargeRightAwayIfWaiting(st)
         } catch is CancellationError {
         } catch let e as AuthExpiredException {
             if profile != api.profile { return }
@@ -1275,6 +1276,23 @@ final class AppModel: ObservableObject {
         }) { p in
             let st = self.ui.status
             return await self.remote.charging(startNow, st?.nextDelayedHour ?? 1, st?.nextDelayedMinute ?? 0, p)
+        }
+    }
+
+    /// "Always charge right away": when the car is plugged in and waits for its own scheduled start (the car can
+    /// turn it back on by itself), charging is started. Once each time it is plugged in; see ChargePower.rightAwayDue.
+    /// On the iPhone this happens while the app is open.
+    private func chargeRightAwayIfWaiting(_ st: VehicleStatus) {
+        guard prefs.chargeRightAway, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st),
+              st.energyType != "Fuel", ChargePower.rightAwayDue(st, limitPct: nil) else { return }
+        ChargePower.rightAwayTried()
+        toast("Charging started: the car was waiting for its scheduled start.")
+        runCommand("Charge now", optimistic: { s in
+            var s = s
+            s.chargingStatus = "InProgress"
+            return s
+        }) { p in
+            await self.remote.charging(true, st.nextDelayedHour ?? 23, st.nextDelayedMinute ?? 0, p)
         }
     }
 

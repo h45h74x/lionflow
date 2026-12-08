@@ -106,7 +106,37 @@ object ChargePower {
     }
 
     fun rememberStartMode(immediate: Boolean) {
-        prefs?.edit()?.putString(k("startMode"), if (immediate) "immediate" else "delayed")?.apply()
+        prefs?.edit()?.putString(k("startMode"), if (immediate) "immediate" else "delayed")
+            ?.putLong(k("startModeAt"), System.currentTimeMillis())?.apply()
+    }
+
+    /**
+     * "Always charge right away": whether to start charging now. The car can turn its own scheduled start back on
+     * (set in the car or in the brand's app), so a plugged-in car may wait for it. Once each time the car is plugged
+     * in (two tries, five minutes apart), never after LionFlow itself stopped charging while it was plugged in, and
+     * not when it is full, at the charge limit or pre-heating. [tried] is called when a try is sent.
+     */
+    fun rightAwayDue(st: VehicleStatus, limitPct: Int?, now: Long = System.currentTimeMillis()): Boolean {
+        val p = prefs ?: return false
+        if (!st.plugged) { p.edit().remove(k("nowSession")).apply(); return false }
+        val parts = p.getString(k("nowSession"), "")!!.split(",")
+        val since = parts.getOrNull(0)?.toLongOrNull() ?: now.also { p.edit().putString(k("nowSession"), "$now,0,0").apply() }
+        val tries = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val last = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+        val bat = st.batteryPct ?: 100.0
+        val waiting = !st.isCharging && !st.preconditioningOn && st.chargingStatus != "Finished" && bat < 99 &&
+            (limitPct == null || bat < limitPct - 1)
+        val stoppedByLionFlow = p.getString(k("startMode"), "") == "delayed" && p.getLong(k("startModeAt"), 0L) >= since - 60_000L
+        val fresh = now - (st.updatedAtMillis ?: 0L) < 30 * 60_000L
+        return waiting && fresh && tries < 2 && now - last >= 5 * 60_000L && !stoppedByLionFlow
+    }
+
+    fun rightAwayTried(now: Long = System.currentTimeMillis()) {
+        val p = prefs ?: return
+        val parts = p.getString(k("nowSession"), "")!!.split(",")
+        val since = parts.getOrNull(0)?.toLongOrNull() ?: now
+        val tries = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        p.edit().putString(k("nowSession"), "$since,${tries + 1},$now").apply()
     }
 
     fun history(): List<String> = prefs?.getString(k("hist"), "")?.split("\n")?.filter { it.isNotBlank() }.orEmpty()

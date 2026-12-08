@@ -187,7 +187,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.savePhoto(uri) }
     val path = ui.photoPath?.substringBefore("?")
     val bmp = remember(ui.photoPath) {
-        path?.let { try { BitmapFactory.decodeFile(it, BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap() } catch (_: Exception) { null } }
+        path?.let { carPhoto(it) }
     }
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     Box(Modifier.fillMaxWidth().height(400.dp)) {
@@ -699,12 +699,7 @@ private fun CarPhoto(vm: AppViewModel, ui: UiState) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.savePhoto(uri) }
     val path = ui.photoPath?.substringBefore("?")
     val bmp = remember(ui.photoPath) {
-        path?.let {
-            try {
-                val o = BitmapFactory.Options().apply { inSampleSize = 2 }
-                BitmapFactory.decodeFile(it, o)?.asImageBitmap()
-            } catch (_: Exception) { null }
-        }
+        path?.let { carPhoto(it) }
     }
     val shape = RoundedCornerShape(24.dp)
     if (bmp != null) {
@@ -918,3 +913,19 @@ private fun parkedLabel(vm: no.lionflow.app.ui.AppViewModel, st: no.lionflow.app
         else -> "Parked at " + p.removePrefix("@")
     }
 }
+
+
+/**
+ * The car photo, turned the right way: a phone camera often saves a picture on its side with a note (EXIF) saying
+ * how to turn it, and BitmapFactory doesn't read that note.
+ */
+internal fun carPhoto(path: String): androidx.compose.ui.graphics.ImageBitmap? = try {
+    val b = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 2 })
+    val turn = when (android.media.ExifInterface(path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+        android.media.ExifInterface.ORIENTATION_ROTATE_90, android.media.ExifInterface.ORIENTATION_TRANSPOSE -> 90f
+        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        android.media.ExifInterface.ORIENTATION_ROTATE_270, android.media.ExifInterface.ORIENTATION_TRANSVERSE -> 270f
+        else -> 0f
+    }
+    (if (b != null && turn != 0f) android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(turn) }, true) else b)?.asImageBitmap()
+} catch (_: Exception) { null }

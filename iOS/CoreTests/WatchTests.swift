@@ -411,7 +411,7 @@ final class WatchTests: XCTestCase {
                        "Getting car status…", "Open LionFlow on your phone. The watch gets its data from there.", "Unlock the car?",
                        "Lock the car?", "Flash the lights?", "Start pre-heating?", "Yes", "No", "Sending to the car…", "Updated %s", "Switch car",
                        "Garage door", "Open / close", "Open", "Close", "Cancel"]
-        XCTAssertEqual(Set(WatchText.table.keys), ["nb", "fr", "de", "es", "fi", "da", "pt", "pl"])
+        XCTAssertEqual(Set(WatchText.table.keys), ["nb", "fr", "de", "es", "fi", "da", "pt", "pl", "it"])
         for (language, words) in WatchText.table {
             XCTAssertEqual(Set(words.keys), Set(english), language)
             XCTAssertTrue(words["Updated %s"]?.contains("%s") ?? false, language)
