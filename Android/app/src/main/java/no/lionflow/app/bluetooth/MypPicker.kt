@@ -8,9 +8,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +45,8 @@ fun rememberMypPicker(onFile: (vehicles: List<MypVehicle>, displayName: String?)
 }
 
 /** Writes the export into [car]'s snapshot and refreshes the screen; says so when the file is another car's. */
-suspend fun importInto(ctx: Context, car: BtCar, vehicles: List<MypVehicle>, vm: AppViewModel) {
+suspend fun importInto(context: Context, car: BtCar, vehicles: List<MypVehicle>, vm: AppViewModel) {
+    val ctx = context.applicationContext // the screen may be gone by the time we finish
     val v = vehicles.firstOrNull { it.vin.equals(car.vin, true) }
     if (v == null) {
         Toast.makeText(ctx, tr("This export is for another car (VIN {0})").replace("{0}", vehicles.firstOrNull()?.vin?.uppercase() ?: "?"), Toast.LENGTH_LONG).show()
@@ -57,12 +59,16 @@ suspend fun importInto(ctx: Context, car: BtCar, vehicles: List<MypVehicle>, vm:
     Toast.makeText(ctx, tr("Imported {0} trips").replace("{0}", "$n"), Toast.LENGTH_LONG).show()
 }
 
+/** Runs [importInto] on the view model's scope, so it survives the screen closing. */
+fun importAsync(ctx: Context, car: BtCar, vehicles: List<MypVehicle>, vm: AppViewModel) {
+    vm.viewModelScope.launch { importInto(ctx, car, vehicles, vm) }
+}
+
 /** "Import MyPeugeot export" row for an existing Bluetooth car. */
 @Composable
 fun MypImportButton(vin: String, vm: AppViewModel) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val pick = rememberMypPicker { vehicles, _ -> CarSources.store().get(vin)?.let { scope.launch { importInto(ctx, it, vehicles, vm) } } }
+    val pick = rememberMypPicker { vehicles, _ -> CarSources.store().get(vin)?.let { importAsync(ctx, it, vehicles, vm) } }
     val c = no.lionflow.app.ui.theme.LocalLf.current
     no.lionflow.app.ui.l10n.Text("Import MyPeugeot export", style = no.lionflow.app.ui.theme.Type.small, color = c.accentInk,
         modifier = androidx.compose.ui.Modifier.clickable { pick() }.padding(horizontal = 16.dp, vertical = 6.dp))
