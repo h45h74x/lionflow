@@ -361,8 +361,8 @@ fun ScreenColumn(wide: Boolean = false, maxWidth: Int = 720, content: @Composabl
 
 fun fmtDistance(km: Double?, s: AppSettings): String {
     if (km == null) return "—"
-    return if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%,d mi", Math.round(km * 0.621371))
-    else String.format(java.util.Locale.US, "%,d km", Math.round(km))
+    return if (s.distanceUnit == "mi") String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d mi", Math.round(km * 0.621371))
+    else String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d km", Math.round(km))
 }
 
 /** A speed in the unit chosen for distances: "80 km/h" or "50 mph". */

@@ -34,7 +34,11 @@ func nextSchedule(_ st: VehicleStatus?) -> String? {
             guard let di = days.firstIndex(of: d) else { continue }
             var offset = (di - today + 7) % 7 * 1440 + p.hour * 60 + p.minute - nowMin
             if offset < 0 { offset += 7 * 1440 }
-            let label = ((offset < 1440 && di == today) ? "today" : d) + " " + TimeFmt.hm(p.hour, p.minute)
+            let weekday: String = {
+                let f = DateFormatter(); f.locale = L10n.locale
+                return f.shortWeekdaySymbols[di == 6 ? 0 : di + 1]
+            }()
+            let label = ((offset < 1440 && di == today) ? L10n.tr("Today") : weekday) + " " + TimeFmt.hm(p.hour, p.minute)
             if best == nil || offset < best!.0 { best = (offset, label) }
         }
     }
@@ -308,12 +312,12 @@ private struct Hero: View {
     private func bottom(_ ui: UiState, _ st: VehicleStatus?) -> some View {
         VStack(alignment: .trailing, spacing: 14) {
             if photo != nil {
-                HStack(spacing: 8) {
-                    LfIcon(LfIcons.camera, onPhoto, 16)
-                    T("Change photo").font(.system(size: 13, weight: .medium)).foregroundColor(onPhoto)
+                HStack(spacing: 5) {
+                    LfIcon(LfIcons.camera, onPhoto, 13)
+                    T("Change photo").font(.system(size: 11, weight: .medium)).foregroundColor(onPhoto)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .background(Capsule().fill(Color(hex: 0xB30D0E10)))
                 .tap { picking = true }
             }
@@ -761,7 +765,7 @@ private struct ClimateTile: View {
             VStack(alignment: .leading, spacing: 2) {
                 T(on ? "Pre-heating" : "Off").font(.system(size: 28, weight: .bold)).foregroundColor(c.text).fitLine(0.6)
                 T("Outside \(fmtTemp(st?.outsideTempC ?? ui.weather?.tempC, model.prefs))").font(LfType.small).foregroundColor(c.muted)
-                if let next = nextSchedule(st) { T("Next: \(next)").font(LfType.tiny).foregroundColor(c.muted) }
+                if let next = nextSchedule(st) { T("Next schedule: \(next)").font(LfType.tiny).foregroundColor(c.muted).lineLimit(2) }
             }
             Spacer(minLength: 0)
             if model.remoteReady {
@@ -842,19 +846,19 @@ private struct ServiceCard: View {
         LfCard(radius: 24, padding: 18, onTap: { model.setTab(.service) }) {
             HStack(spacing: 12) {
                 LfIcon(LfIcons.wrench, c.text, 26)
-                VStack(alignment: .leading, spacing: 0) {
+                // One column, so a long title ("Næste service", "Prochain entretien") never gets squeezed.
+                VStack(alignment: .leading, spacing: 2) {
                     T("Next service").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                     T(kmLeft == nil && byDate == nil ? "View service details"
                         : (kmLeft != nil ? "In \(fmtDistance(kmLeft, model.prefs))" : "In \(JSONValue.javaInt(byDate ?? 0)) days"))
                         .font(LfType.small).foregroundColor(c.muted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let soonest = soonest {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Plain("≈ " + TimeFmt.format(nowMillis() + JSONValue.javaLong(soonest * 86_400_000), "d MMM yyyy")).font(LfType.label).foregroundColor(c.text)
-                        T(byKmDays != nil && (byDate == nil || byKmDays! <= byDate!) ? "at your current driving" : "by date").font(LfType.tiny).foregroundColor(c.muted)
+                    if let soonest = soonest {
+                        Plain("≈ " + TimeFmt.format(nowMillis() + JSONValue.javaLong(soonest * 86_400_000), "d MMM yyyy") + " · "
+                            + L10n.tr(byKmDays != nil && (byDate == nil || byKmDays! <= byDate!) ? "at your current driving" : "by date"))
+                            .font(LfType.small).foregroundColor(c.text)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 LfIcon(LfIcons.chevron, c.muted, 20)
             }
         }

@@ -232,11 +232,11 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
         // Bottom: change photo, weather, parked/driving
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (bmp != null) Row(
-                Modifier.align(Alignment.End).clip(CircleShape).background(Color(0xB30D0E10)).clickable { pick() }.padding(horizontal = 14.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.align(Alignment.End).clip(CircleShape).background(Color(0xB30D0E10)).clickable { pick() }.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                LfIcon(LfIcons.Camera, OnPhoto, 16.dp)
-                Text("Change photo", style = Type.small.copy(fontWeight = FontWeight.Medium), color = OnPhoto)
+                LfIcon(LfIcons.Camera, OnPhoto, 13.dp)
+                Text("Change photo", style = Type.tiny.copy(fontWeight = FontWeight.Medium), color = OnPhoto)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val w = ui.weather
@@ -460,7 +460,7 @@ private fun ClimateTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: Ap
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (on) "Pre-heating" else "Off", style = Type.display.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text)
             Text("Outside ${fmtTemp(st?.outsideTempC ?: ui.weather?.tempC, s)}", style = Type.small, color = c.muted)
-            nextSchedule(st)?.let { Text("Next: $it", style = Type.tiny, color = c.muted) }
+            nextSchedule(st)?.let { Text("Next schedule: $it", style = Type.tiny, color = c.muted, maxLines = 2) }
         }
         androidx.compose.foundation.layout.Spacer(Modifier.weight(1f, fill = false))
         if (vm.remoteReady) no.lionflow.app.ui.components.PrimaryButton(if (on) "Stop" else "Pre-heat", Modifier.fillMaxWidth(), color = c.orange) {
@@ -536,7 +536,8 @@ private fun ServiceCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     LfCard(radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(18.dp), onClick = { vm.setTab(Tab.Service) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LfIcon(LfIcons.Wrench, c.text, 26.dp)
-            Column(Modifier.weight(1f)) {
+            // One column, so a long title ("Næste service", "Prochain entretien") never gets squeezed.
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Next service", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
                 Text(
                     when {
@@ -546,10 +547,11 @@ private fun ServiceCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     },
                     style = Type.small, color = c.muted,
                 )
-            }
-            if (soonest != null) Column(horizontalAlignment = Alignment.End) {
-                Text("≈ " + dateFmt.format(java.util.Date(System.currentTimeMillis() + (soonest * 86_400_000L).toLong())), style = Type.label, color = c.text)
-                Text(if (byKmDays != null && (byDate == null || byKmDays <= byDate)) "at your current driving" else "by date", style = Type.tiny, color = c.muted)
+                if (soonest != null) Text(
+                    "≈ " + dateFmt.format(java.util.Date(System.currentTimeMillis() + (soonest * 86_400_000L).toLong())) + " · " +
+                        no.lionflow.app.ui.l10n.L10n.tr(if (byKmDays != null && (byDate == null || byKmDays <= byDate)) "at your current driving" else "by date"),
+                    style = Type.small, color = c.text,
+                )
             }
             LfIcon(LfIcons.Chevron, c.muted, 20.dp)
         }
@@ -848,7 +850,9 @@ private fun nextSchedule(st: no.lionflow.app.model.VehicleStatus?): String? {
         val di = days.indexOf(d); if (di < 0) continue
         var offset = (di - today + 7) % 7 * 1440 + p.hour * 60 + p.minute - nowMin
         if (offset < 0) offset += 7 * 1440
-        val label = (if (offset < 1440 && di == today) "today" else d) + " " + no.lionflow.app.ui.l10n.TimeFmt.hm(p.hour, p.minute)
+        val dayName = if (offset < 1440 && di == today) no.lionflow.app.ui.l10n.L10n.tr("Today")
+            else java.text.DateFormatSymbols(no.lionflow.app.ui.l10n.L10n.locale).shortWeekdays[if (di == 6) java.util.Calendar.SUNDAY else di + 2]
+        val label = dayName + " " + no.lionflow.app.ui.l10n.TimeFmt.hm(p.hour, p.minute)
         if (best == null || offset < best.first) best = offset to label
     }
     return best?.second
