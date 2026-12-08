@@ -9,12 +9,10 @@ object BtVehicles {
         pictureUrl = null, maintenanceHref = null, modelLabel = car.name,
     )
 
+    /** A same-VIN car stays the server Vehicle (id, name, photo); Bluetooth-ness comes from CarSources, not the id. */
     fun merge(server: List<Vehicle>, bluetooth: List<BtCar>): List<Vehicle> {
-        val byVin = bluetooth.associateBy { it.vin }
-        // Same VIN = one car, and the Bluetooth setting wins; it keeps the server car's list position.
         val serverVins = server.map { it.vin }.toSet()
-        return server.map { v -> byVin[v.vin]?.let(::toVehicle) ?: v } +
-            bluetooth.filter { it.vin !in serverVins }.map(::toVehicle)
+        return server + bluetooth.distinctBy { it.vin }.filter { it.vin !in serverVins }.map(::toVehicle)
     }
 
     fun excludeBluetooth(server: List<Vehicle>, isBluetooth: (String) -> Boolean) =
