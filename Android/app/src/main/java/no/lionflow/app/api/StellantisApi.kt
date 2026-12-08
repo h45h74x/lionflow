@@ -391,7 +391,6 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     /** Cars cached for another account (used by the car list in Settings). */
     fun cachedVehiclesOf(profile: String): List<Vehicle> =
         secure.get(K_VEHICLES, profile)?.let { s -> JSONArray(s).objects().map { Vehicle.fromJson(it) } }.orEmpty()
-            .let { BtVehicles.excludeBluetooth(it) { vin -> CarSources.forVin(vin) != null } } // HOOK: Bluetooth cars
     fun selectedVinOf(profile: String): String? = secure.get(K_SELECTED, profile)?.ifEmpty { null }
     fun isSignedInTo(profile: String): Boolean = secure.get(K_REFRESH, profile) != null
     fun switchProfile(profile: String) { secure.profile = profile }
@@ -406,9 +405,11 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
 
     fun pick(list: List<Vehicle>): Vehicle? = BtVehicles.pick(list, selectedVin) { CarSources.forVin(it) != null } // HOOK: Bluetooth cars
     fun cachedVehicle(): Vehicle? = pick(cachedVehicles())
-    suspend fun currentVehicle(): Vehicle? = if (CarSources.selected() != null) null // HOOK: Bluetooth car, no server call
-        else cachedVehicle()
-        ?: NoCars.fetchUnlessEmpty(secure.get(K_NOCARS) != null) { pick(vehicles()) }
+    suspend fun currentVehicle(): Vehicle? {
+        if (CarSources.selected() != null) return null // HOOK: Bluetooth car, no server call
+        return cachedVehicle()
+            ?: NoCars.fetchUnlessEmpty(secure.get(K_NOCARS) != null) { pick(vehicles()) }
+    }
 
     fun isMildHybrid(vehicle: Vehicle): Boolean =
         vehicle.isMildHybrid(settings.mildHybridOverride(vehicle.vin))
