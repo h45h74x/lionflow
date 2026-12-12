@@ -76,12 +76,13 @@ val LocalLf = staticCompositionLocalOf { DarkLf }
 
 /** The theme's colours with the accent colour from Settings (see [no.lionflow.app.model.AccentColor]; lime leaves them as they are). */
 fun LfColors.withAccent(setting: String): LfColors {
+    val a = no.lionflow.app.model.AccentColor.of(setting.ifBlank { "lime" })
+    // The light theme has the same colour in a dark tone, with white text on it.
+    if (!isDark) return copy(accent = Color(a.colorLight), accentInk = Color(a.colorLight), meter = Color(a.colorLight),
+        onAccent = Color.White, okBg = Color(a.okBgLight), okLine = Color(a.okLineLight), okText = Color(a.okTextLight))
     if (setting == "lime" || setting.isBlank()) return this
-    val a = no.lionflow.app.model.AccentColor.of(setting)
-    return if (isDark) copy(accent = Color(a.color), accentInk = Color(a.color), meter = Color(a.color),
+    return copy(accent = Color(a.color), accentInk = Color(a.color), meter = Color(a.color),
         okBg = Color(a.okBgDark), okLine = Color(a.okLineDark), okText = Color(a.okTextDark))
-    else copy(accent = Color(a.color), accentInk = Color(a.inkLight), meter = Color(a.meterLight),
-        okBg = Color(a.okBgLight), okLine = Color(a.okLineLight), okText = Color(a.okTextLight))
 }
 
 object Type {

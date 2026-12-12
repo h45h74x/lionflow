@@ -30,10 +30,14 @@ class Palette(
 ) {
     /** The same palette with the accent colour from the phone's Settings (lime keeps it as it is). */
     fun withAccent(setting: String): Palette {
+        val a = no.lionflow.app.model.AccentColor.of(setting.ifBlank { "lime" })
+        // The light look has the same colour in a dark tone, with white text on it.
+        if (!dark) return Palette(dark, bg, card, raised, line, text, muted,
+            accent = a.colorLight.toInt(), accentInk = a.colorLight.toInt(), onAccent = 0xFFFFFFFF.toInt(),
+            orange = orange, red = red, driven = driven)
         if (setting == "lime" || setting.isBlank()) return this
-        val a = no.lionflow.app.model.AccentColor.of(setting)
         return Palette(dark, bg, card, raised, line, text, muted,
-            accent = a.color.toInt(), accentInk = (if (dark) a.color else a.inkLight).toInt(), onAccent = onAccent,
+            accent = a.color.toInt(), accentInk = a.color.toInt(), onAccent = onAccent,
             orange = orange, red = red, driven = driven)
     }
 

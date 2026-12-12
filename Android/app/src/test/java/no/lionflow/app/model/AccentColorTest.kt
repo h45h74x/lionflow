@@ -18,6 +18,8 @@ class AccentColorTest {
             assertTrue("hue $h contrast $contrast", contrast >= 7)
             // The light theme's ink is dark enough to read on the light page.
             assertTrue("hue $h ink", luminance(a.inkLight) < 0.18)
+            // The light theme's dark tone takes white text.
+            assertTrue("hue $h dark tone", 1.05 / (luminance(a.colorLight) + 0.05) >= 4.8)
         }
     }
 

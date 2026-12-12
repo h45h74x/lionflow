@@ -18,6 +18,8 @@ struct AccentColor: Equatable {
     let okBgLight: Int64
     let okLineLight: Int64
     let okTextLight: Int64
+    /// The colour on the light theme: the same colour in a dark tone, with white text on it.
+    var colorLight: Int64 = 0
 
     static let lime = AccentColor(color: 0xFFC6F36B, inkLight: 0xFF3F6600, meterLight: 0xFF558F00,
                                   okBgDark: 0xFF1A1E12, okLineDark: 0xFF2F3A1A, okTextDark: 0xFFE4F7C2, okBgLight: 0xFFEEF5D8, okLineLight: 0xFFD0E39C, okTextLight: 0xFF2A4300)
@@ -38,8 +40,33 @@ struct AccentColor: Equatable {
 
     /// The colours for a setting; anything not understood is lime.
     static func of(_ setting: String) -> AccentColor {
-        if let n = named[setting] { return n }
-        return hue(setting).map(fromHue) ?? lime
+        if var n = named[setting] {
+            n.colorLight = darkTone(namedHue[setting] ?? 80)
+            return n
+        }
+        if let h = hue(setting) { return fromHue(h) }
+        var l = lime
+        l.colorLight = darkTone(80)
+        return l
+    }
+
+    /// A dark tone of the colour at this point of the wheel, dark enough for white text on it (contrast 4.8 or more).
+    /// Yellow and green look brighter than blue at the same lightness, so the lightness is lowered until it is.
+    static func darkTone(_ h: Int) -> Int64 {
+        for step in 0...25 {
+            let c = hsl(Double(h), 0.85, 0.40 - Double(step) * 0.01)
+            if 1.05 / (luminance(c) + 0.05) >= 4.8 { return c }
+        }
+        return hsl(Double(h), 0.85, 0.15)
+    }
+
+    /// Relative luminance (WCAG) of an ARGB colour.
+    static func luminance(_ c: Int64) -> Double {
+        func ch(_ s: Int64) -> Double {
+            let v = Double((c >> s) & 0xFF) / 255
+            return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
     }
 
     /// The slider position (0–359) for a setting.
@@ -61,7 +88,8 @@ struct AccentColor: Equatable {
             color: hsl(hd, 0.92 - 0.12 * bluish, 0.72 + 0.06 * bluish),
             inkLight: hsl(hd, 0.95, 0.24), meterLight: hsl(hd, 0.85, 0.32),
             okBgDark: hsl(hd, 0.25, 0.09), okLineDark: hsl(hd, 0.30, 0.16), okTextDark: hsl(hd, 0.80, 0.90),
-            okBgLight: hsl(hd, 0.60, 0.92), okLineLight: hsl(hd, 0.55, 0.78), okTextLight: hsl(hd, 0.85, 0.15))
+            okBgLight: hsl(hd, 0.60, 0.92), okLineLight: hsl(hd, 0.55, 0.78), okTextLight: hsl(hd, 0.85, 0.15),
+            colorLight: darkTone(h))
     }
 
     /// Hue in degrees, saturation and lightness 0–1, to an opaque ARGB number.

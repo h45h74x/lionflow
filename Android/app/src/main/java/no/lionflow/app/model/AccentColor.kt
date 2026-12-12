@@ -18,7 +18,11 @@ class AccentColor(
     /** The soft "all good" colours on the dark and the light theme. */
     val okBgDark: Long, val okLineDark: Long, val okTextDark: Long,
     val okBgLight: Long, val okLineLight: Long, val okTextLight: Long,
+    /** The colour on the light theme: the same colour in a dark tone, with white text on it. */
+    val colorLight: Long = darkTone(80),
 ) {
+    private fun withLight(c: Long) = AccentColor(color, inkLight, meterLight, okBgDark, okLineDark, okTextDark, okBgLight, okLineLight, okTextLight, c)
+
     companion object {
         val LIME = AccentColor(0xFFC6F36B, 0xFF3F6600, 0xFF558F00, 0xFF1A1E12, 0xFF2F3A1A, 0xFFE4F7C2, 0xFFEEF5D8, 0xFFD0E39C, 0xFF2A4300)
         private val NAMED = mapOf(
@@ -33,8 +37,26 @@ class AccentColor(
 
         /** The colours for a setting; anything not understood is lime. */
         fun of(setting: String?): AccentColor {
-            NAMED[setting ?: "lime"]?.let { return it }
+            NAMED[setting ?: "lime"]?.let { return it.withLight(darkTone(NAMED_HUE[setting ?: "lime"] ?: 80)) }
             return hue(setting)?.let { fromHue(it) } ?: LIME
+        }
+
+        /**
+         * A dark tone of the colour at this point of the wheel, dark enough for white text on it (contrast 4.8 or more).
+         * Yellow and green look brighter than blue at the same lightness, so the lightness is lowered until it is.
+         */
+        fun darkTone(h: Int): Long {
+            for (step in 0..25) {
+                val c = hsl(h.toDouble(), 0.85, 0.40 - step * 0.01)
+                if (1.05 / (luminance(c) + 0.05) >= 4.8) return c
+            }
+            return hsl(h.toDouble(), 0.85, 0.15)
+        }
+
+        /** Relative luminance (WCAG) of an ARGB colour. */
+        fun luminance(c: Long): Double {
+            fun ch(s: Int): Double { val v = ((c shr s) and 0xFF) / 255.0; return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
         }
 
         /** The slider position (0–359) for a setting. */
@@ -56,6 +78,7 @@ class AccentColor(
                 inkLight = hsl(hd, 0.95, 0.24), meterLight = hsl(hd, 0.85, 0.32),
                 okBgDark = hsl(hd, 0.25, 0.09), okLineDark = hsl(hd, 0.30, 0.16), okTextDark = hsl(hd, 0.80, 0.90),
                 okBgLight = hsl(hd, 0.60, 0.92), okLineLight = hsl(hd, 0.55, 0.78), okTextLight = hsl(hd, 0.85, 0.15),
+                colorLight = darkTone(h),
             )
         }
 

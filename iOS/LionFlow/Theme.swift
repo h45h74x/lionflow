@@ -30,7 +30,7 @@ struct LfColors {
     var okLine: Color
     var okText: Color
     let danger: Color
-    let onAccent: Color
+    var onAccent: Color
 
     static let dark = LfColors(
         isDark: true,
@@ -59,10 +59,21 @@ struct LfColors {
 extension LfColors {
     /// The theme's colours with the accent colour from Settings (see `AccentColor`; lime leaves them as they are).
     func withAccent(_ setting: String) -> LfColors {
-        if setting == "lime" || setting.isEmpty { return self }
-        let a = AccentColor.of(setting)
+        let a = AccentColor.of(setting.isEmpty ? "lime" : setting)
         func col(_ v: Int64) -> Color { Color(hex: UInt32(truncatingIfNeeded: v)) }
         var c = self
+        if !isDark {
+            // The light theme has the same colour in a dark tone, with white text on it.
+            c.accent = col(a.colorLight)
+            c.accentInk = col(a.colorLight)
+            c.meter = col(a.colorLight)
+            c.onAccent = .white
+            c.okBg = col(a.okBgLight)
+            c.okLine = col(a.okLineLight)
+            c.okText = col(a.okTextLight)
+            return c
+        }
+        if setting == "lime" || setting.isEmpty { return self }
         c.accent = col(a.color)
         if isDark {
             c.accentInk = col(a.color)
