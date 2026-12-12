@@ -709,6 +709,8 @@ private struct Week {
     let perDay: [Double]
     let km: Double
     let kwh: Double
+    /// The km of the trips that have their energy, for the consumption.
+    let kmE: Double
 
     init(_ all: [Trip]) {
         let dayMs: Int64 = 86_400_000
@@ -719,6 +721,7 @@ private struct Week {
         perDay = days.map { d in week.filter { ($0.startMillis ?? 0) >= d && ($0.startMillis ?? 0) < d + dayMs }.reduce(0.0) { $0 + $1.distanceKm } }
         km = perDay.reduce(0.0, +)
         kwh = week.compactMap { $0.kwh }.reduce(0.0, +)
+        kmE = week.filter { ($0.kwh ?? 0) > 0 }.reduce(0.0) { $0 + $1.distanceKm }
     }
 }
 
@@ -757,7 +760,7 @@ private struct TripsTile: View {
                 Plain(ui.trips.isEmpty && ui.tripsLoading ? "…" : fmtDistance(w.km, s)).font(.system(size: 28, weight: .bold)).foregroundColor(c.text)
                     .fitLine(0.7)
                 T("Last 7 days · \(w.trips.count) trips").font(LfType.small).foregroundColor(c.muted)
-                if w.km > 1 && w.kwh > 0 { Plain(consumption(w.km, w.kwh, s)).font(LfType.tiny).foregroundColor(c.muted) }
+                if w.kmE > 1 && w.kwh > 0 { Plain(consumption(w.kmE, w.kwh, s)).font(LfType.tiny).foregroundColor(c.muted) }
             }
             Spacer(minLength: 0)
             DayBars(perDay: w.perDay, width: 9, tall: 26)
@@ -801,7 +804,7 @@ private struct TripsCard: View {
 
     private func summary(_ w: Week, _ s: AppSettings) -> String {
         var parts = ["\(w.trips.count) trips"]
-        if w.km > 1 && w.kwh > 0 { parts.append(consumption(w.km, w.kwh, s)) }
+        if w.kmE > 1 && w.kwh > 0 { parts.append(consumption(w.kmE, w.kwh, s)) }
         let fuelled = w.trips.filter { $0.liters != nil }
         let liters = fuelled.reduce(0.0) { $0 + ($1.liters ?? 0) }
         let distance = fuelled.reduce(0.0) { $0 + $1.distanceKm }

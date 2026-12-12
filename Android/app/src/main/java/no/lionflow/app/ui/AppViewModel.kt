@@ -1419,7 +1419,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
     fun importTripsCsv(text: String) {
-        val rows = try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() }
+        // The official app's export also lists "trips" where the car was started but not driven: left out.
+        val rows = (try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() })
+            .filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
         if (rows.isEmpty()) {
             toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return

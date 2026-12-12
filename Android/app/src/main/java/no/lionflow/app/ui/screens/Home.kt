@@ -443,6 +443,8 @@ private fun TripsTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: AppS
     val perDay = days.map { d -> week.filter { (it.startMillis ?: 0L) in d until d + dayMs }.sumOf { it.distanceKm } }
     val km = perDay.sum()
     val kwh = week.mapNotNull { it.kwh }.sum()
+    // Consumption over the trips that have their energy: trips without it would make the average look too low.
+    val kmE = week.filter { (it.kwh ?: 0.0) > 0 }.sumOf { it.distanceKm }
     val max = (perDay.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
     LfCard(modifier, radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(16.dp), onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,7 +455,7 @@ private fun TripsTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: AppS
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (ui.trips.isEmpty() && ui.tripsLoading) "…" else fmtDistance(km, s), style = Type.display.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text)
             Text("Last 7 days · ${week.size} trips", style = Type.small, color = c.muted)
-            if (km > 1 && kwh > 0) Text(if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", km / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / km * 100), style = Type.tiny, color = c.muted)
+            if (kmE > 1 && kwh > 0) Text(if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100), style = Type.tiny, color = c.muted)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
             perDay.forEachIndexed { i, v ->
@@ -500,6 +502,8 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val perDay = days.map { d -> week.filter { (it.startMillis ?: 0L) in d until d + dayMs }.sumOf { it.distanceKm } }
     val km = perDay.sum()
     val kwh = week.mapNotNull { it.kwh }.sum()
+    // Consumption over the trips that have their energy: trips without it would make the average look too low.
+    val kmE = week.filter { (it.kwh ?: 0.0) > 0 }.sumOf { it.distanceKm }
     LfCard(radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(18.dp), onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LfIcon(LfIcons.Route, c.text, 26.dp)
@@ -515,7 +519,7 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 Text(
                     listOfNotNull(
                         "${week.size} trips",
-                        if (km > 1 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", km / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / km * 100)) else null,
+                        if (kmE > 1 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100)) else null,
                         week.filter { it.liters != null }.let { f -> val l = f.sumOf { it.liters ?: 0.0 }; val d = f.sumOf { it.distanceKm }; if (d > 1 && l > 0) String.format(java.util.Locale.US, "%.1f l/100 km", l / d * 100) else null },
                     ).joinToString(" · "),
                     style = Type.small, color = c.muted,

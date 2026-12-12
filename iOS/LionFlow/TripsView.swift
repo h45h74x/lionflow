@@ -65,7 +65,9 @@ private struct TripsSummary {
         let kwh = mild ? 0.0 : list.compactMap { $0.kwh }.reduce(0.0, +)
         let liters = list.compactMap { $0.liters }.reduce(0.0, +)
         let fuelKm = list.filter { $0.liters != nil }.reduce(0.0) { $0 + $1.distanceKm }
-        let avg: Double? = (km > 0 && kwh > 0) ? kwh / km * 100 : nil
+        // Over the trips that have their energy: trips without it would make the average look too low.
+        let kmE = list.filter { ($0.kwh ?? 0) > 0 }.reduce(0.0) { $0 + $1.distanceKm }
+        let avg: Double? = (kmE > 0 && kwh > 0) ? kwh / kmE * 100 : nil
         let avgL: Double? = (fuelKm > 0 && liters > 0) ? liters / fuelKm * 100 : nil
         self.list = list
         self.km = km

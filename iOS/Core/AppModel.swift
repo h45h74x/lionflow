@@ -1640,7 +1640,11 @@ final class AppModel: ObservableObject {
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
     func importTripsCsv(_ text: String) {
-        let rows = (try? TripImport.parse(text)) ?? []
+        // The official app's export also lists "trips" where the car was started but not driven: left out.
+        let rows = ((try? TripImport.parse(text)) ?? []).filter { r in
+            let id = r.json.optString("id")
+            return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
+        }
         if rows.isEmpty {
             toast(tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
