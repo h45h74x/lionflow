@@ -164,6 +164,8 @@ final class SettingsStore {
     /** Trip tags and which trip has which (see TripTags). */
     var tripTagsJson: String { get { string("tripTags") } set { p.set(newValue, forKey: "tripTags") } }
     /** Trips imported from a CSV file. */
+    /// Trips deleted or corrected by hand (see TripEdits).
+    var tripEditsJson: String { get { string("tripEdits", "") } set { p.set(newValue, forKey: "tripEdits") } }
     var importedTripsJson: String { get { string("importedTrips", "[]") } set { p.set(newValue, forKey: "importedTrips") } }
 
     func raw(_ key: String) -> String { string(key) }

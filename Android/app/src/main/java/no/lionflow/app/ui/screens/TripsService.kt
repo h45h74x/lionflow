@@ -351,6 +351,8 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
     // Average speed from distance and time (the car's own figure isn't reliable on every model).
     val speed = minutes?.takeIf { it >= 1 && km > 0 }?.let { km / (it / 60) } ?: trip?.avgSpeedKmh
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmTripDelete by remember { mutableStateOf(false) }
+    var editTrip by remember { mutableStateOf(false) }
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val shape = RoundedCornerShape(18.dp)
     @Composable fun tile(m: Modifier, label: String, value: String) =
@@ -421,6 +423,14 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
                 Spacer(Modifier.weight(1f))
             }
 
+            // Every trip can be corrected or deleted: the server sometimes sends wrong times or two drives as one.
+            if (trip != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { editTrip = true }) { Text("Edit trip", color = c.accentInk) }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { if (confirmTripDelete) { vm.deleteTrip(trip); onDismiss() } else confirmTripDelete = true }) {
+                    Text(if (confirmTripDelete) "Tap again to delete" else "Delete trip", color = c.danger)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (route != null) TextButton(onClick = { if (confirmDelete) { vm.deleteRoute(route); onDismiss() } else confirmDelete = true }) {
                     Text(if (confirmDelete) "Tap again to delete" else "Delete route", color = c.danger)
@@ -430,6 +440,67 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
             }
         }
     }
+    if (editTrip && trip != null) TripEditDialog(trip, s, onClose = { editTrip = false }) { e -> vm.editTrip(trip, e); editTrip = false; onDismiss() }
+}
+
+/** Correct a trip by hand: when it started and ended, the distance and the energy used. */
+@Composable
+private fun TripEditDialog(trip: no.lionflow.app.model.Trip, s: AppSettings, onClose: () -> Unit, onSave: (no.lionflow.app.model.TripEdits.Edit) -> Unit) {
+    val c = LocalLf.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val now = System.currentTimeMillis()
+    var start by remember { mutableStateOf(trip.startMillis ?: now) }
+    var end by remember { mutableStateOf(trip.endMillis ?: (trip.startMillis ?: now)) }
+    val mi = s.distanceUnit == "mi"
+    fun one(v: Double) = String.format(Locale.US, "%.1f", v)
+    var dist by remember { mutableStateOf(one(if (mi) trip.distanceKm * 0.621371 else trip.distanceKm)) }
+    var kwh by remember { mutableStateOf(trip.kwh?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.2f", it) } ?: "") }
+    val fmt = SimpleDateFormat("d MMM yyyy · " + no.lionflow.app.ui.l10n.TimeFmt.pattern("HH:mm"), no.lionflow.app.ui.l10n.L10n.locale)
+    val colors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
+        focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
+    )
+    fun pick(at: Long, set: (Long) -> Unit) {
+        val cal = Calendar.getInstance().apply { timeInMillis = at }
+        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+            android.app.TimePickerDialog(ctx, { _, h, min ->
+                set(Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis)
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+    }
+    fun num(t: String) = t.trim().replace(',', '.').toDoubleOrNull()
+    val distKm = num(dist)?.let { if (mi) it / 0.621371 else it }
+    val ok = end >= start && distKm != null && distKm >= 0 && (kwh.isBlank() || (num(kwh) ?: -1.0) >= 0)
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = c.card,
+        title = { Text("Edit trip", color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("${no.lionflow.app.ui.l10n.L10n.tr("Start")}: ${fmt.format(Date(start))}", Modifier.fillMaxWidth()) { pick(start) { start = it; if (end < it) end = it } }
+                SecondaryButton("${no.lionflow.app.ui.l10n.L10n.tr("End")}: ${fmt.format(Date(end))}", Modifier.fillMaxWidth()) { pick(end) { end = it } }
+                if (end < start) Text("The end is before the start.", style = Type.small, color = c.danger)
+                OutlinedTextField(dist, { dist = it }, label = { Text(if (mi) "Distance (mi)" else "Distance (km)") }, singleLine = true, colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                OutlinedTextField(kwh, { kwh = it }, label = { Text("Energy used (kWh)") }, singleLine = true, colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                Text("Your changes are kept, also when Peugeot sends the trip again.", style = Type.tiny, color = c.muted)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ok, onClick = {
+                val km = distKm ?: trip.distanceKm
+                val energy = num(kwh)
+                onSave(no.lionflow.app.model.TripEdits.Edit(
+                    start = start.takeIf { it != trip.startMillis },
+                    end = end.takeIf { it != trip.endMillis },
+                    km = km.takeIf { Math.abs(it - trip.distanceKm) >= 0.05 },
+                    kwh = energy?.takeIf { Math.abs(it - (trip.kwh ?: 0.0)) >= 0.005 },
+                ))
+            }) { Text("Save", color = if (ok) c.accentInk else c.muted) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel", color = c.muted) } },
+    )
 }
 
 private fun startOfToday(): Long = Calendar.getInstance().apply {

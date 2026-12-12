@@ -1441,11 +1441,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             tagged[t.id]?.let { name -> tags.set(t, (tags.byName(name) ?: tags.create(name, tags.data.tags.size % no.lionflow.app.model.TripTags.COLORS)).id) }
         }
         toast("Imported $count trips")
-        _ui.update { s -> s.copy(trips = (s.trips + loadImportedTrips()).distinctBy { it.id }.sortedByDescending { it.startMillis ?: 0L }) }
+        _ui.update { s -> s.copy(trips = tripEdits().apply((s.trips + loadImportedTrips()).distinctBy { it.id }).sortedByDescending { it.startMillis ?: 0L }) }
     }
 
     /** Adds the trips LionFlow logged from the car's own reports, where Peugeot's list or an import has none at that time. */
-    private fun withCarTrips(list: List<Trip>): List<Trip> {
+    private fun withCarTrips(list: List<Trip>): List<Trip> = tripEdits().apply(withCarTripsOnly(list))
+
+    private fun tripEdits() = no.lionflow.app.model.TripEdits(settings.tripEditsJson)
+
+    /** Deletes a trip from the history. Trips from Peugeot's server stay hidden, also when the server sends them again. */
+    fun deleteTrip(t: Trip) {
+        val e = tripEdits()
+        e.deleted += t.id; e.edits.remove(t.id)
+        settings.tripEditsJson = e.toJson()
+        // An imported trip is removed from the imports too.
+        val arr = JSONArray(settings.importedTripsJson)
+        val kept = JSONArray()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.takeIf { it.optString("id") != t.id }?.let { kept.put(it) }
+        if (kept.length() != arr.length()) settings.importedTripsJson = kept.toString()
+        remote.addLog("trips: deleted a trip by hand")
+        _ui.update { s -> s.copy(trips = s.trips.filter { it.id != t.id }) }
+    }
+
+    /** Corrects a trip's times, distance or energy by hand; kept over what the server sends. */
+    fun editTrip(t: Trip, edit: no.lionflow.app.model.TripEdits.Edit) {
+        val e = tripEdits()
+        // Keep earlier corrections for the values not changed now.
+        val before = e.edits[t.id]
+        e.edits[t.id] = no.lionflow.app.model.TripEdits.Edit(edit.start ?: before?.start, edit.end ?: before?.end, edit.km ?: before?.km, edit.kwh ?: before?.kwh)
+        settings.tripEditsJson = e.toJson()
+        _ui.update { s -> s.copy(trips = s.trips.map { if (it.id == t.id) no.lionflow.app.model.TripEdits.apply(it, edit) else it }.sortedByDescending { it.startMillis ?: 0L }) }
+    }
+
+    private fun withCarTripsOnly(list: List<Trip>): List<Trip> {
         val own = no.lionflow.app.model.CarTrips.list()
         if (own.isEmpty()) return list
         val slack = 20 * 60_000L

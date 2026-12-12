@@ -1670,11 +1670,41 @@ final class AppModel: ObservableObject {
             }
         }
         toast("Imported \(count) trips")
-        ui.trips = AppModel.newestFirst(AppModel.distinct(ui.trips + loadImportedTrips()))
+        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(AppModel.distinct(ui.trips + loadImportedTrips())))
+    }
+
+    /// Deletes a trip from the history. Trips from Peugeot's server stay hidden, also when the server sends them again.
+    func deleteTrip(_ t: Trip) {
+        var e = TripEdits(settings.tripEditsJson)
+        if !e.deleted.contains(t.id) { e.deleted.append(t.id) }
+        e.edits[t.id] = nil
+        settings.tripEditsJson = e.toJson()
+        // An imported trip is removed from the imports too.
+        if let arr = try? JSONArray(settings.importedTripsJson) {
+            let kept = JSONArray()
+            for o in arr.objects() where o.optString("id") != t.id { kept.put(o) }
+            if kept.length() != arr.length() { settings.importedTripsJson = kept.toString() }
+        }
+        remote.addLog("trips: deleted a trip by hand")
+        ui.trips = ui.trips.filter { $0.id != t.id }
+    }
+
+    /// Corrects a trip's times, distance or energy by hand; kept over what the server sends.
+    func editTrip(_ t: Trip, _ edit: TripEdits.Edit) {
+        var e = TripEdits(settings.tripEditsJson)
+        let before = e.edits[t.id]
+        e.edits[t.id] = TripEdits.Edit(start: edit.start ?? before?.start, end: edit.end ?? before?.end,
+                                       km: edit.km ?? before?.km, kwh: edit.kwh ?? before?.kwh)
+        settings.tripEditsJson = e.toJson()
+        ui.trips = AppModel.newestFirst(ui.trips.map { $0.id == t.id ? TripEdits.apply($0, edit) : $0 })
     }
 
     /** Adds the trips LionFlow logged from the car's own reports, where the carmaker's list or an import has none at that time. */
     private func withCarTrips(_ list: [Trip]) -> [Trip] {
+        TripEdits(settings.tripEditsJson).apply(withCarTripsOnly(list))
+    }
+
+    private func withCarTripsOnly(_ list: [Trip]) -> [Trip] {
         let own = CarTrips.list()
         if own.isEmpty { return list }
         let slack: Int64 = 20 * 60_000

@@ -293,6 +293,11 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         get() = p.getString("tripTags", "") ?: ""
         set(v) { p.edit().putString("tripTags", v).apply() }
 
+    /** Trips deleted or corrected by hand (see TripEdits). */
+    var tripEditsJson: String
+        get() = p.getString("tripEdits", "") ?: ""
+        set(v) { p.edit().putString("tripEdits", v).apply() }
+
     /** Trips imported from a CSV file. */
     var importedTripsJson: String
         get() = p.getString("importedTrips", "[]") ?: "[]"

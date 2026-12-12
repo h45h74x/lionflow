@@ -260,6 +260,8 @@ private struct TripDetail: View {
     let trip: Trip
     let mildHybrid: Bool
     let onDismiss: () -> Void
+    @State private var editing = false
+    @State private var confirmDelete = false
 
     private func closeButton() -> some View {
         Button(action: onDismiss) {
@@ -338,6 +340,14 @@ private struct TripDetail: View {
                         Color.clear.frame(maxWidth: .infinity).frame(height: 1)
                     }
                 }
+                // Every trip can be corrected or deleted: the server sometimes sends wrong times or two drives as one.
+                HStack {
+                    T("Edit trip").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 12).tap { editing = true }
+                    Spacer()
+                    T(confirmDelete ? "Tap again to delete" : "Delete trip").font(LfType.label).foregroundColor(c.danger).padding(.vertical, 12).tap {
+                        if confirmDelete { model.deleteTrip(trip); onDismiss() } else { confirmDelete = true }
+                    }
+                }
                 HStack {
                     Spacer()
                     PrimaryButton("Done", fill: false, action: onDismiss)
@@ -348,6 +358,86 @@ private struct TripDetail: View {
             .padding(.bottom, 24)
         }
         .background(c.bg.ignoresSafeArea())
+        .sheet(isPresented: $editing) {
+            TripEditSheet(trip: trip) { e in
+                editing = false
+                model.editTrip(trip, e)
+                onDismiss()
+            } onCancel: { editing = false }
+            .environment(\.lf, c)
+            .environmentObject(model)
+        }
+    }
+}
+
+/// Correct a trip by hand: when it started and ended, the distance and the energy used.
+private struct TripEditSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    let trip: Trip
+    let onSave: (TripEdits.Edit) -> Void
+    let onCancel: () -> Void
+    @State private var start = Date()
+    @State private var end = Date()
+    @State private var dist = ""
+    @State private var kwh = ""
+    @State private var loaded = false
+
+    private var mi: Bool { model.prefs.distanceUnit == "mi" }
+    private func num(_ t: String) -> Double? { Double(t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
+    private func millis(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+
+    var body: some View {
+        let distKm = num(dist).map { mi ? $0 / 0.621371 : $0 }
+        let kwhOk = kwh.trimmingCharacters(in: .whitespaces).isEmpty || (num(kwh) ?? -1) >= 0
+        let ok = end >= start && (distKm ?? -1) >= 0 && kwhOk
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                T("Edit trip").font(.system(size: 24, weight: .semibold)).foregroundColor(c.text)
+                DatePicker(selection: $start, displayedComponents: [.date, .hourAndMinute]) { T("Start").foregroundColor(c.text) }
+                    .onChange(of: start) { v in if end < v { end = v } }
+                DatePicker(selection: $end, displayedComponents: [.date, .hourAndMinute]) { T("End").foregroundColor(c.text) }
+                if end < start { T("The end is before the start.").font(LfType.small).foregroundColor(c.danger) }
+                VStack(alignment: .leading, spacing: 4) {
+                    T(mi ? "Distance (mi)" : "Distance (km)").font(LfType.tiny).foregroundColor(c.muted)
+                    TextField("", text: $dist).keyboardType(.decimalPad).font(LfType.body).foregroundColor(c.text)
+                        .padding(12).background(RoundedRectangle(cornerRadius: 12).strokeBorder(c.line2, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    T("Energy used (kWh)").font(LfType.tiny).foregroundColor(c.muted)
+                    TextField("", text: $kwh).keyboardType(.decimalPad).font(LfType.body).foregroundColor(c.text)
+                        .padding(12).background(RoundedRectangle(cornerRadius: 12).strokeBorder(c.line2, lineWidth: 1))
+                }
+                T("Your changes are kept, also when Peugeot sends the trip again.").font(LfType.tiny).foregroundColor(c.muted)
+                HStack {
+                    T("Cancel").font(LfType.label).foregroundColor(c.muted).padding(.vertical, 12).tap(onCancel)
+                    Spacer()
+                    T("Save").font(LfType.label).foregroundColor(ok ? c.accentInk : c.muted).padding(.vertical, 12).tap {
+                        guard ok else { return }
+                        let s = millis(start), e = millis(end)
+                        let km = distKm ?? trip.distanceKm
+                        let energy = num(kwh)
+                        onSave(TripEdits.Edit(
+                            start: s != trip.startMillis ? s : nil,
+                            end: e != trip.endMillis ? e : nil,
+                            km: abs(km - trip.distanceKm) >= 0.05 ? km : nil,
+                            kwh: energy.flatMap { abs($0 - (trip.kwh ?? 0)) >= 0.005 ? $0 : nil }))
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .background(c.bg.ignoresSafeArea())
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            let now = Date()
+            start = trip.startMillis.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now
+            end = trip.endMillis.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? start
+            let d = mi ? trip.distanceKm * 0.621371 : trip.distanceKm
+            dist = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), d)
+            if let k = trip.kwh, k > 0 { kwh = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), k) }
+        }
     }
 }
 
