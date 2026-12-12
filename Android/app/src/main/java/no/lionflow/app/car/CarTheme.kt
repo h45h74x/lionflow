@@ -13,7 +13,10 @@ object CarTheme {
 
     fun refresh(ctx: CarContext): Palette {
         val s = try { CarHub.app(ctx).settings.raw(KEY) } catch (_: Exception) { "" }
-        p = when (s) { "light" -> Palette.LIGHT; "dark" -> Palette.DARK; else -> if (ctx.isDarkMode) Palette.DARK else Palette.LIGHT }
+        val base = when (s) { "light" -> Palette.LIGHT; "dark" -> Palette.DARK; else -> if (ctx.isDarkMode) Palette.DARK else Palette.LIGHT }
+        // The accent colour chosen on the phone.
+        val accent = try { CarHub.app(ctx).settings.value.accent } catch (_: Exception) { "lime" }
+        p = base.withAccent(accent)
         return p
     }
 

@@ -80,7 +80,10 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
     val garage = MutableStateFlow<GarageInfo?>(null)
     private val messages = Wearable.getMessageClient(app)
 
+    private val prefs = app.getSharedPreferences("lf_wear", android.content.Context.MODE_PRIVATE)
+
     init {
+        if (prefs.contains("accent")) AccentState.value = Color(prefs.getLong("accent", 0xFFC6F36B))
         messages.addListener(this)
         refresh()
     }
@@ -121,6 +124,10 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
             "/lionflow/status/reply" -> {
                 busy.value = false
                 garage.value = j.optJSONObject("garage")?.let { GarageInfo(it.optString("state"), it.optBoolean("one")) }
+                if (j.has("accent")) j.optLong("accent").takeIf { it != 0L }?.let { a ->
+                    AccentState.value = Color(a)
+                    prefs.edit().putLong("accent", a).apply()
+                }
                 if (j.has("error")) { message.value = j.optString("error"); return }
                 state.value = CarState(
                     j.optString("name"), j.optString("battery"), j.optString("range"), j.optBoolean("fuel"),
@@ -156,7 +163,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val Lime = Color(0xFFC6F36B)
+/** The accent colour chosen on the phone (LionFlow's lime until the phone has said otherwise). */
+private val AccentState = androidx.compose.runtime.mutableStateOf(Color(0xFFC6F36B))
+private val Lime: Color get() = AccentState.value
 private val Ink = Color(0xFF101114)
 
 @Composable

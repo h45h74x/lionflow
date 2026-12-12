@@ -170,6 +170,8 @@ final class WatchModel: ObservableObject {
         case WatchWire.statusReply:
             busy = false
             garage = WatchWire.garage(j)
+            // The accent colour chosen on the phone.
+            if let n = j["accent"] as? NSNumber, n.int64Value != 0 { WatchAccent.argb = n.int64Value }
             if j["error"] != nil {
                 message = WatchWire.string(j, "error")
                 return
@@ -353,4 +355,13 @@ enum WatchText {
 
     /** "Updated 3 min ago". */
     static func updated(_ when: String) -> String { t("Updated %s").replacingOccurrences(of: "%s", with: when) }
+}
+
+/// The accent colour chosen on the phone (LionFlow's lime until the phone has said otherwise), kept on the watch.
+enum WatchAccent {
+    static let lime: Int64 = 0xFFC6F36B
+    static var argb: Int64 {
+        get { (UserDefaults.standard.object(forKey: "lf_watch_accent") as? NSNumber)?.int64Value ?? lime }
+        set { UserDefaults.standard.set(NSNumber(value: newValue), forKey: "lf_watch_accent") }
+    }
 }

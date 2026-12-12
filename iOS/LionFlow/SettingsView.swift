@@ -189,26 +189,23 @@ struct SettingsView: View {
                 let dark = c.isDark
                 model.update { $0.theme = v ? "system" : (dark ? "dark" : "light") }
             }
-            // The accent colour: one round button per colour.
-            HStack(spacing: 8) {
-                T("Accent colour").font(LfType.label).foregroundColor(c.text)
-                Spacer()
-                ForEach(Accent.all, id: \.id) { a in
-                    let on = model.prefs.accent == a.id
-                    Button(action: { model.update { $0.accent = a.id } }) {
-                        Circle().fill(Color(hex: a.color))
-                            .frame(width: 30, height: 30)
-                            .overlay(Circle().strokeBorder(on ? c.text : c.line2, lineWidth: on ? 3 : 1))
-                            .frame(width: 38, height: 44)
-                            .contentShape(Rectangle())
+            // The accent colour: a slider through the colour wheel, light colours only.
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    T("Accent colour").font(LfType.label).foregroundColor(c.text)
+                    Spacer()
+                    if model.prefs.accent != "lime" {
+                        Button(action: { model.update { $0.accent = "lime" } }) {
+                            T("Lime").font(LfType.small.weight(.semibold)).foregroundColor(c.accentInk).padding(.horizontal, 8).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: tr(a.name)))
-                    .accessibilityAddTraits(on ? [.isSelected] : [])
+                    Circle().fill(c.accent).frame(width: 26, height: 26).overlay(Circle().strokeBorder(c.line2, lineWidth: 1))
                 }
+                AccentSlider(hue: AccentColor.hueOf(model.prefs.accent)) { h in model.update { $0.accent = AccentColor.setting(h) } }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 6)
+            .padding(.vertical, 10)
         }
     }
 
@@ -622,5 +619,51 @@ private struct FeedbackSheet: View {
         }
         .background(c.card.ignoresSafeArea())
         .onAppear { if tech.isEmpty { tech = model.techDetails() } }
+    }
+}
+
+/// A bar with every light accent colour in order around the colour wheel; drag or tap to pick one.
+private struct AccentSlider: View {
+    let hue: Int
+    let onHue: (Int) -> Void
+    @State private var value: Double? = nil
+
+    private static let stops: [Color] = stride(from: 0, through: 360, by: 15).map { Color(argb: AccentColor.fromHue($0 % 360).color) }
+
+    var body: some View {
+        let v = value ?? Double(hue)
+        GeometryReader { geo in
+            let w = max(1, geo.size.width - 28)
+            ZStack(alignment: .leading) {
+                Capsule().fill(LinearGradient(colors: Self.stops, startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 14).padding(.horizontal, 14)
+                Circle().fill(Color(argb: AccentColor.fromHue(Int(v)).color))
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 3))
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .frame(width: 28, height: 28)
+                    .offset(x: CGFloat(v / 359) * w)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                let h = Int((min(max(0, g.location.x - 14), w) / w * 359).rounded())
+                value = Double(h)
+                onHue(h)
+            }.onEnded { _ in value = nil })
+        }
+        .frame(height: 40)
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: tr("Accent colour")))
+        .accessibilityValue(Text(verbatim: "\(Int(v))°"))
+        .accessibilityAdjustableAction { dir in
+            let h = (dir == .increment ? Int(v) + 10 : Int(v) - 10 + 360) % 360
+            onHue(h)
+        }
+    }
+}
+
+private extension Color {
+    init(argb v: Int64) {
+        self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }
 }

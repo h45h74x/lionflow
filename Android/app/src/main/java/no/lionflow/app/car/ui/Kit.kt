@@ -28,6 +28,15 @@ class Palette(
     /** The part of a route already driven, and other "done" marks. */
     val driven: Int,
 ) {
+    /** The same palette with the accent colour from the phone's Settings (lime keeps it as it is). */
+    fun withAccent(setting: String): Palette {
+        if (setting == "lime" || setting.isBlank()) return this
+        val a = no.lionflow.app.model.AccentColor.of(setting)
+        return Palette(dark, bg, card, raised, line, text, muted,
+            accent = a.color.toInt(), accentInk = (if (dark) a.color else a.inkLight).toInt(), onAccent = onAccent,
+            orange = orange, red = red, driven = driven)
+    }
+
     companion object {
         val DARK = Palette(
             true,

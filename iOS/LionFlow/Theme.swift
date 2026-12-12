@@ -56,53 +56,26 @@ struct LfColors {
         onAccent: Color(hex: 0xFF0D0E10))
 }
 
-/// An accent colour to pick in Settings (lime is LionFlow's own): the colour itself (also the accent in dark mode),
-/// its darker forms for text and meters on the light theme, and the soft "all good" colours in dark and light.
-struct Accent {
-    let id: String
-    let name: String
-    let color: UInt32
-    let inkLight: UInt32
-    let meterLight: UInt32
-    let okBgDark: UInt32
-    let okLineDark: UInt32
-    let okTextDark: UInt32
-    let okBgLight: UInt32
-    let okLineLight: UInt32
-    let okTextLight: UInt32
-
-    static let all = [
-        Accent(id: "lime", name: "Lime", color: 0xFFC6F36B, inkLight: 0xFF3F6600, meterLight: 0xFF558F00,
-               okBgDark: 0xFF1A1E12, okLineDark: 0xFF2F3A1A, okTextDark: 0xFFE4F7C2, okBgLight: 0xFFEEF5D8, okLineLight: 0xFFD0E39C, okTextLight: 0xFF2A4300),
-        Accent(id: "blue", name: "Blue", color: 0xFF7DB7FF, inkLight: 0xFF1F5FBF, meterLight: 0xFF2B6FD6,
-               okBgDark: 0xFF121A26, okLineDark: 0xFF1E2C40, okTextDark: 0xFFD6E6FF, okBgLight: 0xFFE3EEFC, okLineLight: 0xFFB9D3F7, okTextLight: 0xFF123A73),
-        Accent(id: "teal", name: "Teal", color: 0xFF5EEAD4, inkLight: 0xFF0F6E62, meterLight: 0xFF13897A,
-               okBgDark: 0xFF0F1F1D, okLineDark: 0xFF1B3833, okTextDark: 0xFFCFF7F0, okBgLight: 0xFFDDF6F2, okLineLight: 0xFFA9E6DC, okTextLight: 0xFF0B4A42),
-        Accent(id: "violet", name: "Violet", color: 0xFFB9A6FF, inkLight: 0xFF5A3FC0, meterLight: 0xFF6A4FD6,
-               okBgDark: 0xFF19162A, okLineDark: 0xFF2B2547, okTextDark: 0xFFE5DEFF, okBgLight: 0xFFECE7FD, okLineLight: 0xFFCFC4F7, okTextLight: 0xFF35237A),
-        Accent(id: "pink", name: "Pink", color: 0xFFFF8FC7, inkLight: 0xFFA3245F, meterLight: 0xFFC2367A,
-               okBgDark: 0xFF24141C, okLineDark: 0xFF3D2230, okTextDark: 0xFFFFD9EC, okBgLight: 0xFFFCE6F1, okLineLight: 0xFFF2BFD9, okTextLight: 0xFF6B1840),
-    ]
-}
-
 extension LfColors {
-    /// The theme's colours with another accent colour (`id` from `Accent.all`; lime, or one not known, leaves them as they are).
-    func withAccent(_ id: String) -> LfColors {
-        guard let a = Accent.all.first(where: { $0.id == id }), a.id != "lime" else { return self }
+    /// The theme's colours with the accent colour from Settings (see `AccentColor`; lime leaves them as they are).
+    func withAccent(_ setting: String) -> LfColors {
+        if setting == "lime" || setting.isEmpty { return self }
+        let a = AccentColor.of(setting)
+        func col(_ v: Int64) -> Color { Color(hex: UInt32(truncatingIfNeeded: v)) }
         var c = self
-        c.accent = Color(hex: a.color)
+        c.accent = col(a.color)
         if isDark {
-            c.accentInk = Color(hex: a.color)
-            c.meter = Color(hex: a.color)
-            c.okBg = Color(hex: a.okBgDark)
-            c.okLine = Color(hex: a.okLineDark)
-            c.okText = Color(hex: a.okTextDark)
+            c.accentInk = col(a.color)
+            c.meter = col(a.color)
+            c.okBg = col(a.okBgDark)
+            c.okLine = col(a.okLineDark)
+            c.okText = col(a.okTextDark)
         } else {
-            c.accentInk = Color(hex: a.inkLight)
-            c.meter = Color(hex: a.meterLight)
-            c.okBg = Color(hex: a.okBgLight)
-            c.okLine = Color(hex: a.okLineLight)
-            c.okText = Color(hex: a.okTextLight)
+            c.accentInk = col(a.inkLight)
+            c.meter = col(a.meterLight)
+            c.okBg = col(a.okBgLight)
+            c.okLine = col(a.okLineLight)
+            c.okText = col(a.okTextLight)
         }
         return c
     }

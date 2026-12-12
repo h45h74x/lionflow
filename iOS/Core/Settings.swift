@@ -2,7 +2,7 @@ import Foundation
 
 struct AppSettings: Equatable {
     var theme = "dark"                // dark | light | system
-    var accent = "lime"               // the accent colour: lime | blue | teal | violet | pink
+    var accent = "lime"               // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     var distanceUnit = "km"           // km | mi
     var tempUnit = "c"                // c | f
     var autoRefresh = true

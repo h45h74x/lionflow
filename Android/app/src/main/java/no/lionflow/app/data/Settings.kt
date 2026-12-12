@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class AppSettings(
     val theme: String = "dark",          // dark | light | system
-    val accent: String = "lime",         // the accent colour: lime | blue | teal | violet | pink
+    val accent: String = "lime",         // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     val distanceUnit: String = "km",     // km | mi
     val tempUnit: String = "c",          // c | f
     val autoRefresh: Boolean = true,

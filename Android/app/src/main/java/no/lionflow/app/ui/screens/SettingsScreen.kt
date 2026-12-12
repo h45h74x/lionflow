@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -99,18 +100,16 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             ToggleRow("Follow the phone's setting", "Switches between light and dark with the phone", system) { v ->
                 set { it.copy(theme = if (v) "system" else if (c.isDark) "dark" else "light") }
             }
-            // The accent colour: one round button per colour.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Accent colour", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
-                no.lionflow.app.ui.theme.ACCENTS.forEach { a ->
-                    val on = s.accent == a.id
-                    val label = no.lionflow.app.ui.l10n.L10n.tr(a.name)
-                    Box(Modifier.padding(start = 8.dp).size(30.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(androidx.compose.ui.graphics.Color(a.color))
-                        .border(if (on) 3.dp else 1.dp, if (on) c.text else c.line2, androidx.compose.foundation.shape.CircleShape)
-                        .clickable { set { it.copy(accent = a.id) } }
-                        .semantics { contentDescription = label; selected = on })
+            // The accent colour: a slider through the colour wheel, light colours only.
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Accent colour", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+                    if (s.accent != "lime") Text("Lime", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                        modifier = Modifier.clickable { set { it.copy(accent = "lime") } }.padding(horizontal = 8.dp, vertical = 4.dp))
+                    Box(Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.accent)
+                        .border(1.dp, c.line2, androidx.compose.foundation.shape.CircleShape))
                 }
+                AccentSlider(no.lionflow.app.model.AccentColor.hueOf(s.accent)) { h -> set { it.copy(accent = no.lionflow.app.model.AccentColor.setting(h)) } }
             }
         }
 
@@ -644,4 +643,27 @@ private fun FeedbackDialog(vm: AppViewModel, fieldColors: androidx.compose.mater
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel", color = c.muted) } },
     )
+}
+
+
+/** A bar with every light accent colour in order around the colour wheel; drag or tap to pick one. */
+@Composable
+private fun AccentSlider(hue: Int, onHue: (Int) -> Unit) {
+    val stops = remember { (0..360 step 15).map { androidx.compose.ui.graphics.Color(no.lionflow.app.model.AccentColor.fromHue(it % 360).color) } }
+    var v by remember(hue) { mutableStateOf(hue.toFloat()) }
+    val label = no.lionflow.app.ui.l10n.L10n.tr("Accent colour")
+    Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(14.dp).clip(RoundedCornerShape(7.dp))
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(stops)))
+        androidx.compose.material3.Slider(
+            value = v, valueRange = 0f..359f,
+            onValueChange = { v = it; onHue(it.toInt()) },
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = androidx.compose.ui.graphics.Color(no.lionflow.app.model.AccentColor.fromHue(v.toInt()).color),
+                activeTrackColor = androidx.compose.ui.graphics.Color.Transparent,
+                inactiveTrackColor = androidx.compose.ui.graphics.Color.Transparent,
+            ),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        )
+    }
 }
