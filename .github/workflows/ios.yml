@@ -313,8 +313,10 @@ jobs:
           xcodebuild -version
           which xcodegen || brew install xcodegen
           xcodegen generate
-          base="$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9]+)\.([0-9]+).*/\1.\2/')"
-          echo "IOS_VERSION=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          # TestFlight and the App Store: the version stays as written in project.yml (MARKETING_VERSION) and only the
+          # build number goes up. Apple then gives most new builds of a version a quick beta review instead of a full
+          # one. Raise MARKETING_VERSION after each version sent to the App Store.
+          echo "IOS_VERSION=$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9.]+)".*/\1/')" >> "$GITHUB_ENV"
 
       - name: The App Store Connect key
         if: ${{ env.HAS_KEY == 'true' }}
