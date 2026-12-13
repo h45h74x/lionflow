@@ -491,7 +491,7 @@ final class TourTests: XCTestCase {
     func test12UpdateAndSignatureNotes() {
         demo("Home", "-sample-updates")
         see("Update available")
-        see("0.1.9999 is ready")
+        see("9.9.9999 is ready")
         see("Refresh LionFlow soon")
         snap("app-notes")
         if tap("Later", scrolls: 2) {
@@ -503,7 +503,7 @@ final class TourTests: XCTestCase {
         demo("Settings", "-sample-updates")
         if reach("App signature", scrolls: 20) != nil {
             see("Valid until")
-            see("0.1.9999 is ready")
+            see("9.9.9999 is ready")
             snap("settings-app-section")
         }
         demo("Home")

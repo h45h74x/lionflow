@@ -32,7 +32,7 @@ final class AppUpdates: ObservableObject {
         version = (bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
         build = (bundle.infoDictionary?["CFBundleVersion"] as? String) ?? ""
         dismissed = UserDefaults.standard.integer(forKey: Self.dismissedKey)
-        // "-sample-updates" for the pictures and the walk-through: a build 0.1.9999 and 20 hours of signature left.
+        // "-sample-updates" for the pictures and the walk-through: a build 9.9.9999 (newer than any real one) and 20 hours of signature left.
         sample = ProcessInfo.processInfo.arguments.contains("-sample-updates")
         #if targetEnvironment(simulator)
         fromApple = false
@@ -41,7 +41,7 @@ final class AppUpdates: ObservableObject {
         #endif
         if sample {
             signedUntil = Date().addingTimeInterval(20 * 3600)
-            latest = IOSRelease.Build(version: "0.1.9999", build: 9999, downloadURL: IOSRelease.pageURL,
+            latest = IOSRelease.Build(version: "9.9.9999", build: 9999, downloadURL: IOSRelease.pageURL,
                                       notes: "A sample of what a new build says about itself.")
             dismissed = 0
         } else {
