@@ -1260,7 +1260,8 @@ final class AppModel: ObservableObject {
                 self.ui.commandInProgress = nil
                 self.ui.commandProgress = nil
                 self.remote.addLog("\(label) failed: \(reason)")
-                self.toast("\(label): \(reason)")
+                // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
+                self.toast("\(label) didn't go through: \(reason)")
             }
         }
     }

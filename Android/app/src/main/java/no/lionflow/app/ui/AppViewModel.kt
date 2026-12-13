@@ -939,7 +939,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     holdPrecond = null; holdLock = null
                     _ui.update { it.copy(commandInProgress = null, commandProgress = null) }
                     remote.addLog("$label failed: ${r.reason}")
-                    toast("$label: ${r.reason}")
+                    // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
+                    toast("$label didn't go through: ${r.reason}")
                 }
             }
         }

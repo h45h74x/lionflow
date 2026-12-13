@@ -132,9 +132,14 @@ enum OsmChargers {
     static func near(_ lat: Double, _ lon: Double, radiusM: Int = 12000, limit: Int = 80, amenity: String = "charging_station") async throws -> [Charger] {
         var networkOnly = true
         var last: Error? = nil
+        // An empty answer only counts when no other server finds anything.
+        var emptySeen = false
         for url in endpoints {
             do {
-                return try await query(url, lat, lon, radiusM, limit, amenity)
+                let found = try await query(url, lat, lon, radiusM, limit, amenity)
+                if !found.isEmpty { return found }
+                emptySeen = true
+                networkOnly = false
             } catch let e as URLError {
                 if e.code == .cancelled { throw e }
                 last = e
@@ -145,6 +150,7 @@ enum OsmChargers {
                 last = error
             }
         }
+        if emptySeen { return [] }
         // Every try failed because there was no connection: say so; otherwise the servers are busy.
         if networkOnly, let e = last { throw e }
         throw BusyException()
@@ -157,8 +163,9 @@ enum OsmChargers {
             do {
                 let req = try Http.request(url, method: "POST", headers: [("User-Agent", Http.userAgent), ("Content-Type", "application/x-www-form-urlencoded")],
                                            body: Data(("data=" + urlEncode(q)).utf8))
-                if case .object(let j)? = try await Http.json(req) { return j }
-                return JSONObject()
+                // A server can answer "OK" with an error ("your queries are banned") and no list: ask the next one.
+                if case .object(let j)? = try await Http.json(req), !j.has("error"), j.optJSONArray("elements") != nil { return j }
+                last = BusyException()
             } catch let e as ApiException {
                 last = e
                 if e.code != 429 && e.code < 500 { throw e }
@@ -189,7 +196,9 @@ enum OsmChargers {
             ");out center \(limit);"
         let req = try Http.request(endpoint, method: "POST", headers: [("User-Agent", Http.userAgent), ("Content-Type", "application/x-www-form-urlencoded")],
                                    body: Data(("data=" + urlEncode(q)).utf8))
-        guard case .object(let j)? = try await Http.json(req) else { return [] }
+        guard case .object(let j)? = try await Http.json(req) else { throw BusyException() }
+        // A server can answer "OK" with an error ("your queries are banned") and no list at all.
+        if j.has("error") || j.optJSONArray("elements") == nil { throw BusyException() }
         // A server that ran out of time answers "OK" with a remark and no data.
         if !j.optString("remark").allSatisfy({ $0.isWhitespace }) && (j.optJSONArray("elements")?.length() ?? 0) == 0 { throw BusyException() }
         return parse(j, amenity)

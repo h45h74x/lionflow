@@ -246,6 +246,12 @@ object OsmChargers {
         // 2. Ask the free ones at once and the others a little later; the first good answer wins.
         val result = kotlinx.coroutines.CompletableDeferred<JSONObject>()
         val failed = java.util.concurrent.atomic.AtomicInteger(0)
+        // An empty answer is kept aside: it only counts when no other server finds anything (a server that refuses
+        // some users answers in a few ms, so an empty answer must not win the race).
+        val empty = java.util.concurrent.atomic.AtomicReference<JSONObject?>(null)
+        fun oneDone() {
+            if (failed.incrementAndGet() == usable.size) empty.get()?.let { result.complete(it) } ?: result.completeExceptionally(BusyException())
+        }
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
         usable.forEachIndexed { i, (url, wait) ->
             scope.launch {
@@ -255,18 +261,21 @@ object OsmChargers {
                     val req = Request.Builder().url(url).header("User-Agent", Http.CONTACT_AGENT)
                         .post(okhttp3.FormBody.Builder().add("data", q).build()).build()
                     val j = Http.json(req) as? JSONObject ?: JSONObject()
+                    // A server can answer "OK" with an error ("your queries are banned") and no list at all.
+                    if (j.has("error") || j.optJSONArray("elements") == null) throw java.io.IOException("server refused: " + j.optString("error").take(80))
+                    val n = j.optJSONArray("elements")?.length() ?: 0
                     // A server that ran out of time answers "OK" with a remark and no data.
-                    if (j.optString("remark").isNotBlank() && (j.optJSONArray("elements")?.length() ?: 0) == 0) throw java.io.IOException("server gave up")
-                    result.complete(j)
+                    if (j.optString("remark").isNotBlank() && n == 0) throw java.io.IOException("server gave up")
+                    if (n == 0) { empty.compareAndSet(null, j); oneDone() } else result.complete(j)
                 } catch (e: Exception) {
-                    if (failed.incrementAndGet() == usable.size) result.completeExceptionally(BusyException())
+                    oneDone()
                 }
             }
         }
         return try {
             kotlinx.coroutines.withTimeout(40_000L) { result.await() }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-            throw BusyException()
+            empty.get() ?: throw BusyException()
         } finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
