@@ -95,6 +95,11 @@
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
 
+        <!-- Charge limit: an alarm that may wake a sleeping phone, so the limit is checked in time -->
+        <receiver
+            android:name=".work.ChargeLimitAlarmReceiver"
+            android:exported="false" />
+
         <!-- Android Auto -->
         <meta-data
             android:name="com.google.android.gms.car.application"

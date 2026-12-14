@@ -22,6 +22,17 @@ import org.json.JSONObject
  */
 class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
+    /** Only asked for on Android 11 and older, when the charge limit's alarm runs this check right away. */
+    override suspend fun getForegroundInfo(): androidx.work.ForegroundInfo {
+        val ch = "charge_limit_check"
+        val nm = applicationContext.getSystemService(android.app.NotificationManager::class.java)
+        nm?.createNotificationChannel(android.app.NotificationChannel(ch, no.lionflow.app.ui.l10n.tr("Charge limit"), android.app.NotificationManager.IMPORTANCE_LOW))
+        val n = NotificationCompat.Builder(applicationContext, ch).setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("LionFlow").setContentText(no.lionflow.app.ui.l10n.tr("Getting car status…"))
+            .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true).build()
+        return androidx.work.ForegroundInfo(21, n)
+    }
+
     override suspend fun doWork(): Result {
         val app = applicationContext as LionFlowApp
         val s = app.settings.value
@@ -39,7 +50,7 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 if (now - (st.updatedAtMillis ?: now) > 15 * 60_000L && now - lastWake > 10 * 60_000L) {
                     app.settings.setRaw("limitWakeAt", now.toString())
                     try {
-                        Waker.wake(app)
+                        Waker.wake(app, force = true)
                         st = no.lionflow.app.model.ChargePower.record(app.api.readStatus(vehicle))
                         app.remote.addLog("charge limit: no report for ${(now - (st.updatedAtMillis ?: now)) / 60_000} min → woke the car, now ${st.batteryPct?.toInt()} %")
                     } finally { app.remote.disconnect() }
@@ -68,6 +79,12 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
                         .build())
             }
+            // Charging towards LionFlow's limit: make sure a check comes in time even when the phone sleeps deeply.
+            if (st.energyType != "Fuel" && s.chargeLimitOn && st.isCharging && app.remote.isSetUp && (st.batteryPct ?: 100.0) < s.chargeLimitPct) {
+                val kw = no.lionflow.app.model.ChargePower.reading(st)?.kw ?: 0.0
+                val toLimitMin = if (kw > 0.5) (s.chargeLimitPct - (st.batteryPct ?: 0.0)) / 100.0 * no.lionflow.app.model.ChargePower.usableKwh(st) / kw * 60.0 else 20.0
+                ChargeLimitAlarm.schedule(applicationContext, ((toLimitMin - 3.0) * 60_000.0).toLong())
+            } else ChargeLimitAlarm.cancel(applicationContext)
             if (!anyOn) return Result.success()
             val prev = JSONObject(app.settings.notifySnapshot)
             val now = System.currentTimeMillis()
