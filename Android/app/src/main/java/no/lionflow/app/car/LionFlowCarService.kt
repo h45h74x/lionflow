@@ -165,8 +165,8 @@ class MainSession : Session() {
         CarHub.loadTrips(carContext)
         if (intent.action == CarContext.ACTION_NAVIGATE) android.os.Handler(android.os.Looper.getMainLooper()).post { navigate(intent) }
         // LionFlow draws its own screens, which are tapped on. With "Plain lists in the car" on (for a car without a
-        // touch screen), and until someone has signed in, Android Auto's own tiles and lists are used.
-        return if (!ui.plain && CarHub.app(carContext).api.isSignedIn) HomeScreen(carContext, ui) else OverviewScreen(carContext, ui)
+        // touch screen), Android Auto's own tiles and lists are used. Without a car account the sample car is shown.
+        return if (!ui.plain) HomeScreen(carContext, ui) else OverviewScreen(carContext, ui)
     }
 }
 
@@ -207,10 +207,6 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
 
     override fun build(): Template {
         val app = CarHub.app(carContext)
-        if (!app.api.isSignedIn) {
-            return MessageTemplate.Builder(tr("Not signed in to a car account."))
-                .setTitle(tr("LionFlow")).setHeaderAction(Action.APP_ICON).build()
-        }
         val s = app.settings.value
         val st = CarHub.status.value
         // The strip holds at most two buttons, icons only: the first two chosen on the phone (Android Auto's own look
