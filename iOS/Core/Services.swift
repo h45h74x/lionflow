@@ -118,6 +118,72 @@ struct BusyException: Error, LocalizedError {
     var errorDescription: String? { "The free charger servers are busy right now" }
 }
 
+/// France's national list of public chargers (IRVE, data.gouv.fr, through the ODRE open-data API: free, no key,
+/// Licence Ouverte). Each row is one charge point; the rows of a station share `id_station_itinerance`.
+/// Same as the Android app.
+enum IrveChargers {
+    private static let url = "https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/bornes-irve/exports/json"
+
+    /** Mainland France and Corsica (near the borders the list holds only the French side). */
+    static func covers(_ lat: Double, _ lon: Double) -> Bool {
+        (lat >= 42.33 && lat <= 51.09 && lon >= -4.8 && lon <= 8.23) || (lat >= 41.33 && lat <= 43.03 && lon >= 8.53 && lon <= 9.57)
+    }
+
+    static func near(_ lat: Double, _ lon: Double, radiusM: Int, limit: Int) async throws -> [Charger] {
+        let dLat = Double(radiusM) / 111_320.0
+        let dLon = Double(radiusM) / (111_320.0 * max(cos(lat * .pi / 180), 0.2))
+        func f(_ v: Double) -> String { String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), v) }
+        let whereText = "consolidated_latitude >= \(f(lat - dLat)) and consolidated_latitude <= \(f(lat + dLat)) and " +
+            "consolidated_longitude >= \(f(lon - dLon)) and consolidated_longitude <= \(f(lon + dLon))"
+        let select = "id_station_itinerance,nom_station,nom_enseigne,nom_operateur,adresse_station,consolidated_latitude,consolidated_longitude,puissance_nominale,nbre_pdc"
+        func q(_ s: String) -> String { urlEncode(s).replacingOccurrences(of: "+", with: "%20") }
+        var req = try Http.request(url + "?select=" + q(select) + "&where=" + q(whereText) + "&limit=4000", headers: [("User-Agent", Http.contactAgent)])
+        req.timeoutInterval = 12
+        let rows = try JSONArray(try await Http.text(req))
+        return parse(rows, lat, lon, radiusM: radiusM, limit: limit)
+    }
+
+    static func parse(_ rows: JSONArray, _ lat: Double, _ lon: Double, radiusM: Int, limit: Int) -> [Charger] {
+        struct St { var id: String; var name: String; var lat: Double; var lon: Double; var kw: Double; var pts: Int; var declared: Int; var address: String }
+        func text(_ r: JSONObject, _ key: String) -> String {
+            let s = r.optString(key).trimmingCharacters(in: .whitespaces)
+            return s == "null" ? "" : s
+        }
+        var order: [String] = []
+        var byId: [String: St] = [:]
+        for r in rows.objects() {
+            let la = r.optDouble("consolidated_latitude")
+            let lo = r.optDouble("consolidated_longitude")
+            if la.isNaN || lo.isNaN { continue }
+            var id = text(r, "id_station_itinerance")
+            if id.isEmpty { id = String(format: "%.5f,%.5f", locale: Locale(identifier: "en_US_POSIX"), la, lo) }
+            var kw = r.optDouble("puissance_nominale", 0)
+            if kw.isNaN { kw = 0 }
+            if kw > 1000 { kw /= 1000 }   // some stations give watts
+            if byId[id] == nil {
+                let name = ["nom_enseigne", "nom_operateur", "nom_station"].map { text(r, $0) }.first { !$0.isEmpty } ?? "Charging station"
+                byId[id] = St(id: id, name: name, lat: la, lon: lo, kw: 0, pts: 0, declared: 0, address: text(r, "adresse_station"))
+                order.append(id)
+            }
+            byId[id]!.pts += 1
+            byId[id]!.kw = max(byId[id]!.kw, kw)
+            byId[id]!.declared = max(byId[id]!.declared, r.optInt("nbre_pdc", 0))
+        }
+        let cosLat = cos(lat * .pi / 180)
+        let near: [(St, Double)] = order.compactMap { id in
+            guard let s = byId[id] else { return nil }
+            let dy = (s.lat - lat) * 111_320.0
+            let dx = (s.lon - lon) * 111_320.0 * cosLat
+            let d = (dx * dx + dy * dy).squareRoot()
+            return d <= Double(radiusM) ? (s, d) : nil
+        }
+        let sorted = near.enumerated().sorted { $0.element.1 != $1.element.1 ? $0.element.1 < $1.element.1 : $0.offset < $1.offset }.map { $0.element.0 }
+        return sorted.prefix(limit).map { s in
+            Charger(id: "irve-" + s.id, name: s.name, lat: s.lat, lon: s.lon, maxKw: s.kw, points: max(s.pts, s.declared), address: s.address, distanceM: nil)
+        }
+    }
+}
+
 enum OsmChargers {
     /** Free public Overpass servers, tried in order — the main one is often busy (HTTP 429). */
     private static let endpoints = [
@@ -130,6 +196,15 @@ enum OsmChargers {
     /// Asks the servers one after the other until one answers with chargers. A server that refuses, is busy, can't
     /// be reached or gave up on the search (an answer with a remark and no places) is skipped.
     static func near(_ lat: Double, _ lon: Double, radiusM: Int = 12000, limit: Int = 80, amenity: String = "charging_station") async throws -> [Charger] {
+        // In France the national charger list (IRVE) is asked first; when it fails or finds nothing, OpenStreetMap.
+        if amenity == "charging_station" && IrveChargers.covers(lat, lon) {
+            do {
+                let list = try await IrveChargers.near(lat, lon, radiusM: radiusM, limit: limit)
+                if !list.isEmpty { return list }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
+        }
         var networkOnly = true
         var last: Error? = nil
         // An empty answer only counts when no other server finds anything.

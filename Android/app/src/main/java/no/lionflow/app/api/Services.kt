@@ -211,6 +211,13 @@ object OsmChargers {
      * it gives up after about 45 s, instead of asking one slow server after the other for minutes.
      */
     suspend fun near(lat: Double, lon: Double, radiusM: Int = 12000, limit: Int = 80, amenity: String = "charging_station"): List<Charger> {
+        // In France the national charger list (IRVE) is asked first; when it fails or finds nothing, OpenStreetMap.
+        if (amenity == "charging_station" && IrveChargers.covers(lat, lon)) {
+            try {
+                val list = IrveChargers.near(lat, lon, radiusM, limit)
+                if (list.isNotEmpty()) return list
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
         val q = "[out:json][timeout:25];(" +
             "node[\"amenity\"=\"$amenity\"](around:$radiusM,$lat,$lon);" +
             "way[\"amenity\"=\"$amenity\"](around:$radiusM,$lat,$lon);" +
@@ -315,6 +322,69 @@ object OsmChargers {
     }
 }
 
+
+/**
+ * France's national list of public chargers (IRVE, data.gouv.fr, through the ODRE open-data API: free, no key,
+ * Licence Ouverte). Each row is one charge point; the rows of a station share `id_station_itinerance`.
+ */
+object IrveChargers {
+    private const val URL = "https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/bornes-irve/exports/json"
+
+    /** Mainland France and Corsica (near the borders the list holds only the French side). */
+    fun covers(lat: Double, lon: Double): Boolean =
+        (lat in 42.33..51.09 && lon in -4.8..8.23) || (lat in 41.33..43.03 && lon in 8.53..9.57)
+
+    suspend fun near(lat: Double, lon: Double, radiusM: Int, limit: Int): List<Charger> = withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dLat = radiusM / 111_320.0
+        val dLon = radiusM / (111_320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.2))
+        fun f(v: Double) = String.format(Locale.US, "%.5f", v)
+        val where = "consolidated_latitude >= ${f(lat - dLat)} and consolidated_latitude <= ${f(lat + dLat)} and " +
+            "consolidated_longitude >= ${f(lon - dLon)} and consolidated_longitude <= ${f(lon + dLon)}"
+        val url = URL.toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id_station_itinerance,nom_station,nom_enseigne,nom_operateur,adresse_station,consolidated_latitude,consolidated_longitude,puissance_nominale,nbre_pdc")
+            .addQueryParameter("where", where)
+            .addQueryParameter("limit", "4000")
+            .build()
+        val c = Http.client.newBuilder().callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
+        val req = Request.Builder().url(url).header("User-Agent", Http.CONTACT_AGENT).get().build()
+        val text = c.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw java.io.IOException("IRVE ${resp.code}")
+            resp.body?.string().orEmpty()
+        }
+        parse(JSONArray(text), lat, lon, radiusM, limit)
+    }
+
+    fun parse(rows: JSONArray, lat: Double, lon: Double, radiusM: Int, limit: Int): List<Charger> {
+        class St(val id: String, var name: String, var lat: Double, var lon: Double, var kw: Double, var pts: Int, var declared: Int, var address: String)
+        val byId = LinkedHashMap<String, St>()
+        for (i in 0 until rows.length()) {
+            val r = rows.optJSONObject(i) ?: continue
+            val la = r.optDouble("consolidated_latitude")
+            val lo = r.optDouble("consolidated_longitude")
+            if (la.isNaN() || lo.isNaN()) continue
+            val id = r.optString("id_station_itinerance").ifBlank { "${f5(la)},${f5(lo)}" }
+            var kw = r.optDouble("puissance_nominale", 0.0).takeIf { !it.isNaN() } ?: 0.0
+            if (kw > 1000) kw /= 1000   // some stations give watts
+            val name = listOf("nom_enseigne", "nom_operateur", "nom_station").map { r.optString(it).trim() }
+                .firstOrNull { it.isNotBlank() && it != "null" } ?: "Charging station"
+            val st = byId.getOrPut(id) { St(id, name, la, lo, 0.0, 0, 0, r.optString("adresse_station").takeIf { it != "null" }.orEmpty()) }
+            st.pts++
+            if (kw > st.kw) st.kw = kw
+            st.declared = maxOf(st.declared, r.optInt("nbre_pdc", 0))
+        }
+        val cosLat = Math.cos(Math.toRadians(lat))
+        return byId.values.map { s ->
+            val dy = (s.lat - lat) * 111_320.0
+            val dx = (s.lon - lon) * 111_320.0 * cosLat
+            s to Math.sqrt(dx * dx + dy * dy)
+        }.filter { it.second <= radiusM }.sortedBy { it.second }.take(limit).map { (s, _) ->
+            Charger(id = "irve-${s.id}", name = s.name, lat = s.lat, lon = s.lon, maxKw = s.kw,
+                points = maxOf(s.pts, s.declared), address = s.address, distanceM = null)
+        }
+    }
+
+    private fun f5(v: Double) = String.format(Locale.US, "%.5f", v)
+}
 
 fun Charger.toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("lat", lat).put("lon", lon)
     .put("kw", maxKw).put("points", points).put("address", address)

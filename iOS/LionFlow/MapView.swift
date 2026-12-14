@@ -683,7 +683,7 @@ private struct MapScreen: View {
                     }
                 }
             }
-            T(model.ui.chargers.isEmpty ? "Map: Apple Maps" : "Map: Apple Maps · Chargers: OpenStreetMap").font(.system(size: 10)).foregroundColor(c.muted)
+            T(model.ui.chargers.isEmpty ? "Map: Apple Maps" : model.ui.chargers.contains { $0.id.hasPrefix("irve-") } ? "Map: Apple Maps · Chargers: IRVE (data.gouv.fr)" : "Map: Apple Maps · Chargers: OpenStreetMap").font(.system(size: 10)).foregroundColor(c.muted)
                 .tap { platform.openUrl("https://www.openstreetmap.org/copyright") }
         }
         .padding(16)
