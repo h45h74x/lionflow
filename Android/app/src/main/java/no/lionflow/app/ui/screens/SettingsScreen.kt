@@ -208,7 +208,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
                 val reported = ui.status?.capacityKwh?.takeIf { ui.status?.energyType == "Electric" && it in 10.0..42.0 }
                 LinkRow("Battery size", when {
-                    s.batteryKwh > 0 -> "${s.batteryKwh.toInt()} kWh usable · used to work out charging kW"
+                    s.batteryKwh > 0 -> "${kwhText(s.batteryKwh)} kWh usable · used to work out charging kW"
                     reported != null -> no.lionflow.app.ui.l10n.L10n.tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replace("{0}", "%.1f".format(no.lionflow.app.ui.l10n.L10n.locale, reported))
                     else -> "Automatic (from the car) · used to work out charging kW and energy"
                 }, LfIcons.Bolt, last = true) { editBattery = true }
@@ -431,14 +431,14 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         )
     }
     if (editBattery) {
-        var txt by remember { mutableStateOf(if (s.batteryKwh > 0) s.batteryKwh.toInt().toString() else "") }
+        var txt by remember { mutableStateOf(if (s.batteryKwh > 0) kwhText(s.batteryKwh) else "") }
         AlertDialog(
             onDismissRequest = { editBattery = false }, containerColor = c.card,
             title = { Text("Battery size", color = c.text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Usable capacity in kWh. Leave empty to use what the car reports. Examples: E-5008 73 kWh, e-208/e-2008 46–51 kWh, plug-in hybrids about 10–12 kWh.", style = Type.small, color = c.muted)
-                    OutlinedTextField(txt, { txt = it.filter { ch -> ch.isDigit() || ch == '.' }.take(5) }, singleLine = true, label = { Text("kWh") }, colors = fieldColors,
+                    OutlinedTextField(txt, { txt = it.replace(',', '.').filter { ch -> ch.isDigit() || ch == '.' }.take(5) }, singleLine = true, label = { Text("kWh") }, colors = fieldColors,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
                 }
             },
@@ -677,3 +677,7 @@ private fun AccentSlider(hue: Int, onHue: (Int) -> Unit) {
         )
     }
 }
+
+/** A battery size as typed: "73", or "46.3" with its decimal. */
+private fun kwhText(kwh: Double): String =
+    if (kwh % 1.0 == 0.0) kwh.toInt().toString() else String.format(java.util.Locale.US, "%.1f", kwh)

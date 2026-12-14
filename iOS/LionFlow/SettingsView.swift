@@ -384,7 +384,7 @@ struct SettingsView: View {
                 // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
                 let st = model.ui.status
                 let reported = st?.energyType == "Electric" ? st?.capacityKwh.flatMap { (10...42).contains($0) ? $0 : nil } : nil
-                LinkRow(title: "Battery size", subtitle: s.batteryKwh > 0 ? "\(JSONValue.javaInt(s.batteryKwh)) kWh usable · used to work out charging kW"
+                LinkRow(title: "Battery size", subtitle: s.batteryKwh > 0 ? "\(kwhText(s.batteryKwh)) kWh usable · used to work out charging kW"
                     : reported.map { tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replacingOccurrences(of: "{0}", with: String(format: "%.1f", $0)) }
                     ?? "Automatic (from the car) · used to work out charging kW and energy", icon: LfIcons.bolt, last: true) { sheet = .battery }
             }
@@ -607,7 +607,7 @@ private struct BatteryEditor: View {
             if loaded { return }
             loaded = true
             let kwh = model.prefs.batteryKwh
-            text = kwh > 0 ? String(JSONValue.javaInt(kwh)) : ""
+            text = kwh > 0 ? kwhText(kwh) : ""
         }
     }
 }
@@ -756,4 +756,9 @@ private extension Color {
     init(argb v: Int64) {
         self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }
+}
+
+/// A battery size as typed: "73", or "46.3" with its decimal.
+private func kwhText(_ kwh: Double) -> String {
+    kwh.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(kwh)) : String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), kwh)
 }
