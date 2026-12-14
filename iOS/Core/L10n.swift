@@ -21,8 +21,9 @@ enum L10n {
         ("pt", "Português"),
         ("pl", "Polski"),
         ("it", "Italiano"),
+        ("hu", "Magyar"),
     ]
-    static let columns = ["fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it"]
+    static let columns = ["fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it", "hu"]
 
     private struct Template {
         let regex: NSRegularExpression
