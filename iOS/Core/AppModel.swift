@@ -1726,6 +1726,68 @@ final class AppModel: ObservableObject {
         return a.objects().map { CarTrips.importedTrip($0) }
     }
 
+    // MARK: Backup
+
+    /** Everything kept on this phone in one file, without the sign-in (see Backup). */
+    func exportBackup() throws -> URL {
+        if isDemo { throw AppError("Couldn't make the backup") }
+        if let v = ui.vehicle { settings.setNameFor(v.vin, settings.value.carName) }
+        let dir = services.cacheDir.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(Backup.fileName)
+        try Backup.export(settings.defaults, filesDir: services.filesDir, cars: signedInCars()).write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+
+    /** The cars of every account signed in on this phone. */
+    private func signedInCars() -> [String] {
+        var seen = Set<String>()
+        return settings.accounts().filter { api.isSignedInTo($0.id) }.flatMap { api.cachedVehiclesOf($0.id) }.map { $0.vin }
+            .filter { seen.insert($0).inserted }
+    }
+
+    /** True when the backup was made with other cars than the ones signed in here (false when there is nothing to compare). */
+    func backupFromOtherAccount(_ c: Backup.Contents) -> Bool {
+        let here = Set(signedInCars())
+        return !here.isEmpty && !c.cars.isEmpty && here.isDisjoint(with: c.cars)
+    }
+
+    /// Puts a checked backup back (see Backup.read), then reads everything again as at a start, so nothing in memory
+    /// writes the old values back. The sign-in on this phone stays as it is.
+    func restoreBackup(_ c: Backup.Contents) {
+        if isDemo { return }
+        stopTicker()
+        let signedIn = settings.accounts().contains { api.isSignedInTo($0.id) }
+        Backup.write(c, settings.defaults, filesDir: services.filesDir, keepAccounts: signedIn)
+        settings.reload()
+        let s = settings.value
+        L10n.setPreference(s.language)
+        TimeFmt.setPreference(s.timeFormat)
+        prefs = s
+        if !signedIn && settings.activeAccount != api.profile { api.switchProfile(settings.activeAccount) }
+        tags.reload(settings.tripTagsJson)
+        ChargeLog.reload()
+        GarageDoor.shared.reload()
+        services.statusChanged(nil)
+        let wasReady = ui.phase == .ready
+        var fresh = UiState()
+        fresh.tab = ui.tab
+        fresh.photoPath = curPhoto()
+        fresh.serviceHistory = loadHistory()
+        ui = fresh
+        if wasReady && api.isSignedIn {
+            // Already unlocked: no need to ask for the security code again.
+            ui.vehicle = api.cachedVehicle()
+            ui.vehicles = api.cachedVehicles()
+            ui.phase = .ready
+            onUnlocked()
+        } else {
+            decideStartPhase()
+        }
+        dataVersion += 1
+        toast("Backup restored")
+    }
+
     // MARK: Service history and photo
 
     private func loadHistory() -> [ServiceEntry] {

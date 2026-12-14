@@ -106,6 +106,16 @@ private struct EditSheet<Content: View>: View {
     }
 }
 
+/** What the file picker is open for: trips to import, or a backup to put back. */
+private enum ImportKind { case trips, backup }
+
+/** A backup that was read and checked, waiting for the user to say yes. */
+private struct PendingRestore: Identifiable {
+    let id = UUID()
+    let contents: Backup.Contents
+    let otherAccount: Bool
+}
+
 /** Which of the Settings tab's sheets is open. */
 private enum SettingsSheet: String, Identifiable {
     case name, battery, language, log, feedback, carData, homePhone, homeWatch, garage
@@ -121,6 +131,8 @@ struct SettingsView: View {
     @State private var sheet: SettingsSheet?
     @State private var confirmSignOut = false
     @State private var importing = false
+    @State private var importKind = ImportKind.trips
+    @State private var restore: PendingRestore?
     /** The currency for prices (kept with the charging places). */
     @State private var currency = ChargeLog.places.currency
 
@@ -148,17 +160,38 @@ struct SettingsView: View {
                   primaryButton: .destructive(Text(verbatim: tr("Sign out"))) { model.signOut() },
                   secondaryButton: .cancel(Text(verbatim: tr("Cancel"))))
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText, .json, .data]) { result in
+        // One file picker for both (two of them on one screen don't both work on every iOS version).
+        .fileImporter(isPresented: $importing, allowedContentTypes: importKind == .backup ? [.json] : [.commaSeparatedText, .plainText, .json, .data]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url) {
-                model.importTripsCsv(TripImport.decode(data))
-            } else {
+            guard let data = try? Data(contentsOf: url) else {
                 model.toastText("Couldn't read that file")
+                return
             }
+            if importKind == .backup { checkBackup(data) } else { model.importTripsCsv(TripImport.decode(data)) }
         }
         .onAppear { updates.checkIfDue(soon: true) }
+    }
+
+    /** Reads the whole backup first: a foreign or damaged file is turned down here and nothing changes. */
+    private func checkBackup(_ data: Data) {
+        do {
+            let c = try Backup.read(data)
+            restore = PendingRestore(contents: c, otherAccount: model.backupFromOtherAccount(c))
+        } catch Backup.Problem.newer {
+            model.toastText("This backup is from a newer LionFlow. Update the app first.")
+        } catch {
+            model.toastText("That isn't a LionFlow backup")
+        }
+    }
+
+    private func restoreAlert(_ r: PendingRestore) -> Alert {
+        let warning = r.otherAccount ? tr("This backup was made with another car account than the one signed in on this phone.") + "\n\n" : ""
+        let text = warning + tr("Replaces the settings, charging log, places, tags, service history and saved trips on this phone with the ones in the backup. The sign-in is not in the file: sign in again afterwards if asked.")
+        return Alert(title: Text(verbatim: tr("Restore from backup")), message: Text(verbatim: text),
+                     primaryButton: .destructive(Text(verbatim: tr("Restore"))) { model.restoreBackup(r.contents) },
+                     secondaryButton: .cancel(Text(verbatim: tr("Cancel"))))
     }
 
     @ViewBuilder private func sheetContent(_ which: SettingsSheet) -> some View {
@@ -402,7 +435,20 @@ struct SettingsView: View {
                 if model.ui.trips.isEmpty { model.loadTrips() }
                 if let file = try? model.exportTripsCsv() { platform.share([file]) } else { model.toastText("Couldn't make the file") }
             }
-            LinkRow(title: "Import driving data", subtitle: "From LionFlow, or the official app's CSV or .myp export", icon: LfIcons.download) { importing = true }
+            LinkRow(title: "Import driving data", subtitle: "From LionFlow, or the official app's CSV or .myp export", icon: LfIcons.download) {
+                importKind = .trips
+                importing = true
+            }
+            // Everything in one file, without the sign-in (not in demo mode: that is the sample car's data).
+            if !model.isDemo {
+                LinkRow(title: "Back up app data", subtitle: "Settings, saved trips, tags and logs in one file, to move to a new install", icon: LfIcons.share) {
+                    if let file = try? model.exportBackup() { platform.share([file]) } else { model.toastText("Couldn't make the backup") }
+                }
+                LinkRow(title: "Restore from backup", subtitle: "Puts everything back from a LionFlow backup file", icon: LfIcons.download) {
+                    importKind = .backup
+                    importing = true
+                }
+            }
             ToggleRow(title: "Keep trip history on this phone",
                       subtitle: "Peugeot keeps only about the last 2 months of trips. When on, every trip LionFlow downloads is also saved on this phone, with consumption and all details, so older periods stay available (a few MB a year, included in the backup). When off, you only see what Peugeot still has. Trips already gone from Peugeot can't be brought back.",
                       on: s.keepTrips) { v in
@@ -414,6 +460,7 @@ struct SettingsView: View {
             ToggleRow(title: "Wake car when app opens", subtitle: "Commands go through faster. Uses a little of the 12 V battery; at most every 10 min. When this is off, the car is only woken when you tap refresh",
                       on: s.wakeOnOpen, showDivider: false) { v in model.update { $0.wakeOnOpen = v } }
         }
+        .alert(item: $restore) { restoreAlert($0) }
         SectionTitle("Chargers on the map")
         GroupCard {
             T("Free and worldwide, no key needed. Data from OpenStreetMap volunteers — usually complete, power is sometimes missing.").font(LfType.tiny).foregroundColor(c.muted).padding(16)

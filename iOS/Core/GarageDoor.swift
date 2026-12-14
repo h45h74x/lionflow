@@ -455,6 +455,18 @@ final class GarageDoor: @unchecked Sendable {
         }
     }
 
+    /** Reads the set-up again (after a backup was put back). The passwords stay as they are on this phone. */
+    func reload() {
+        let saved: (UserDefaults, SecretBackend, (String) -> Void)? = locked {
+            guard let d = defaults, let s = secrets else { return nil }
+            return (d, s, log)
+        }
+        guard let it = saved else { return }
+        locked { poll?.cancel(); poll = nil; target = nil; lastRead = 0 }
+        start(it.0, it.1, log: it.2)
+        changed()
+    }
+
     func savedSecrets() -> Secrets {
         locked {
             Secrets(secret: secrets?.read(Self.key("secret")) ?? "", openUrl: secrets?.read(Self.key("open")) ?? "", closeUrl: secrets?.read(Self.key("close")) ?? "")

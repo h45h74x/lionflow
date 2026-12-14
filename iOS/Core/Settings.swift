@@ -135,6 +135,20 @@ final class SettingsStore {
 
     var value: AppSettings { lock.lock(); defer { lock.unlock() }; return state }
 
+    /** Where everything here is kept (the backup reads and writes it, see Backup). */
+    var defaults: UserDefaults { p }
+
+    /** Reads the saved settings again (after a backup was put back), and tells the app. */
+    func reload() {
+        let saved = p.string(forKey: "settings").flatMap { try? JSONObject($0) }
+        lock.lock()
+        if let j = saved { state = Self.withBrandName(AppSettings(j)) }
+        let s = state
+        lock.unlock()
+        Brands.current = Brand.of(s.brand)
+        onChange?(s)
+    }
+
     func update(_ change: (inout AppSettings) -> Void) {
         lock.lock()
         var s = state

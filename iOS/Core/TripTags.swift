@@ -62,6 +62,12 @@ final class TripTags {
         self.data = TripTags.parse(load())
     }
 
+    /** Reads the tags again (after a backup was put back). */
+    func reload(_ text: String) {
+        data = TripTags.parse(text)
+        onChange?()
+    }
+
     func tagOf(_ tripId: String) -> TripTag? {
         guard let id = data.marks[tripId]?.tag, !id.isEmpty else { return nil }
         return data.tags.first { $0.id == id }

@@ -207,6 +207,16 @@ enum ChargeLog {
         changed()
     }
 
+    /** Reads the log and the places again from the store (after a backup was put back). */
+    static func reload() {
+        lock.lock()
+        sessions = loadSessions()
+        active = loadActive().flatMap { activeToSession($0) }
+        places = loadPlaces()
+        lock.unlock()
+        changed()
+    }
+
     /** Show another car's log. */
     static func setVin(_ v: String) {
         lock.lock()
