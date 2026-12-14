@@ -57,6 +57,17 @@ final class GarageDoorTests: XCTestCase {
         XCTAssertNoThrow(try GateApi.checkError("<response><result>OK</result></response>"))
     }
 
+    func testShellyCloudLinks() {
+        XCTAssertTrue(LinksApi.isShellyCloud("shelly-103-eu.shelly.cloud"))
+        XCTAssertFalse(LinksApi.isShellyCloud("maker.ifttt.com"))
+        XCTAssertFalse(LinksApi.isShellyCloud("notshelly.cloud"))
+        XCTAssertEqual(LinksApi.refusal("{\"isok\":false,\"errors\":{\"device_not_found\":\"Device not found!\"}}"), "Device not found!")
+        XCTAssertEqual(LinksApi.refusal("{\"isok\":false}"), "isok: false")
+        XCTAssertNil(LinksApi.refusal("{\"isok\":true,\"data\":{\"device_id\":\"abc\"}}"))
+        XCTAssertNil(LinksApi.refusal("Congratulations! You've fired the event"))
+        XCTAssertNil(LinksApi.refusal("[]"))
+    }
+
     func testAddresses() {
         XCTAssertEqual(GateApi.bases(" A1B2C3 ", ismartgate: true), ["https://A1B2C3.isgaccess.com", "http://A1B2C3.isgaccess.com"])
         XCTAssertEqual(GateApi.bases("192.168.1.40", ismartgate: true), ["http://192.168.1.40"])

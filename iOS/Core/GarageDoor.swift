@@ -351,7 +351,9 @@ final class HomeAssistantApi: DoorService, @unchecked Sendable {
 // MARK: Links
 
 /// Two web links, one to open and one to close (IFTTT, Homey, Shelly, Node-RED and most other services have them).
-/// Called with GET; a link that wants POST (it answers 405) is called again with POST. There is no state to read.
+/// Called with GET; a link that wants POST (it answers 405) is called again with POST. Shelly Cloud links
+/// (…shelly.cloud/device/relay/control?id=…&auth_key=…&channel=0&turn=on) only take POST, with the values as a form:
+/// they are posted right away. Shelly answers 200 with "isok": false when it refused. There is no state to read.
 final class LinksApi: DoorService, @unchecked Sendable {
     private let openUrl: String
     private let closeUrl: String
@@ -376,15 +378,44 @@ final class LinksApi: DoorService, @unchecked Sendable {
 
     func set(_ door: String, open: Bool) async throws -> Bool {
         guard let url = Self.web(open ? openUrl : closeUrl) else { throw DoorError("The link doesn't look right") }
-        var code: Int
+        var answer: (Int, String)
         do {
-            code = try await doorCall(url).0
-            if code == 405 { code = try await doorCall(url, method: "POST", body: Data()).0 }
+            if Self.isShellyCloud(url.host ?? "") { answer = try await Self.postForm(url) } else { answer = try await doorCall(url) }
+            if answer.0 == 405 { answer = try await doorCall(url, method: "POST", body: Data()) }
         } catch {
             throw DoorError("Couldn't reach the link (" + Http.describe(error) + ")")
         }
+        let code = answer.0
         if code < 200 || code > 299 { throw DoorError("The link answered with error \(code)") }
+        if let why = Self.refusal(answer.1) { throw DoorError("The link answered: \(why)") }
         return true
+    }
+
+    private static func postForm(_ url: URL) async throws -> (Int, String) {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return try await doorCall(url, method: "POST", body: Data()) }
+        let form = (parts.queryItems ?? []).map { queryEncode($0.name) + "=" + queryEncode($0.value ?? "") }.joined(separator: "&")
+        parts.query = nil
+        return try await doorCall(parts.url ?? url, method: "POST", headers: [("Content-Type", "application/x-www-form-urlencoded")], body: Data(form.utf8))
+    }
+
+    static func isShellyCloud(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h == "shelly.cloud" || h.hasSuffix(".shelly.cloud")
+    }
+
+    /// What a JSON answer of `"isok": false` (Shelly Cloud) says went wrong, else nil.
+    static func refusal(_ body: String) -> String? {
+        guard let data = body.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+              let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let ok = j["isok"] as? Bool, !ok else { return nil }
+        var parts: [String] = []
+        if let e = j["errors"] as? [String: Any] {
+            for k in e.keys.sorted() { let v = (e[k] as? String) ?? ""; parts.append(v.isEmpty ? k : v) }
+        } else if let a = j["errors"] as? [Any] {
+            parts += a.map { ($0 as? String) ?? "\($0)" }
+        }
+        let text = parts.filter { !$0.isEmpty }.joined(separator: ", ")
+        return String((text.isEmpty ? "isok: false" : text).prefix(80))
     }
 }
 

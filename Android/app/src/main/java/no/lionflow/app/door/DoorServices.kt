@@ -282,7 +282,9 @@ class HomeAssistantApi(address: String, private val token: String) : DoorService
 
 /**
  * Two web links, one to open and one to close (IFTTT, Homey, Shelly, Node-RED and most other services have them).
- * Called with GET; a link that wants POST (it answers 405) is called again with POST. There is no state to read.
+ * Called with GET; a link that wants POST (it answers 405) is called again with POST. Shelly Cloud links
+ * (…shelly.cloud/device/relay/control?id=…&auth_key=…&channel=0&turn=on) only take POST, with the values as a form:
+ * they are posted right away. Shelly answers 200 with "isok": false when it refused. There is no state to read.
  */
 class LinksApi(private val openUrl: String, private val closeUrl: String) : DoorService {
     override suspend fun doors(): List<Door> {
@@ -295,11 +297,33 @@ class LinksApi(private val openUrl: String, private val closeUrl: String) : Door
     override suspend fun set(door: String, open: Boolean): Boolean {
         val url = (if (open) openUrl else closeUrl).toHttpUrlOrNull() ?: throw DoorException("The link doesn't look right")
         try {
-            var (code, _) = call(Request.Builder().url(url).get().build())
-            if (code == 405) code = call(Request.Builder().url(url).post(ByteArray(0).toRequestBody(null)).build()).first
+            var (code, body) = if (isShellyCloud(url.host)) postForm(url) else call(Request.Builder().url(url).get().build())
+            if (code == 405) { val r = call(Request.Builder().url(url).post(ByteArray(0).toRequestBody(null)).build()); code = r.first; body = r.second }
             if (code !in 200..299) throw DoorException("The link answered with error $code")
+            refusal(body)?.let { throw DoorException("The link answered: $it") }
         } catch (e: DoorException) { throw e } catch (e: Exception) { throw DoorException("Couldn't reach the link (" + Http.describe(e) + ")") }
         return true
+    }
+
+    private suspend fun postForm(url: okhttp3.HttpUrl): Pair<Int, String> {
+        val form = okhttp3.FormBody.Builder()
+        for (i in 0 until url.querySize) form.add(url.queryParameterName(i), url.queryParameterValue(i) ?: "")
+        return call(Request.Builder().url(url.newBuilder().query(null).build()).post(form.build()).build())
+    }
+
+    companion object {
+        fun isShellyCloud(host: String) = host.lowercase().let { it == "shelly.cloud" || it.endsWith(".shelly.cloud") }
+
+        /** What a JSON answer of `"isok": false` (Shelly Cloud) says went wrong, else null. */
+        fun refusal(body: String): String? {
+            val j = try { JSONObject(body.trim()) } catch (_: Exception) { return null }
+            if (!j.has("isok") || j.optBoolean("isok", true)) return null
+            val errors = j.optJSONObject("errors")
+            val parts = ArrayList<String>()
+            if (errors != null) for (k in errors.keys()) parts += errors.optString(k).ifBlank { k }
+            j.optJSONArray("errors")?.let { a -> for (i in 0 until a.length()) parts += a.optString(i) }
+            return (parts.filter { it.isNotBlank() }.joinToString(", ").ifBlank { "isok: false" }).take(80)
+        }
     }
 }
 
