@@ -46,6 +46,16 @@ final class ImportTests: ParityTestCase {
         XCTAssertGreaterThan(rowsSeen, 25)
     }
 
+    func testAnEmptyExportIsToldApart() {
+        XCTAssertTrue(TripImport.holdsNoTrips("[]"))
+        XCTAssertTrue(TripImport.holdsNoTrips("\u{FEFF} [ ]\n"))
+        XCTAssertTrue(TripImport.holdsNoTrips("[{\"vin\":\"VXKUHZKXZN4123456\",\"trips\":[]}]"))
+        XCTAssertFalse(TripImport.holdsNoTrips("[{\"vin\":\"VXKUHZKXZN4123456\",\"trips\":[{\"id\":1}]}]"))
+        XCTAssertFalse(TripImport.holdsNoTrips("{\"something\":\"else\"}"))
+        XCTAssertFalse(TripImport.holdsNoTrips("Date;Distance\n"))
+        XCTAssertFalse(TripImport.holdsNoTrips("[oops"))
+    }
+
     func testDatesReadLikeAndroid() throws {
         let want = try XCTUnwrap(expected("import_expected.json") as? [String: Any])
         let dates = try XCTUnwrap(want["dates"] as? [[Any]])

@@ -27,6 +27,24 @@ enum TripImport {
         return merged((t.hasPrefix("[") || t.hasPrefix("{")) ? try parseMyp(t) : try parseCsv(t))
     }
 
+    /// True for an export of the official app that is valid but lists no trips at all: it exported an empty list.
+    static func holdsNoTrips(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}").union(.whitespacesAndNewlines))
+        let root: JSONArray
+        if t.hasPrefix("[") {
+            guard let a = try? JSONArray(t) else { return false }
+            root = a
+        } else if t.hasPrefix("{") {
+            guard let o = try? JSONObject(t) else { return false }
+            root = JSONArray()
+            root.put(o)
+        } else { return false }
+        for i in 0..<root.length() {
+            guard let car = root.optJSONObject(i), let trips = car.optJSONArray("trips"), trips.length() == 0 else { return false }
+        }
+        return true
+    }
+
     /// The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
     /// from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one
     /// trip: the first one listed, with the energy from the other.

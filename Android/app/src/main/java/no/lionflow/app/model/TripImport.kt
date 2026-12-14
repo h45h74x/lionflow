@@ -19,6 +19,23 @@ object TripImport {
         return merged(if (t.startsWith("[") || t.startsWith("{")) parseMyp(t) else parseCsv(t))
     }
 
+    /** True for an export of the official app that is valid but lists no trips at all: it exported an empty list. */
+    fun holdsNoTrips(text: String): Boolean {
+        val t = text.trim('\uFEFF', ' ', '\n', '\r', '\t')
+        val root = try {
+            when {
+                t.startsWith("[") -> JSONArray(t)
+                t.startsWith("{") -> JSONArray().put(JSONObject(t))
+                else -> return false
+            }
+        } catch (_: Exception) { return false }
+        for (i in 0 until root.length()) {
+            val trips = root.optJSONObject(i)?.optJSONArray("trips") ?: return false
+            if (trips.length() != 0) return false
+        }
+        return true
+    }
+
     /**
      * The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
      * from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one

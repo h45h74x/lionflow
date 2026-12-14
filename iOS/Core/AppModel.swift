@@ -1647,6 +1647,7 @@ final class AppModel: ObservableObject {
             return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
         }
         if rows.isEmpty {
+            if TripImport.holdsNoTrips(text) { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
         }
