@@ -354,6 +354,31 @@ object ChargeLog {
         )
     } catch (_: Exception) { PlacesConfig() }
 
+    // ---------------- battery health estimate ----------------
+
+    /**
+     * The sessions the health estimate is worked out from: those after the last reset. Changing the battery size
+     * (in Settings, or what the car reports) resets it by itself, since older sessions were counted with the old size.
+     */
+    fun healthSessions(newKwh: Double?): List<ChargeSession> {
+        val p = prefs ?: return sessions.value
+        val kwh = newKwh ?: return sessions.value
+        val was = p.getFloat(k("healthKwh"), 0f).toDouble()
+        if (was == 0.0) p.edit().putFloat(k("healthKwh"), kwh.toFloat()).apply()
+        else if (Math.abs(was - kwh) > 0.5) p.edit().putFloat(k("healthKwh"), kwh.toFloat()).putLong(k("healthFrom"), System.currentTimeMillis()).apply()
+        val from = p.getLong(k("healthFrom"), 0L)
+        return sessions.value.filter { it.start >= from }
+    }
+
+    /** Starts the health estimate over from the next charging sessions. */
+    fun resetHealth() {
+        prefs?.edit()?.putLong(k("healthFrom"), System.currentTimeMillis())?.apply()
+        healthReset.value = System.currentTimeMillis()
+    }
+
+    /** Changes when the health estimate is started over, so the screens showing it update. */
+    val healthReset = MutableStateFlow(0L)
+
     // ---------------- storage ----------------
 
     private fun loadSessions(): List<ChargeSession> = try {

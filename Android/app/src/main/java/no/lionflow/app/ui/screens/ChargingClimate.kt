@@ -146,7 +146,10 @@ fun EstimatedHealth(s: AppSettings, st: no.lionflow.app.model.VehicleStatus?, co
     if (st == null || st.residualKwh == null) return
     val sessions by no.lionflow.app.model.ChargeLog.sessions.collectAsState()
     val newKwh = s.batteryKwh.takeIf { it > 0 } ?: st.capacityKwh
-    val est = no.lionflow.app.model.ChargeSession.healthEstimate(sessions, newKwh)
+    val reset by no.lionflow.app.model.ChargeLog.healthReset.collectAsState()
+    val est = remember(sessions, newKwh, reset) {
+        no.lionflow.app.model.ChargeSession.healthEstimate(no.lionflow.app.model.ChargeLog.healthSessions(newKwh), newKwh)
+    }
     val value = est?.let { "≈ ${it.first.toInt()} %" }
     if (compact) {
         if (value != null) Text("Estimated: $value", style = Type.tiny, color = c.muted)
@@ -163,6 +166,9 @@ fun EstimatedHealth(s: AppSettings, st: no.lionflow.app.model.VehicleStatus?, co
             else "(not an official number) · needs 3 charging sessions of 15 % or more",
             style = Type.tiny, color = c.muted,
         )
+        // Start over, e.g. after sessions counted with a wrong battery size.
+        if (est != null) Text("Start the estimate over", style = Type.tiny, color = c.accentInk,
+            modifier = Modifier.clickable { no.lionflow.app.model.ChargeLog.resetHealth() }.padding(vertical = 4.dp))
     }
 }
 

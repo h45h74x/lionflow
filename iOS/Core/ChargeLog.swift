@@ -415,6 +415,25 @@ enum ChargeLog {
 
     // MARK: Storage
 
+    // ---------------- battery health estimate ----------------
+
+    /// The sessions the health estimate is worked out from: those after the last reset. Changing the battery size
+    /// (in Settings, or what the car reports) resets it by itself, since older sessions were counted with the old size.
+    static func healthSessions(_ newKwh: Double?) -> [ChargeSession] {
+        guard let p = prefs, let kwh = newKwh else { return sessions }
+        let was = Double(p.string(k("healthKwh")) ?? "") ?? 0
+        if was == 0 { p.set(k("healthKwh"), String(kwh)) }
+        else if abs(was - kwh) > 0.5 { p.set(k("healthKwh"), String(kwh)); p.set(k("healthFrom"), String(clock())) }
+        let from = Int64(p.string(k("healthFrom")) ?? "") ?? 0
+        return sessions.filter { $0.start >= from }
+    }
+
+    /// Starts the health estimate over from the next charging sessions.
+    static func resetHealth() {
+        prefs?.set(k("healthFrom"), String(clock()))
+        changed()
+    }
+
     private static func loadSessions() -> [ChargeSession] {
         guard let a = try? JSONArray(prefs?.string(k("sessions")) ?? "[]") else { return [] }
         return a.objects().compactMap { ChargeSession.fromJson($0) }

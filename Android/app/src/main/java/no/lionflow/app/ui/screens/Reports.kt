@@ -115,7 +115,7 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
             Reports.Input(
                 trips = ui.trips, charges = charges, tempAt = { temps[it / 3_600_000L] }, carName = s.carName,
                 batteryKwh = st?.takeIf { Caps.battery(it) && !fuel }?.let { ChargePower.usableKwh(it) }, fuel = fuel, currency = places.currency,
-                health = if (st?.residualKwh != null) ChargeSession.healthEstimate(sessions, newKwh)?.first else null,
+                health = if (st?.residualKwh != null) ChargeSession.healthEstimate(no.lionflow.app.model.ChargeLog.healthSessions(newKwh), newKwh)?.first else null,
                 tempNote = tempNote,
             ),
             Reports.Units(miles = s.distanceUnit == "mi", fahrenheit = s.tempUnit == "f", locale = lang, tr = { L10n.tr(it) }),

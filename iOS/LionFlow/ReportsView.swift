@@ -89,7 +89,7 @@ struct ReportsView: View {
         if let st = st, Caps.battery(st), !fuel { battery = ChargePower.usableKwh(st) }
         return Reports.build(
             Reports.Input(trips: ui.trips, charges: charges, tempAt: { temps[$0 / 3_600_000] }, carName: s.carName, batteryKwh: battery, fuel: fuel,
-                          currency: places.currency, health: st?.residualKwh != nil ? ChargeSession.healthEstimate(sessions, newKwh)?.0 : nil, tempNote: tempNote),
+                          currency: places.currency, health: st?.residualKwh != nil ? ChargeSession.healthEstimate(ChargeLog.healthSessions(newKwh), newKwh)?.0 : nil, tempNote: tempNote),
             Reports.Units(miles: s.distanceUnit == "mi", fahrenheit: s.tempUnit == "f", locale: L10n.locale, tr: { tr($0) }))
     }
 

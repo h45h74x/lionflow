@@ -152,7 +152,7 @@ struct EstimatedHealth: View {
     var body: some View {
         if let st = model.ui.status, st.residualKwh != nil {
             let newKwh: Double? = model.prefs.batteryKwh > 0 ? model.prefs.batteryKwh : st.capacityKwh
-            let est = ChargeSession.healthEstimate(ChargeLog.sessions, newKwh)
+            let est = ChargeSession.healthEstimate(ChargeLog.healthSessions(newKwh), newKwh)
             let value = est.map { "≈ \(pct($0.0)) %" }
             if compact {
                 if let value = value { T("Estimated: \(value)").font(LfType.tiny).foregroundColor(c.muted) }
@@ -166,6 +166,11 @@ struct EstimatedHealth: View {
                     }
                     T(est != nil ? "(not an official number) · from \(est!.1) sessions" : "(not an official number) · needs 3 charging sessions of 15 % or more")
                         .font(LfType.tiny).foregroundColor(c.muted)
+                    // Start over, e.g. after sessions counted with a wrong battery size.
+                    if est != nil {
+                        T("Start the estimate over").font(LfType.tiny).foregroundColor(c.accentInk).padding(.vertical, 4)
+                            .tap { ChargeLog.resetHealth() }
+                    }
                 }
                 .padding(.vertical, 2)
             }
