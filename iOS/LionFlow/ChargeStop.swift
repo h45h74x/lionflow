@@ -173,3 +173,56 @@ final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 }
+
+/// LionFlow's charging times on the iPhone. The car starts by itself when a charging time opens (its scheduled start
+/// is set to it), but an iPhone app can't stop it in the background when the time ends. So while the car is plugged
+/// in, a notification is set for the end of the current (or next) charging time, with the same "Stop charging"
+/// button as the charge limit: it reads the car first, and stopping sets the car to wait for the next charging time.
+final class ChargeWindowAlert {
+    static let shared = ChargeWindowAlert()
+    private var scheduled: [String: Int64] = [:]
+    private init() {}
+
+    private static func request(_ vin: String) -> String { "charge-window-" + vin }
+
+    /** After each read of the car (and when the charging times change). Only for the car in use; never in demo mode. */
+    @MainActor
+    func sync(_ model: AppModel) {
+        guard !model.isDemo, model.ui.phase == .ready, let vin = model.ui.vehicle?.vin, let st = model.ui.status else { return }
+        let ws = ChargeTimes.windows(model.prefs)
+        let nowMin = ChargeTimes.minutesNow()
+        guard model.remoteReady, st.plugged, st.chargingStatus != "Finished", (st.batteryPct ?? 0) < 99,
+              let w = ChargeTimes.currentOrNext(nowMin, ws), w.from != w.to else {
+            cancel(vin)
+            return
+        }
+        // To the minute: the end of that charging time, today or tomorrow.
+        let start = Calendar.current.date(bySetting: .second, value: 0, of: Date()) ?? Date()
+        let at = Int64(start.timeIntervalSince1970 * 1000) + Int64(ChargeTimes.minutesUntil(nowMin, w.to)) * 60_000
+        if scheduled[vin] == at { return }
+        let next = ChargeTimes.nextStart(w.to, ws)
+        let content = UNMutableNotificationContent()
+        content.title = tr("LionFlow: your charging time ends")
+        content.body = tr("Press and hold to stop charging. The car starts again at {0}.").replacingOccurrences(of: "{0}", with: TimeFmt.hm(next / 60, next % 60))
+        content.sound = .default
+        content.categoryIdentifier = ChargeStopIds.category
+        content.userInfo = ["vin": vin]
+        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date(timeIntervalSince1970: Double(at) / 1000))
+        let request = UNNotificationRequest(identifier: Self.request(vin), content: content,
+                                            trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
+        scheduled[vin] = at
+        ChargeStop.register()
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            if allowed { center.add(request) }
+            else { DispatchQueue.main.async { if self.scheduled[vin] == at { self.scheduled[vin] = nil } } }
+        }
+    }
+
+    func cancel(_ vin: String) {
+        // Also one set before the app was last closed.
+        scheduled[vin] = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.request(vin)])
+    }
+}

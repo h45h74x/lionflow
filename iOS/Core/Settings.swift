@@ -50,6 +50,10 @@ struct AppSettings: Equatable {
     var chargeRightAway = false       // start charging when the car is plugged in and waits for its own scheduled start
     var chargeWindowFrom = 22 * 60
     var chargeWindowTo = 6 * 60
+    /** A second "only charge between" window (e.g. cheap hours at midday and at night), used with the first. */
+    var chargeWindow2On = false
+    var chargeWindow2From = 12 * 60
+    var chargeWindow2To = 14 * 60
     var oilChangeMillis: Int64 = 0    // when the engine oil was last changed (plug-in hybrids): counts engine km since
     var serviceKm = 0                 // service interval in km; 0 = default for the car type
     var serviceMonths = 0             // service interval in months; 0 = default
@@ -83,12 +87,12 @@ struct AppSettings: Equatable {
         ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
         ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),
-        ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
+        ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeWindow2On", \.chargeWindow2On), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
         ("bannerDriving", \.bannerDriving), ("bannerPrivacy", \.bannerPrivacy), ("bannerFog", \.bannerFog),
     ]
     private static let ints: [(String, WritableKeyPath<AppSettings, Int>)] = [
         ("smartTemp", \.smartTemp), ("bgWakeHours", \.bgWakeHours), ("chargeLimitPct", \.chargeLimitPct), ("chargeWindowFrom", \.chargeWindowFrom),
-        ("chargeWindowTo", \.chargeWindowTo), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
+        ("chargeWindowTo", \.chargeWindowTo), ("chargeWindow2From", \.chargeWindow2From), ("chargeWindow2To", \.chargeWindow2To), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
     ]
     private static let doubles: [(String, WritableKeyPath<AppSettings, Double>)] = [
         ("batteryKwh", \.batteryKwh), ("fuelPrice", \.fuelPrice), ("tankLiters", \.tankLiters),

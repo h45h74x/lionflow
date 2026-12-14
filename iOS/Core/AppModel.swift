@@ -1094,6 +1094,7 @@ final class AppModel: ObservableObject {
             if ui.trips.isEmpty && !ui.tripsLoading { loadTrips() }
             if !missing { loadAlerts(selected) }
             chargeRightAwayIfWaiting(st)
+            chargeWindowIfNeeded(st)
         } catch is CancellationError {
         } catch let e as AuthExpiredException {
             if profile != api.profile { return }
@@ -1120,6 +1121,8 @@ final class AppModel: ObservableObject {
     }
 
     private var unreachableRetries = 0
+    /** The last thing LionFlow's charging times tried ("stop" or "start"), when, and how often in a row. */
+    private var windowTry: (what: String, at: Int64, tries: Int)?
     private var unreachableRetry: Task<Void, Never>? = nil
 
     private func lastStatusFile(_ vin: String) -> URL {
@@ -1395,16 +1398,84 @@ final class AppModel: ObservableObject {
             s.chargingStatus = startNow ? "InProgress" : "Stopped"
             return s
         }) { p in
-            let st = self.ui.status
-            return await self.remote.charging(startNow, st?.nextDelayedHour ?? 1, st?.nextDelayedMinute ?? 0, p)
+            let (h, m) = self.startTimeForCar()
+            return await self.remote.charging(startNow, h, m, p)
         }
+    }
+
+    /// The scheduled start the car gets with a charge command: the next of LionFlow's charging times when they are
+    /// on (after a stop the car then starts by itself when the next one opens), else the car's own time.
+    private func startTimeForCar() -> (Int, Int) {
+        let ws = ChargeTimes.windows(prefs)
+        if !ws.isEmpty {
+            let next = ChargeTimes.nextStart(ChargeTimes.minutesNow(), ws)
+            return (next / 60, next % 60)
+        }
+        return (ui.status?.nextDelayedHour ?? 1, ui.status?.nextDelayedMinute ?? 0)
+    }
+
+    /// Turns "only charge between" on or off, or changes its times, and tells the car when to start.
+    func setChargeWindow(_ on: Bool, _ from: Int, _ to: Int) {
+        guard let st = ui.status, Caps.battery(st) else { return }
+        let was = prefs.chargeWindowOn
+        update { $0.chargeWindowOn = on; $0.chargeWindowFrom = from; $0.chargeWindowTo = to }
+        // Times changed while the option is off: nothing to tell the car (sending would set its scheduled start).
+        if !on && !was { return }
+        sendChargeWindows()
+    }
+
+    /// Adds, changes or removes the second charging time (used together with the first one).
+    func setChargeWindow2(_ on: Bool, _ from: Int, _ to: Int) {
+        guard let st = ui.status, Caps.battery(st) else { return }
+        update { $0.chargeWindow2On = on; $0.chargeWindow2From = from; $0.chargeWindow2To = to }
+        if prefs.chargeWindowOn { sendChargeWindows() }
+    }
+
+    /// Sets the car's scheduled start to the next charging time (or back to charging when plugged in, when turned off).
+    private func sendChargeWindows() {
+        windowTry = nil
+        if isDemo || !remote.isSetUp { return }
+        let on = prefs.chargeWindowOn
+        let (h, m) = on ? startTimeForCar() : (prefs.chargeWindowFrom / 60, prefs.chargeWindowFrom % 60)
+        runCommand(on ? "Set charging times" : "Turn off charging times", optimistic: { s in
+            var s = s
+            if on { s.nextDelayedHour = h; s.nextDelayedMinute = m }
+            return s
+        }) { p in await self.remote.charging(!on, h, m, p) }
+    }
+
+    /// LionFlow's charging times, each time the car is read (app open, or a read in the background): stops charging
+    /// outside them (the car then waits for the next one), and starts it when the car is plugged in during one but
+    /// waits. At most 3 tries 5 minutes apart for the same thing. The notification at the end of each charging time
+    /// (ChargeWindowAlert) covers the times the iPhone doesn't let LionFlow read the car.
+    private func chargeWindowIfNeeded(_ st: VehicleStatus) {
+        let ws = ChargeTimes.windows(prefs)
+        guard !ws.isEmpty, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st), st.energyType != "Fuel" else { return }
+        let inside = ChargeTimes.inside(ChargeTimes.minutesNow(), ws)
+        let pct = st.batteryPct ?? 0
+        let overLimit = prefs.chargeLimitOn && pct >= Double(prefs.chargeLimitPct - 1)
+        let what: String
+        if st.isCharging && !inside { what = "stop" }
+        else if inside && st.plugged && !st.isCharging && st.chargingStatus != "Finished" && !overLimit && pct < 99 { what = "start" }
+        else { windowTry = nil; return }
+        let now = nowMillis()
+        let tries = windowTry?.what == what ? windowTry!.tries : 0
+        if tries >= 3 || (windowTry?.what == what && now - windowTry!.at < 5 * 60_000) { return }
+        windowTry = (what, now, tries + 1)
+        let (h, m) = startTimeForCar()
+        remote.addLog("charging times: \(what) (try \(tries + 1)), the car starts at \(TimeFmt.hm(h, m))")
+        runCommand(what == "stop" ? "Stop charging" : "Charge now", optimistic: { s in
+            var s = s
+            s.chargingStatus = what == "stop" ? "Stopped" : "InProgress"
+            return s
+        }) { p in await self.remote.charging(what == "start", h, m, p) }
     }
 
     /// "Always charge right away": when the car is plugged in and waits for its own scheduled start (the car can
     /// turn it back on by itself), charging is started. Once each time it is plugged in; see ChargePower.rightAwayDue.
     /// On the iPhone this happens while the app is open.
     private func chargeRightAwayIfWaiting(_ st: VehicleStatus) {
-        guard prefs.chargeRightAway, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st),
+        guard prefs.chargeRightAway, !prefs.chargeWindowOn, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st),
               st.energyType != "Fuel", ChargePower.rightAwayDue(st, limitPct: nil) else { return }
         ChargePower.rightAwayTried()
         toast("Charging started: the car was waiting for its scheduled start.")

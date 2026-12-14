@@ -1086,6 +1086,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Adds, changes or removes the second charging time (used together with the first one). */
+    fun setChargeWindow2(on: Boolean, from: Int, to: Int) {
+        val status = _ui.value.status ?: return
+        if (!Caps.battery(status)) return
+        settings.update { it.copy(chargeWindow2On = on, chargeWindow2From = from, chargeWindow2To = to) }
+        if (isDemo || !settings.value.chargeWindowOn) return
+        viewModelScope.launch {
+            val r = no.lionflow.app.work.ChargeWindow.applyToCar(getApplication())
+            if (r is CommandResult.Failed) toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't send the charging times to the car") + ": " + r.reason)
+        }
+    }
+
     /**
      * Turns off the car's scheduled (delayed) start, so it charges as soon as it is plugged in. "Stop charging" (also
      * from the charge limit or charging times) works by setting that scheduled start, so it can stay on afterwards.

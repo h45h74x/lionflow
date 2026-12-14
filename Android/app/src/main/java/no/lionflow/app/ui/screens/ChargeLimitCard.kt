@@ -134,11 +134,11 @@ fun ChargeLimitCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     }
 }
 
-/** "Only charge between" with a start and an end time, picked on a clock. */
+/** "Only charge between" with a start and an end time picked on a clock, and an optional second pair of times. */
 @Composable
 private fun ChargeWindowSection(vm: AppViewModel, s: AppSettings, st: no.lionflow.app.model.VehicleStatus?) {
     val c = LocalLf.current
-    var editing by remember { mutableStateOf<String?>(null) }   // "from" | "to"
+    var editing by remember { mutableStateOf<String?>(null) }   // "from" | "to" | "from2" | "to2"
     fun hm(m: Int) = no.lionflow.app.ui.l10n.TimeFmt.hm(m / 60, m % 60)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -147,34 +147,54 @@ private fun ChargeWindowSection(vm: AppViewModel, s: AppSettings, st: no.lionflo
         }
         Toggle(s.chargeWindowOn, "Only charge between set times") { on -> vm.setChargeWindow(on, s.chargeWindowFrom, s.chargeWindowTo) }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        listOf("from" to ("From" to s.chargeWindowFrom), "to" to ("To" to s.chargeWindowTo)).forEach { (key, v) ->
-            val (label, min) = v
-            Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(c.raised)
-                    .border(1.dp, if (s.chargeWindowOn) c.line2 else c.line, RoundedCornerShape(16.dp))
-                    .clickable { editing = key }.padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Text(label, style = Type.tiny, color = c.muted)
-                androidx.compose.material3.Text(hm(min), style = Type.title.copy(fontSize = 26.sp), color = if (s.chargeWindowOn) c.text else c.muted)
+    @Composable
+    fun TimePair(fromKey: String, toKey: String, from: Int, to: Int) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(fromKey to ("From" to from), toKey to ("To" to to)).forEach { (key, v) ->
+                val (label, min) = v
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(c.raised)
+                        .border(1.dp, if (s.chargeWindowOn) c.line2 else c.line, RoundedCornerShape(16.dp))
+                        .clickable { editing = key }.padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text(label, style = Type.tiny, color = c.muted)
+                    androidx.compose.material3.Text(hm(min), style = Type.title.copy(fontSize = 26.sp), color = if (s.chargeWindowOn) c.text else c.muted)
+                }
             }
         }
     }
+    TimePair("from", "to", s.chargeWindowFrom, s.chargeWindowTo)
+    val two = s.chargeWindowOn && s.chargeWindow2On
+    if (two) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("And between", style = Type.tiny, color = c.muted, modifier = Modifier.weight(1f))
+            Text("Remove", style = Type.label, color = c.accentInk,
+                modifier = Modifier.clickable { vm.setChargeWindow2(false, s.chargeWindow2From, s.chargeWindow2To) }.padding(vertical = 6.dp))
+        }
+        TimePair("from2", "to2", s.chargeWindow2From, s.chargeWindow2To)
+    } else if (s.chargeWindowOn) {
+        Text("Add a second charging time", style = Type.label, color = c.accentInk,
+            modifier = Modifier.clickable { vm.setChargeWindow2(true, s.chargeWindow2From, s.chargeWindow2To) }.padding(vertical = 6.dp))
+    }
     if (st != null) WindowEstimate(s, st)
     if (s.chargeWindowOn) Text(
-        "The car waits until %s and starts by itself. LionFlow stops charging at %s, and starts it if you plug in between these times. Needs internet on the phone and remote control.".let {
+        if (two) no.lionflow.app.ui.l10n.L10n.tr("The car waits until the next of your charging times and starts by itself. LionFlow stops charging when one ends (%s and %s), and starts it if you plug in during one. Needs internet on the phone and remote control.")
+            .replaceFirst("%s", hm(s.chargeWindowTo)).replaceFirst("%s", hm(s.chargeWindow2To))
+        else "The car waits until %s and starts by itself. LionFlow stops charging at %s, and starts it if you plug in between these times. Needs internet on the phone and remote control.".let {
             no.lionflow.app.ui.l10n.L10n.tr(it).replaceFirst("%s", hm(s.chargeWindowFrom)).replaceFirst("%s", hm(s.chargeWindowTo))
         },
         style = Type.tiny, color = c.muted,
     )
     editing?.let { key ->
-        val start = if (key == "from") s.chargeWindowFrom else s.chargeWindowTo
-        ClockDialog(if (key == "from") "Start charging at" else "Stop charging at", start, onClose = { editing = null }) { m ->
+        val start = when (key) { "from" -> s.chargeWindowFrom; "to" -> s.chargeWindowTo; "from2" -> s.chargeWindow2From; else -> s.chargeWindow2To }
+        ClockDialog(if (key.startsWith("from")) "Start charging at" else "Stop charging at", start, onClose = { editing = null }) { m ->
             editing = null
-            val from = if (key == "from") m else s.chargeWindowFrom
-            val to = if (key == "to") m else s.chargeWindowTo
-            // Picking a time also turns the option on.
-            vm.setChargeWindow(true, from, to)
+            if (key.endsWith("2")) {
+                vm.setChargeWindow2(true, if (key == "from2") m else s.chargeWindow2From, if (key == "to2") m else s.chargeWindow2To)
+            } else {
+                // Picking a time also turns the option on.
+                vm.setChargeWindow(true, if (key == "from") m else s.chargeWindowFrom, if (key == "to") m else s.chargeWindowTo)
+            }
         }
     }
 }
@@ -228,7 +248,9 @@ private fun WindowEstimate(s: AppSettings, st: no.lionflow.app.model.VehicleStat
     val sessions by no.lionflow.app.model.ChargeLog.sessions.collectAsState()
     val (kw, known) = homeKw(st, sessions)
     val now = no.lionflow.app.work.ChargeWindow.minutesNow()
-    val from = s.chargeWindowFrom; val to = s.chargeWindowTo
+    // With two charging times: the one that is open now, or else the one that opens next.
+    val w = no.lionflow.app.model.ChargeTimes.currentOrNext(now, no.lionflow.app.work.ChargeWindow.windows(s.copy(chargeWindowOn = true)))
+    val from = w?.from ?: s.chargeWindowFrom; val to = w?.to ?: s.chargeWindowTo
     val inside = no.lionflow.app.work.ChargeWindow.inside(now, from, to)
     val minutes = (if (inside) (to - now + 1440) % 1440 else (to - from + 1440) % 1440).let { if (it == 0) 1440 else it }
     val cap = if (s.chargeLimitOn) s.chargeLimitPct.toDouble() else 100.0

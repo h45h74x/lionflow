@@ -75,7 +75,8 @@ struct ChargingView: View {
         var health = "—"
         if let h = st?.batteryHealthPct { health = pct(h) + " %" }
         // The car waits for the scheduled time (like the timer button in the car); set or turned off here.
-        let canChange = model.remoteReady && ui.commandInProgress == nil
+        // Not while LionFlow's own charging times use it (like the Android app).
+        let canChange = model.remoteReady && ui.commandInProgress == nil && !s.chargeWindowOn
         return LfCard {
             DetailRow(label: "Charging power", value: power)
             LfDivider()
@@ -102,7 +103,7 @@ struct ChargingView: View {
                         },
                         onCancel: { pickStart = false })
                 }
-            if model.remoteReady {
+            if model.remoteReady && !s.chargeWindowOn {
                 ToggleRow(title: "Always charge right away",
                           subtitle: "If the car turns its own scheduled start back on and waits when you plug in, LionFlow starts charging when you open the app. Once each time you plug in, and not after you stop charging yourself.",
                           on: s.chargeRightAway) { v in model.update { $0.chargeRightAway = v } }
@@ -304,11 +305,107 @@ private struct CarLimitCard: View {
                 }
             }
             T(about + " The % for the daily limit can only be changed in the car.").font(LfType.tiny).foregroundColor(c.muted)
-            LfDivider()
-            T("LionFlow's own charging times are only in the Android app: they need the phone to check on the car while the app is closed, and an iPhone doesn't let an app do that. Stopping at your own % works with a notification, above.")
-                .font(LfType.tiny).foregroundColor(c.muted)
+        }
+        ChargeTimesCard()
+    }
+}
+
+/// "Only charge between set times", one or two (e.g. cheap hours at midday and at night). The car starts by itself
+/// when one opens; when one ends a notification with a Stop charging button comes (an iPhone app can't stop it in
+/// the background), and LionFlow stops it by itself whenever it reads the car outside the charging times.
+private struct ChargeTimesCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    @ObservedObject private var stop = ChargeStop.shared
+    @EnvironmentObject private var platform: Platform
+    @State private var editing: String?   // "from" | "to" | "from2" | "to2"
+
+    private func value(_ key: String, _ s: AppSettings) -> Int {
+        switch key {
+        case "from": return s.chargeWindowFrom
+        case "to": return s.chargeWindowTo
+        case "from2": return s.chargeWindow2From
+        default: return s.chargeWindow2To
         }
     }
+
+    private func set(_ key: String, _ m: Int) {
+        let s = model.prefs
+        if key.hasSuffix("2") {
+            model.setChargeWindow2(true, key == "from2" ? m : s.chargeWindow2From, key == "to2" ? m : s.chargeWindow2To)
+        } else {
+            // Picking a time also turns the option on.
+            model.setChargeWindow(true, key == "from" ? m : s.chargeWindowFrom, key == "to" ? m : s.chargeWindowTo)
+        }
+        if !s.chargeWindowOn { CarNotifier.ask { Task { @MainActor in stop.checkPermission() } } }
+    }
+
+    private func hm(_ m: Int) -> String { TimeFmt.hm(m / 60, m % 60) }
+
+    private func pair(_ fromKey: String, _ toKey: String, _ s: AppSettings) -> some View {
+        HStack(spacing: 10) {
+            ForEach([fromKey, toKey], id: \.self) { key in
+                VStack(alignment: .leading, spacing: 2) {
+                    T(key.hasPrefix("from") ? "From" : "To").font(LfType.tiny).foregroundColor(c.muted)
+                    Plain(hm(value(key, s))).font(.system(size: 26, weight: .semibold)).foregroundColor(s.chargeWindowOn ? c.text : c.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.raised))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(s.chargeWindowOn ? c.line2 : c.line, lineWidth: 1))
+                .tap { editing = key }
+            }
+        }
+    }
+
+    var body: some View {
+        let s = model.prefs
+        let two = s.chargeWindowOn && s.chargeWindow2On
+        LfCard {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    T("Only charge between set times").font(LfType.label).foregroundColor(s.chargeWindowOn ? c.text : c.muted)
+                    T("For example when power is cheapest").font(LfType.tiny).foregroundColor(c.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LfToggle(on: s.chargeWindowOn, label: "Only charge between set times") { on in
+                    model.setChargeWindow(on, s.chargeWindowFrom, s.chargeWindowTo)
+                    if on { CarNotifier.ask { Task { @MainActor in stop.checkPermission() } } }
+                }
+            }
+            pair("from", "to", s)
+            if two {
+                HStack {
+                    T("And between").font(LfType.tiny).foregroundColor(c.muted).frame(maxWidth: .infinity, alignment: .leading)
+                    T("Remove").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 6)
+                        .tap { model.setChargeWindow2(false, s.chargeWindow2From, s.chargeWindow2To) }
+                }
+                pair("from2", "to2", s)
+            } else if s.chargeWindowOn {
+                T("Add a second charging time").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 6)
+                    .tap { model.setChargeWindow2(true, s.chargeWindow2From, s.chargeWindow2To) }
+            }
+            if s.chargeWindowOn {
+                T("The car waits for your charging times and starts by itself. When one ends, a notification with a Stop charging button comes; LionFlow also stops charging by itself whenever it reads the car outside them, and starts it if you plug in during one.")
+                    .font(LfType.tiny).foregroundColor(c.muted)
+                if stop.permission == .denied {
+                    SecondaryButton("Allow notifications") { platform.openAppSettings() }.padding(.top, 6)
+                } else if stop.permission == .notDetermined {
+                    SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in stop.checkPermission() } } }.padding(.top, 6)
+                }
+            }
+        }
+        .onAppear { stop.checkPermission() }
+        .sheet(item: Binding(get: { editing.map { EditKey(id: $0) } }, set: { editing = $0?.id })) { k in
+            let m = value(k.id, s)
+            ScheduledStartSheet(title: k.id.hasPrefix("from") ? "Start charging at" : "Stop charging at",
+                                hour: m / 60, minute: m % 60, canTurnOff: false,
+                                onSet: { h, mm in editing = nil; set(k.id, h * 60 + mm) },
+                                onTurnOff: {}, onCancel: { editing = nil })
+        }
+    }
+
+    private struct EditKey: Identifiable { let id: String }
 }
 
 // MARK: Charging log
@@ -1112,13 +1209,15 @@ private struct PlaceEditor: View {
 /// Picks the car's scheduled start time, like the timer button in the car.
 private struct ScheduledStartSheet: View {
     @Environment(\.lf) private var c
+    let title: String
     let canTurnOff: Bool
     let onSet: (Int, Int) -> Void
     let onTurnOff: () -> Void
     let onCancel: () -> Void
     @State private var time: Date
 
-    init(hour: Int, minute: Int, canTurnOff: Bool, onSet: @escaping (Int, Int) -> Void, onTurnOff: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    init(title: String = "Scheduled start", hour: Int, minute: Int, canTurnOff: Bool, onSet: @escaping (Int, Int) -> Void, onTurnOff: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.title = title
         self.canTurnOff = canTurnOff
         self.onSet = onSet
         self.onTurnOff = onTurnOff
@@ -1128,7 +1227,7 @@ private struct ScheduledStartSheet: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            T("Scheduled start").font(LfType.stat).foregroundColor(c.text)
+            T(title).font(LfType.stat).foregroundColor(c.text)
             DatePicker("", selection: $time, displayedComponents: .hourAndMinute)
                 .datePickerStyle(WheelDatePickerStyle())
                 .labelsHidden()

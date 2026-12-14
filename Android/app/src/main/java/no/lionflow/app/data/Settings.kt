@@ -63,6 +63,10 @@ data class AppSettings(
     val chargeRightAway: Boolean = false,
     val chargeWindowFrom: Int = 22 * 60,
     val chargeWindowTo: Int = 6 * 60,
+    /** A second "only charge between" window (e.g. cheap hours at midday and at night), used with the first. */
+    val chargeWindow2On: Boolean = false,
+    val chargeWindow2From: Int = 12 * 60,
+    val chargeWindow2To: Int = 14 * 60,
     val oilChangeMillis: Long = 0L,     // when the engine oil was last changed (plug-in hybrids): counts engine km since
     val serviceKm: Int = 0,             // service interval in km; 0 = default for the car type
     val serviceMonths: Int = 0,         // service interval in months; 0 = default
@@ -154,6 +158,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         chargeRightAway = p.getBoolean("chargeRightAway", false),
         chargeWindowFrom = p.getInt("chargeWindowFrom", 22 * 60),
         chargeWindowTo = p.getInt("chargeWindowTo", 6 * 60),
+        chargeWindow2On = p.getBoolean("chargeWindow2On", false),
+        chargeWindow2From = p.getInt("chargeWindow2From", 12 * 60),
+        chargeWindow2To = p.getInt("chargeWindow2To", 14 * 60),
         routeTracking = p.getBoolean("routeTracking", false),
         keepTrips = p.getBoolean("keepTrips", false),
         oilChangeMillis = p.getLong("oilChangeMillis", 0L),
@@ -234,6 +241,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("chargeRightAway", s.chargeRightAway)
             .putInt("chargeWindowFrom", s.chargeWindowFrom)
             .putInt("chargeWindowTo", s.chargeWindowTo)
+            .putBoolean("chargeWindow2On", s.chargeWindow2On)
+            .putInt("chargeWindow2From", s.chargeWindow2From)
+            .putInt("chargeWindow2To", s.chargeWindow2To)
             .putBoolean("routeTracking", s.routeTracking)
             .putBoolean("keepTrips", s.keepTrips)
             .putLong("oilChangeMillis", s.oilChangeMillis)

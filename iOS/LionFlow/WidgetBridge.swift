@@ -25,6 +25,8 @@ final class WidgetBridge {
         CarNotifier.shared.check(model)
         // The charge-stop notification follows every read of the car too (see ChargeStop).
         ChargeStop.shared.sync(model)
+        // And the notification at the end of LionFlow's charging times (see ChargeWindowAlert).
+        ChargeWindowAlert.shared.sync(model)
         let snap = Self.snapshot(model)
         if snap == last { return }
         last = snap
