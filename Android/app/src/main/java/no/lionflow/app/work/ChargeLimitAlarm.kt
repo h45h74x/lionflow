@@ -16,6 +16,7 @@ import androidx.work.WorkManager
  * While the car charges towards LionFlow's charge limit, a sleeping phone (Doze, or Samsung's "sleeping apps") can
  * hold the background checks back for hours, and the car charges on to 100 %. This alarm is allowed to wake the
  * phone: shortly before the limit should be reached, and at least every 20 minutes. It starts the check right away.
+ * Also used while charging or pre-heating with the "Charging complete" or "Pre-heating finished" alert on.
  */
 object ChargeLimitAlarm {
     private const val REQUEST = 7301

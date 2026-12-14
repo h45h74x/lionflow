@@ -110,14 +110,18 @@ enum BackgroundRefresh {
             Task { @MainActor in
                 await model.refreshInBackground()
                 widgets.update()
+                // While the car charges or pre-heats, ask iOS to come back sooner, so the alert at the end isn't late.
+                schedule(model.ui.status)
                 run.finish(true)
             }
         }
     }
 
-    static func schedule() {
+    /// Every 20 minutes at the earliest; 10 while `st` charges or pre-heats (iOS still decides when it really runs).
+    static func schedule(_ st: VehicleStatus? = nil) {
+        let busy = st?.isCharging == true || st?.preconditioningOn == true
         let request = BGAppRefreshTaskRequest(identifier: id)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 20 * 60)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: busy ? 10 * 60 : 20 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }
 }

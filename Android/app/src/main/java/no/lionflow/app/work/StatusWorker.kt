@@ -79,11 +79,27 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                         .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
                         .build())
             }
+            // While pre-heating, check again in ~10 minutes so "Pre-heating finished" comes soon after it ends.
+            if (st.preconditioningOn && s.notifyPreheat) {
+                androidx.work.WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    "precond_follow", androidx.work.ExistingWorkPolicy.REPLACE,
+                    androidx.work.OneTimeWorkRequestBuilder<StatusWorker>()
+                        .setInitialDelay(10L, java.util.concurrent.TimeUnit.MINUTES)
+                        .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                        .build())
+            }
             // Charging towards LionFlow's limit: make sure a check comes in time even when the phone sleeps deeply.
+            // The same while charging or pre-heating with "Charging complete" or "Pre-heating finished" on: a
+            // sleeping phone (Xiaomi, Samsung) otherwise holds those checks back, and the alert comes late.
+            val kw = no.lionflow.app.model.ChargePower.reading(st)?.kw ?: 0.0
             if (st.energyType != "Fuel" && s.chargeLimitOn && st.isCharging && app.remote.isSetUp && (st.batteryPct ?: 100.0) < s.chargeLimitPct) {
-                val kw = no.lionflow.app.model.ChargePower.reading(st)?.kw ?: 0.0
                 val toLimitMin = if (kw > 0.5) (s.chargeLimitPct - (st.batteryPct ?: 0.0)) / 100.0 * no.lionflow.app.model.ChargePower.usableKwh(st) / kw * 60.0 else 20.0
                 ChargeLimitAlarm.schedule(applicationContext, ((toLimitMin - 3.0) * 60_000.0).toLong())
+            } else if (st.preconditioningOn && s.notifyPreheat) {
+                ChargeLimitAlarm.schedule(applicationContext, 10 * 60_000L)
+            } else if (st.isCharging && s.notifyChargeDone) {
+                val toFullMin = if (kw > 0.5) (100.0 - (st.batteryPct ?: 0.0)) / 100.0 * no.lionflow.app.model.ChargePower.usableKwh(st) / kw * 60.0 else 20.0
+                ChargeLimitAlarm.schedule(applicationContext, ((toFullMin - 3.0) * 60_000.0).toLong())
             } else ChargeLimitAlarm.cancel(applicationContext)
             if (!anyOn) return Result.success()
             val prev = JSONObject(app.settings.notifySnapshot)

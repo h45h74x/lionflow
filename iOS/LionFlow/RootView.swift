@@ -87,7 +87,7 @@ struct RootView: View {
             } else if phase == .background {
                 model.onBackground()
                 AppHolder.shared.widgets.update()
-                BackgroundRefresh.schedule()
+                BackgroundRefresh.schedule(model.ui.status)
             }
         }
         // The widget: tapping it opens the app, its ↻ button opens it and reads the car.
