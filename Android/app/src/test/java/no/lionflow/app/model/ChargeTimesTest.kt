@@ -29,7 +29,7 @@ class ChargeTimesTest {
     @Test fun nextStartIsTheNextWindowToOpen() {
         assertEquals(t(12), ChargeTimes.nextStart(t(7), edf))    // end of the night window → midday
         assertEquals(t(1), ChargeTimes.nextStart(t(14), edf))    // end of the midday window → night
-        assertEquals(t(1), ChargeTimes.nextStart(t(1), edf))     // a window opening now counts as tomorrow's
+        assertEquals(t(12), ChargeTimes.nextStart(t(1), edf))    // a window opening now counts as tomorrow's, so midday is next
         assertEquals(t(22), ChargeTimes.nextStart(t(10), listOf(Window(t(22), t(6)))))
     }
 

@@ -16,7 +16,7 @@ final class ChargeTimesTests: XCTestCase {
     func testNextStartIsTheNextWindowToOpen() {
         XCTAssertEqual(ChargeTimes.nextStart(t(7), edf), t(12))
         XCTAssertEqual(ChargeTimes.nextStart(t(14), edf), t(1))
-        XCTAssertEqual(ChargeTimes.nextStart(t(1), edf), t(1))
+        XCTAssertEqual(ChargeTimes.nextStart(t(1), edf), t(12))   // a window opening now counts as tomorrow's
         XCTAssertEqual(ChargeTimes.nextStart(t(10), [ChargeTimes.Window(t(22), t(6))]), t(22))
     }
 
