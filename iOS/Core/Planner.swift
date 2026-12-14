@@ -722,7 +722,8 @@ final class Planner: ObservableObject {
             let hits = passes(r, grid, c.lat, c.lon)
             if hits.isEmpty { continue }
             seen[cellKey(cy, cx), default: []].append(c)
-            let price = prices.find(priceCountry, c.name + " " + c.operator, c.chargeTag)
+            // A route within one country uses that country; across a border each stop is priced in its own country.
+            let price = prices.find(priceCountry.isEmpty ? Prices.countryAt(c.lat, c.lon) : priceCountry, c.name + " " + c.operator, c.chargeTag)
             // A route that passes the same charger twice (a round trip on the same road) can use it both ways.
             for (n, hit) in hits.enumerated() {
                 out.append(PlanCharger(id: n == 0 ? c.id : "\(c.id)@\(n)", name: c.name, operator: c.operator, lat: c.lat, lon: c.lon, kw: c.kw, points: c.points,

@@ -679,7 +679,8 @@ class Planner(
             val passes = passes(r, grid, c.lat, c.lon)
             if (passes.isEmpty()) continue
             seen.getOrPut(cellKey(cy, cx)) { ArrayList() }.add(c)
-            val price = prices.find(priceCountry, c.name + " " + c.operator, c.chargeTag)
+            // A route within one country uses that country; across a border each stop is priced in its own country.
+            val price = prices.find(priceCountry.ifBlank { Prices.countryAt(c.lat, c.lon) }, c.name + " " + c.operator, c.chargeTag)
             // A route that passes the same charger twice (a round trip on the same road) can use it both ways.
             passes.forEachIndexed { n, (idx, off) ->
                 out.add(PlanCharger(if (n == 0) c.id else "${c.id}@$n", c.name, c.operator, c.lat, c.lon, c.kw, c.points, idx, r.km[idx], off, price?.first, price?.second.orEmpty(), c.free))

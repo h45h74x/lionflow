@@ -649,7 +649,9 @@ private fun StopCard(n: Int, st: Stop, p: Planner, s: AppSettings, onShow: (Doub
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Plain("$arrive % → $leave %", Type.stat.copy(fontSize = 18.sp), c.text, Modifier.weight(1f))
-            st.cost?.takeIf { it > 0.5 }?.let { Plain("≈ " + money(it, ch.currency), Type.small, c.text2) }
+            val cost = st.cost
+            if (cost != null) { if (cost > 0.5) Plain("≈ " + money(cost, ch.currency), Type.small, c.text2) }
+            else if (st.kwh > 0.01) Text("Price unknown", style = Type.small, color = c.muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Stepper("Charge to", "$leave %", Modifier.weight(1f),

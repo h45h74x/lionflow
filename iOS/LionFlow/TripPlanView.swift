@@ -775,7 +775,11 @@ private struct StopCard: View {
             }
             HStack {
                 Plain("\(arrive) % → \(leave) %").font(LfType.display(18)).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
-                if let cost = st.cost, cost > 0.5 { Plain("≈ " + planMoney(cost, ch.currency)).font(LfType.small).foregroundColor(c.text2) }
+                if let cost = st.cost {
+                    if cost > 0.5 { Plain("≈ " + planMoney(cost, ch.currency)).font(LfType.small).foregroundColor(c.text2) }
+                } else if st.kwh > 0.01 {
+                    T("Price unknown").font(LfType.small).foregroundColor(c.muted)
+                }
             }
             HStack(spacing: 8) {
                 PlanStepper(label: "Charge to", value: "\(leave) %",

@@ -182,4 +182,24 @@ class Prices(json: String) {
         val hit = c.ops.firstOrNull { it.first.containsMatchIn(text) } ?: return null
         return hit.second to c.currency
     }
+
+    companion object {
+        /** Rough outlines (south, west, north, east) of the countries in the price table. */
+        private val BOXES = mapOf(
+            "NO" to doubleArrayOf(57.9, 4.5, 71.2, 31.1),
+            "DE" to doubleArrayOf(47.27, 5.87, 55.06, 15.04),
+            "NL" to doubleArrayOf(50.75, 3.36, 53.56, 7.23),
+            "BE" to doubleArrayOf(49.5, 2.54, 51.5, 6.41),
+            "FR" to doubleArrayOf(42.33, -4.8, 51.09, 8.23),
+            "LU" to doubleArrayOf(49.45, 5.73, 50.18, 6.53),
+        )
+
+        /**
+         * The country of a charger on a route that crosses a border, or "" when it can't be told: only when exactly
+         * one outline holds the point. Near borders the outlines overlap, and there the price stays unknown rather
+         * than wrong.
+         */
+        fun countryAt(lat: Double, lon: Double): String =
+            BOXES.filterValues { b -> lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3] }.keys.singleOrNull() ?: ""
+    }
 }
