@@ -546,16 +546,6 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
         }
 
         if (options) { ViaStays(p); BatteryOptions(p) }
-        if (plan.ok && from != null && to != null) PrimaryButton("Open in Google Maps", Modifier.fillMaxWidth(), icon = LfIcons.Locate) {
-            val rt2 = p.route
-            val along = plan.stops.map { it.charger.km to "${it.charger.lat},${it.charger.lon}" } +
-                (if (rt2 == null) emptyList() else p.planVias.map { v -> rt2.km[no.lionflow.app.plan.Geo.project(rt2, v.lat, v.lon).first] to "${v.lat},${v.lon}" })
-            val stops = along.sortedBy { it.first }.take(9).joinToString("%7C") { it.second }
-            platform.openUrl(
-                "https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${from.lat},${from.lon}&destination=${to.lat},${to.lon}" +
-                    if (stops.isNotEmpty()) "&waypoints=$stops" else "",
-            )
-        }
         if (plan.ok) {
             var saved by remember(plan) { mutableStateOf(false) }
             var ask by remember { mutableStateOf(false) }

@@ -695,7 +695,6 @@ private struct MapScreen: View {
     }
 
     @ViewBuilder private func chargerCard(_ sel: Charger) -> some View {
-        let name = sel.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         let place = "\(Fmt.fixed(sel.lat, 6)),\(Fmt.fixed(sel.lon, 6))"
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
@@ -709,7 +708,6 @@ private struct MapScreen: View {
         }
         HStack(spacing: 10) {
             PrimaryButton("Navigate", icon: "location.fill") { platform.openUrl("https://maps.apple.com/?daddr=\(place)&dirflg=d") }
-            SecondaryButton("Open in Maps", fill: false) { platform.openUrl("https://maps.apple.com/?ll=\(place)&q=\(name)") }
         }
     }
 

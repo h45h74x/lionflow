@@ -597,11 +597,6 @@ struct PlanResult: View {
     }
 
     @ViewBuilder private func buttons(_ plan: Plan) -> some View {
-        if plan.ok, let from = p.planFrom, let to = p.planTo {
-            PrimaryButton("Open in Maps", icon: "location.fill") {
-                platform.openUrl("https://maps.apple.com/?saddr=\(from.lat),\(from.lon)&daddr=\(to.lat),\(to.lon)&dirflg=d")
-            }
-        }
         if plan.ok {
             let saved = savedFor == plan.totalMin
             SecondaryButton(saved ? "Trip saved" : "Save trip") { if !saved { askSave = true } }

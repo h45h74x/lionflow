@@ -311,7 +311,8 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             destName = if (r.name.trimEnd().endsWith("⇄")) "" else r.name.substringAfterLast("→ ").trim(), totalLabel = fmtDistance(r.totalKm, s),
             map = if (follow != null) followPic else mapPic, credit = CarMap.CREDIT,
             follow = follow,
-            navLabel = if (destination() != null) navApp?.let { tr("Navigate in {0}").replace("{0}", it) } else null,
+            // No button that hands the drive to another maps app: not supported.
+            navLabel = null,
         )
     }
 

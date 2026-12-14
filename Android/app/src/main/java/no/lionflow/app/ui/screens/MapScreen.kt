@@ -344,7 +344,6 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     PrimaryButton("Navigate", Modifier.weight(1f), icon = LfIcons.Locate) {
                         platform.openUrl("google.navigation:q=${sel.lat},${sel.lon}")
                     }
-                    SecondaryButton("Open in Maps") { platform.openUrl("geo:${sel.lat},${sel.lon}?q=${sel.lat},${sel.lon}(${android.net.Uri.encode(sel.name)})") }
                 }
             } else {
                 val st = ui.status
