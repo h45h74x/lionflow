@@ -21,9 +21,13 @@ final class WidgetBridge {
     }
 
     func update() {
+        // Also runs after a background read: alerts come from the same status comparison in both cases.
+        CarNotifier.shared.check(model)
         let snap = Self.snapshot(model)
         if snap == last { return }
         last = snap
+        // A Live Activity can only be started while the app is in front; a background read may update or end it.
+        if #available(iOS 16.1, *) { LiveCharge.sync(snap, foreground: UIApplication.shared.applicationState == .active) }
         if WidgetShelf.write(snap) { WidgetCenter.shared.reloadAllTimelines() }
     }
 

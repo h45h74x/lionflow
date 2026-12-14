@@ -73,6 +73,8 @@ targets:
         # Now and then iOS starts the app in the background to read the car for the widget.
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [no.lionflow.app.refresh]
+        # Charging and pre-heating on the Lock Screen (iOS 16.1 and newer).
+        NSSupportsLiveActivities: true
     # The App Group the app shares with its widget (sideloading tools rename it: see Core/WidgetSnapshot.swift).
     entitlements:
       path: LionFlow/LionFlow.entitlements
@@ -126,6 +128,8 @@ targets:
     sources:
       - path: Widget
       - path: Core/WidgetSnapshot.swift
+      # Shared with the app: what the charging / pre-heating Live Activity shows.
+      - path: LionFlow/LiveChargeAttributes.swift
     info:
       path: Widget/Info.plist
       properties:

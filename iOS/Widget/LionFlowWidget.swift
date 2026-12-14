@@ -6,7 +6,10 @@ import WidgetKit
 /// ↻ button opens the app, which reads the car.
 @main
 struct LionFlowWidgets: WidgetBundle {
-    var body: some Widget { CarWidget() }
+    var body: some Widget {
+        CarWidget()
+        if #available(iOS 16.1, *) { LiveChargeWidget() }
+    }
 }
 
 struct CarWidget: Widget {
@@ -16,8 +19,50 @@ struct CarWidget: Widget {
         }
         .configurationDisplayName("LionFlow")
         .description("Battery, range and charging at a glance.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies({
+            if #available(iOS 16.0, *) {
+                return [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular]
+            }
+            return [.systemSmall, .systemMedium, .systemLarge]
+        }())
         .noContentMargins()
+    }
+}
+
+/// The Lock Screen and Dynamic Island view of a charging or pre-heating session.
+@available(iOS 16.1, *)
+struct LiveChargeWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: LiveChargeAttributes.self) { context in
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: context.attributes.carName).font(.system(size: 15, weight: .bold)).foregroundColor(WColor.text)
+                Text(verbatim: context.state.line).font(.system(size: 13)).foregroundColor(WColor.text)
+                HStack(spacing: 10) {
+                    Text(verbatim: context.state.battery).font(.system(size: 28, weight: .bold)).foregroundColor(WColor.accent)
+                    Text(verbatim: context.state.range).font(.system(size: 15)).foregroundColor(WColor.muted)
+                }
+            }
+            .padding(14)
+            .activityBackgroundTint(Color(hex: 0x111317))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Text(verbatim: context.state.battery).font(.system(size: 20, weight: .bold))
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(verbatim: context.state.range).font(.system(size: 14))
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    Text(verbatim: context.state.line).font(.system(size: 12))
+                }
+            } compactLeading: {
+                Text(verbatim: context.state.battery).font(.system(size: 13, weight: .bold))
+            } compactTrailing: {
+                Image(systemName: context.state.charging ? "bolt.fill" : "thermometer.sun.fill").font(.system(size: 12))
+            } minimal: {
+                Image(systemName: context.state.charging ? "bolt.fill" : "thermometer.sun.fill")
+            }
+        }
     }
 }
 
@@ -72,10 +117,42 @@ struct CarWidgetView: View {
     }
 
     @ViewBuilder private var content: some View {
+        if #available(iOS 16.0, *) {
+            switch family {
+            case .accessoryCircular: accessoryCircular
+            case .accessoryRectangular: accessoryRectangular
+            case .systemSmall: small
+            case .systemLarge: full(panel: true)
+            default: full(panel: false)
+            }
+        } else {
+            systemContent
+        }
+    }
+
+    @ViewBuilder private var systemContent: some View {
         switch family {
         case .systemSmall: small
         case .systemLarge: full(panel: true)
         default: full(panel: false)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private var accessoryCircular: some View {
+        VStack(spacing: 1) {
+            Image(systemName: snap.charging ? "bolt.fill" : "battery.100").font(.system(size: 14)).foregroundColor(WColor.accent)
+            Text(verbatim: snap.batteryText).font(.system(size: 20, weight: .bold)).foregroundColor(WColor.text)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private var accessoryRectangular: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: snap.name).font(.system(size: 12, weight: .semibold)).foregroundColor(WColor.text)
+            Text(verbatim: snap.batteryText + " % · " + snap.rangeText + snap.rangeUnit).font(.system(size: 14)).foregroundColor(WColor.accent)
+            Text(verbatim: snap.charging || snap.precond ? snap.chargeLine : snap.updatedLine(now: nowMs, short: true))
+                .font(.system(size: 11)).foregroundColor(WColor.muted).lineLimit(1)
         }
     }
 

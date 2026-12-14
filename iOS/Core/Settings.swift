@@ -13,6 +13,8 @@ struct AppSettings: Equatable {
     var bioUnlock = true
     var remoteConfirm = true
     var remoteBioOnly = true
+    /** Allow Siri/Shortcuts to command the car without Face ID (that UI is impossible in an intent). */
+    var allowIntentsWithoutConfirm = false
     var rememberMe = true
     var country = "NO"
     var brand = "peugeot"             // peugeot | citroen | ds | opel | vauxhall
@@ -78,7 +80,7 @@ struct AppSettings: Equatable {
     ]
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
         ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
-        ("remoteBio", \.remoteBioOnly), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
+        ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
         ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),
         ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
