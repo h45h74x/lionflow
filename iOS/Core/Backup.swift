@@ -18,7 +18,7 @@ enum Backup {
     /// And everything whose name starts with one of these: each car's name, mild-hybrid answer, "seen plugged in"
     /// and photo; the charging log and what else is kept per car in the same store ("log."); the garage door's
     /// set-up, without its password.
-    static let prefixes = ["carName_", "mildHybridOverride_", "plugInSeen_", "photo_", "log.", "garageDoor."]
+    static let prefixes = ["carName_", "mildHybridOverride_", "plugInSeen_", "photo_", "log.", "garageDoor.", "garageDoor2."]
     /** The sign-in's own list of accounts: a phone that is signed in keeps its own. */
     static let accountKeys: Set<String> = ["accounts", "activeAccount"]
     /** Settings that belong to the account signed in on this phone: kept on a phone that is signed in. */
@@ -127,10 +127,13 @@ enum Backup {
     /// account's brand and country stay. A garage door set up here stays when the backup has none (its password
     /// is only on this phone).
     static func write(_ c: Contents, _ defaults: UserDefaults, filesDir: URL, keepAccounts: Bool) {
+        // Each door on its own: a door set up here stays when the backup has none.
         let garageInBackup = c.values.keys.contains { $0.hasPrefix("garageDoor.") }
+        let garage2InBackup = c.values.keys.contains { $0.hasPrefix("garageDoor2.") }
         for key in defaults.dictionaryRepresentation().keys where owned(key) && c.values[key] == nil {
             if keepAccounts && accountKeys.contains(key) { continue }
             if !garageInBackup && key.hasPrefix("garageDoor.") { continue }
+            if !garage2InBackup && key.hasPrefix("garageDoor2.") { continue }
             defaults.removeObject(forKey: key)
         }
         for (key, value) in c.values {

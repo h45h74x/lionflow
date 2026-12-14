@@ -45,6 +45,7 @@ import no.lionflow.app.data.AppSettings
 import no.lionflow.app.data.HomeLayout
 import no.lionflow.app.door.Door
 import no.lionflow.app.door.DoorException
+import no.lionflow.app.door.DoorSlot
 import no.lionflow.app.door.DoorState
 import no.lionflow.app.door.GarageDoor
 import no.lionflow.app.ui.AppViewModel
@@ -60,21 +61,23 @@ import no.lionflow.app.ui.theme.LocalLf
 import no.lionflow.app.ui.theme.Type
 
 /** The line in Settings: what is set up, and the way into setting it up. */
-fun garageSummary(): String {
-    val c = GarageDoor.config.value ?: return tr("Not set up · ismartgate, Home Assistant and more")
+fun garageSummary(door: DoorSlot = GarageDoor): String {
+    val c = door.config.value ?: return tr("Not set up · ismartgate, Home Assistant and more")
     return GarageDoor.kindName(c.kind) + (c.doorName.takeIf { it.isNotBlank() && c.kind != "links" }?.let { " · $it" } ?: "")
 }
 
 /**
- * Setting up the garage door: choose the opener, sign in, check it answers, choose the door, and whether there is a
- * button in Android Auto and a card on Home.
+ * Setting up the garage door ([door]: the first or the second): its name, choose the opener, sign in, check it
+ * answers, choose the door, and whether there is a button in Android Auto and a card on Home (shared by both doors).
  */
 @Composable
-fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
+fun GarageSetup(vm: AppViewModel, s: AppSettings, door: DoorSlot = GarageDoor, onClose: () -> Unit) {
     val c = LocalLf.current
     val scope = rememberCoroutineScope()
-    val saved = GarageDoor.config.collectAsState().value
-    val savedSecrets = remember { GarageDoor.secrets() }
+    val first = door === GarageDoor
+    val saved = door.config.collectAsState().value
+    val savedSecrets = remember(door) { door.secrets() }
+    var name by remember { mutableStateOf(saved?.name.orEmpty()) }
     var kind by remember { mutableStateOf(saved?.kind ?: "ismartgate") }
     var host by remember { mutableStateOf(saved?.host.orEmpty()) }
     var user by remember { mutableStateOf(saved?.user.orEmpty()) }
@@ -82,19 +85,20 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
     var openUrl by remember { mutableStateOf(savedSecrets.openUrl) }
     var closeUrl by remember { mutableStateOf(savedSecrets.closeUrl) }
     var doors by remember { mutableStateOf<List<Door>?>(saved?.let { listOf(Door(it.door, it.doorName, DoorState.UNKNOWN)) }) }
-    var door by remember { mutableStateOf(saved?.door) }
+    var picked by remember { mutableStateOf(saved?.door) }
     var connecting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var carButton by remember { mutableStateOf("garage" !in HomeLayout.hidden(s.carButtonHidden)) }
-    var homeCard by remember { mutableStateOf(saved != null && "garage" !in HomeLayout.hidden(s.homeHidden)) }
+    // The card and the button are shared by both doors, so what they are now counts once either door is set up.
+    var homeCard by remember { mutableStateOf((saved != null || GarageDoor.anyConfigured) && "garage" !in HomeLayout.hidden(s.homeHidden)) }
     var confirmRemove by remember { mutableStateOf(false) }
     // Anything changed in the login means connecting again.
-    fun edited() { doors = null; door = null; error = null }
+    fun edited() { doors = null; picked = null; error = null }
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
         focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
     )
-    fun config() = GarageDoor.Config(kind, host.trim(), user.trim(), door ?: "1", doors?.firstOrNull { it.id == door }?.name.orEmpty())
+    fun config() = GarageDoor.Config(kind, host.trim(), user.trim(), picked ?: "1", doors?.firstOrNull { it.id == picked }?.name.orEmpty(), name.trim())
     fun secrets() = GarageDoor.Secrets(secret, openUrl, closeUrl)
     val filled = when (kind) {
         "ismartgate", "gogogate2" -> host.isNotBlank() && user.isNotBlank() && secret.isNotEmpty()
@@ -104,9 +108,11 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose, containerColor = c.card,
-        title = { Text("Garage door", color = c.text) },
+        title = { Text(door.defaultName, color = c.text) },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Name") }, placeholder = { androidx.compose.material3.Text(tr(door.defaultName)) })
                 Text("Open and close your garage door from LionFlow and Android Auto. Choose your opener:", style = Type.small, color = c.muted)
                 GarageDoor.KINDS.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -166,7 +172,7 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
                             try {
                                 val found = GarageDoor.serviceFor(config(), secrets()).doors()
                                 if (found.isEmpty()) error = tr("No doors are set up on the opener")
-                                else { doors = found; door = found.first().id }
+                                else { doors = found; picked = found.first().id }
                             } catch (e: DoorException) { error = tr(e.message.orEmpty()) }
                             catch (e: Exception) { error = e.message ?: e.javaClass.simpleName }
                             connecting = false
@@ -180,10 +186,10 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
                     if (list.size > 1) {
                         Text("Which door?", style = Type.label, color = c.text)
                         list.forEach { d ->
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.RadioButton) { door = d.id }.padding(vertical = 8.dp),
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(role = Role.RadioButton) { picked = d.id }.padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(20.dp).clip(CircleShape).background(if (d.id == door) c.accent else c.line2), contentAlignment = Alignment.Center) {
-                                    if (d.id == door) Box(Modifier.size(8.dp).clip(CircleShape).background(c.onAccent))
+                                Box(Modifier.size(20.dp).clip(CircleShape).background(if (d.id == picked) c.accent else c.line2), contentAlignment = Alignment.Center) {
+                                    if (d.id == picked) Box(Modifier.size(8.dp).clip(CircleShape).background(c.onAccent))
                                 }
                                 Spacer(Modifier.width(10.dp))
                                 androidx.compose.material3.Text(d.name, style = Type.body, color = c.text, modifier = Modifier.weight(1f))
@@ -203,14 +209,14 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
                     }
                 }
                 if (saved != null) {
-                    Text("Remove the garage door", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.danger,
+                    Text(if (first) "Remove the garage door" else "Remove the second door", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.danger,
                         modifier = Modifier.clickable { confirmRemove = true }.padding(vertical = 8.dp))
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = doors != null && door != null, onClick = {
-                GarageDoor.save(config(), secrets())
+            TextButton(enabled = doors != null && picked != null, onClick = {
+                door.save(config(), secrets())
                 vm.settings.update {
                     it.copy(homeHidden = HomeLayout.toggle(it.homeHidden, "garage", homeCard), carButtonHidden = HomeLayout.toggle(it.carButtonHidden, "garage", carButton))
                 }
@@ -221,23 +227,33 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, onClose: () -> Unit) {
     )
     if (confirmRemove) AlertDialog(
         onDismissRequest = { confirmRemove = false }, containerColor = c.card,
-        title = { Text("Remove the garage door?", color = c.text) },
-        text = { Text("The login is deleted from the phone. The button in Android Auto and the card on Home go away.", style = Type.small, color = c.muted) },
-        confirmButton = { TextButton(onClick = { GarageDoor.remove(); confirmRemove = false; onClose() }) { Text("Remove", color = c.danger) } },
+        title = { Text(if (first) "Remove the garage door?" else "Remove the second door?", color = c.text) },
+        text = {
+            Text(if (first && !GarageDoor.second.configured) "The login is deleted from the phone. The button in Android Auto and the card on Home go away." else "The login is deleted from the phone.",
+                style = Type.small, color = c.muted)
+        },
+        confirmButton = { TextButton(onClick = { door.remove(); confirmRemove = false; onClose() }) { Text("Remove", color = c.danger) } },
         dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel", color = c.muted) } },
     )
 }
 
+/** A card on Home for each door that is set up. */
+@Composable
+fun GarageCards(vm: AppViewModel) {
+    GarageCard(vm, GarageDoor)
+    GarageCard(vm, GarageDoor.second)
+}
+
 /** The card on Home: where the door stands, and a button that asks whether to open or close it. */
 @Composable
-fun GarageCard(vm: AppViewModel) {
+fun GarageCard(vm: AppViewModel, door: DoorSlot = GarageDoor) {
     val c = LocalLf.current
-    val cfg = GarageDoor.config.collectAsState().value ?: return
-    val state by GarageDoor.state.collectAsState()
-    val busy by GarageDoor.busy.collectAsState()
+    val cfg = door.config.collectAsState().value ?: return
+    val state by door.state.collectAsState()
+    val busy by door.busy.collectAsState()
     var ask by remember { mutableStateOf(false) }
     // Fresh state while the card is on show.
-    LaunchedEffect(cfg) { while (true) { GarageDoor.refresh(); delay(30_000L) } }
+    LaunchedEffect(cfg) { while (true) { door.refresh(); delay(30_000L) } }
     val moving = state == DoorState.OPENING || state == DoorState.CLOSING
     LfCard(radius = 24.dp, padding = PaddingValues(18.dp), onClick = { ask = true }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -245,15 +261,15 @@ fun GarageCard(vm: AppViewModel) {
                 LfIcon(LfIcons.Garage, if (state == DoorState.OPEN || moving) c.onAccent else c.text, 24.dp)
             }
             Column(Modifier.weight(1f)) {
-                Text("Garage door", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
+                androidx.compose.material3.Text(door.title(), style = Type.stat.copy(fontSize = 20.sp), color = c.text)
                 Text(GarageDoor.label(state).ifEmpty { GarageDoor.kindName(cfg.kind) }, style = Type.small, color = if (state == DoorState.OPEN) c.orangeInk else c.muted)
             }
             PrimaryButton(if (busy) "…" else "Open / close", enabled = !busy) { ask = true }
         }
     }
-    if (ask) GarageAsk(state, GarageDoor.oneButton, onClose = { ask = false }) { open ->
+    if (ask) GarageAsk(state, door.oneButton, door.title(), onClose = { ask = false }) { open ->
         ask = false
-        if (open == null) GarageDoor.toggleThen { vm.toastText(it) } else GarageDoor.sendThen(open) { vm.toastText(it) }
+        if (open == null) door.toggleThen { vm.toastText(it) } else door.sendThen(open) { vm.toastText(it) }
     }
 }
 
@@ -262,12 +278,12 @@ fun GarageCard(vm: AppViewModel) {
  * "Open / close" button, like the opener's remote; [onChoice] then gets null.
  */
 @Composable
-fun GarageAsk(state: DoorState, oneButton: Boolean, onClose: () -> Unit, onChoice: (Boolean?) -> Unit) {
+fun GarageAsk(state: DoorState, oneButton: Boolean, title: String = tr("Garage door"), onClose: () -> Unit, onChoice: (Boolean?) -> Unit) {
     val c = LocalLf.current
     AlertDialog(
         onDismissRequest = onClose, containerColor = c.card,
         icon = { LfIcon(LfIcons.Garage, c.text, 28.dp) },
-        title = { Text("Garage door", color = c.text) },
+        title = { androidx.compose.material3.Text(title, color = c.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(when (state) {

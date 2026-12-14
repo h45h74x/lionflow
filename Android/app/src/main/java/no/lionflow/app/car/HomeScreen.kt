@@ -67,7 +67,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { combine(CarHub.status, CarHub.message, CarHub.loading, CarHub.trips) { _, _, _, _ -> Unit }.collect { redraw() } }
                 launch { SavedRoutes.changes.collect { redraw() } }
-                launch { GarageDoor.config.collect { invalidate() } }
+                launch { combine(GarageDoor.config, GarageDoor.second.config) { _, _ -> Unit }.collect { invalidate() } }
                 launch { while (true) { delay(10_000L); CarHub.refresh(carContext, force = true); CarHub.askCar(carContext) } }   // fresh numbers while it shows
                 launch { CarHub.live.collect { redraw() } }   // battery and range straight from the car
                 // The speed is read again every 5 seconds (that also keeps "reported … ago" right).
@@ -221,7 +221,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
 
 /** Whether a top right button can be there for this car: the garage door once set up, NRK TV in Norway, planning for cars with a battery. */
 internal fun carButtonFits(ctx: CarContext, item: HomeLayout.Item): Boolean = when (item.needs) {
-    "garage" -> GarageDoor.configured
+    "garage" -> GarageDoor.anyConfigured
     "norway" -> Where.inNorway(ctx)
     "battery" -> CarHub.status.value?.energyType != "Fuel"
     else -> true

@@ -113,7 +113,7 @@ final class AppServices {
             api.signOut()
         }
         let log = remote
-        GarageDoor.shared.start(defaults, secrets) { log.addLog($0) }
+        for door in GarageDoor.all { door.start(defaults, secrets) { log.addLog($0) } }
     }
 }
 
@@ -1767,7 +1767,7 @@ final class AppModel: ObservableObject {
         if !signedIn && settings.activeAccount != api.profile { api.switchProfile(settings.activeAccount) }
         tags.reload(settings.tripTagsJson)
         ChargeLog.reload()
-        GarageDoor.shared.reload()
+        GarageDoor.all.forEach { $0.reload() }
         services.statusChanged(nil)
         let wasReady = ui.phase == .ready
         var fresh = UiState()
