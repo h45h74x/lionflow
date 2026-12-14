@@ -23,6 +23,8 @@ final class WidgetBridge {
     func update() {
         // Also runs after a background read: alerts come from the same status comparison in both cases.
         CarNotifier.shared.check(model)
+        // The charge-stop notification follows every read of the car too (see ChargeStop).
+        ChargeStop.shared.sync(model)
         let snap = Self.snapshot(model)
         if snap == last { return }
         last = snap

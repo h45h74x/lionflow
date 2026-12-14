@@ -20,8 +20,11 @@ final class CarNotifier {
     }
 
     /// Asked only when the user touches an alert setting, never at launch.
-    static func ask() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    /// `then`: told on the main thread once the user has answered.
+    static func ask(then: (() -> Void)? = nil) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
+            if let then = then { DispatchQueue.main.async { then() } }
+        }
     }
 
     func check(_ model: AppModel) {

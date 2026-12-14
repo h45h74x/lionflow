@@ -192,53 +192,94 @@ struct RemoteSetupHint: View {
     }
 }
 
-/// When the battery reaches 80 %, with a reminder for it. Worked out from the car's time to 100 %: AC charging is
-/// steady, so the time to 80 % is that time scaled by how much of the climb is left.
+/// When the battery reaches the user's % (Settings' charge limit, 80 % at first), and a notification for it with a
+/// "Stop charging" button (see ChargeStop). Worked out from the car's time to 100 %: AC charging is steady, so the
+/// time to the % is that time scaled by how much of the climb is left.
 private struct TimeToTarget: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var platform: Platform
     @Environment(\.lf) private var c
-    private let target = 80
+    @ObservedObject private var stop = ChargeStop.shared
 
-    private func remind(_ at: Int64, _ clock: String) {
-        let center = UNUserNotificationCenter.current()
-        let title = tr("LionFlow: car at \(target) %")
-        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
-        center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
-            guard ok else {
-                Task { @MainActor in model.toastText("Allow notifications for LionFlow in the iPhone's Settings to get the reminder") }
-                return
-            }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.sound = .default
-            let request = UNNotificationRequest(identifier: "charge-target", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
-            center.add(request) { error in
-                Task { @MainActor in model.toastText(error == nil ? "Reminder set for \(clock)" : "Couldn't set the reminder") }
-            }
+    private func setTarget(_ pct: Int) {
+        let p = min(max(pct, 50), 100)
+        if p != model.prefs.chargeLimitPct { model.update { $0.chargeLimitPct = p } }
+    }
+
+    private func turn(_ on: Bool) {
+        model.update { $0.chargeLimitOn = on }
+        if on {
+            // Asked only now, when the user turns it on.
+            CarNotifier.ask { Task { @MainActor in stop.checkPermission(); stop.sync(model) } }
+        } else if let vin = model.ui.vehicle?.vin {
+            stop.cancel(vin)
         }
     }
 
     var body: some View {
         let ui = model.ui
-        if let st = ui.status, st.isCharging, let soc = st.batteryPct, let rem = st.remainingMinutes {
-            if soc >= Double(target) {
-                LfCard { T("Already past \(target) %").font(LfType.body).foregroundColor(c.text2) }
-            } else {
-                let minutes = Double(rem) * (Double(target) - soc) / max(100 - soc, 1.0)
-                let now = nowMillis()
-                let fresh = st.updatedAtMillis.flatMap { now - $0 < 30 * 60_000 ? $0 : nil }
-                let at = max((fresh ?? now) + JSONValue.javaLong(minutes * 60_000), now + 60_000)
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
-                let clock = TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)
-                let left = Int((at - now) / 60_000)
-                LfCard {
+        let s = model.prefs
+        let target = s.chargeLimitPct
+        if let st = ui.status, st.isCharging, let soc = st.batteryPct, st.remainingMinutes != nil {
+            LfCard {
+                if soc >= Double(target) {
+                    T("Already past \(target) %").font(LfType.body).foregroundColor(c.text2)
+                } else if let at = ChargeStop.reachAt(st, target) {
+                    let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
+                    let clock = TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)
+                    let left = Int((at - nowMillis()) / 60_000)
                     T("Reaches \(target) % at \(clock)").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text)
                     T("In " + (left >= 60 ? "\(left / 60) h \(left % 60) min" : "\(left) min")).font(LfType.small).foregroundColor(c.muted)
-                    SecondaryButton("Remind me at \(clock)") { remind(at, clock) }.padding(.top, 10)
-                    T("Worked out from the car's time to 100 %. Stop charging yourself when the reminder comes.").font(LfType.tiny).foregroundColor(c.muted).padding(.top, 8)
+                }
+                HStack(spacing: 12) {
+                    T("LionFlow charge limit").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                    LfToggle(on: s.chargeLimitOn, label: "LionFlow charge limit") { turn($0) }
+                }
+                HStack(spacing: 0) {
+                    TargetStep(icon: "minus", label: "Less") { setTarget(target - 5) }
+                    Plain("\(target) %").font(LfType.label).foregroundColor(c.text).frame(minWidth: 56)
+                    TargetStep(icon: LfIcons.plus, label: "More") { setTarget(target + 5) }
+                    Spacer(minLength: 0)
+                }
+                if let line = note(soc, target, s.chargeLimitOn) {
+                    line.font(LfType.tiny).foregroundColor(c.muted)
+                }
+                if s.chargeLimitOn && soc < Double(target) && stop.scheduled[ui.vehicle?.vin ?? ""] == nil {
+                    if stop.permission == .denied {
+                        SecondaryButton("Allow notifications") { platform.openAppSettings() }.padding(.top, 10)
+                    } else if stop.permission == .notDetermined {
+                        SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in stop.checkPermission(); stop.sync(model) } } }.padding(.top, 10)
+                    }
                 }
             }
+            .onAppear { stop.checkPermission() }
         }
+    }
+
+    /** What happens at the %: the notification is set, can't come, or LionFlow hasn't set it (yet). */
+    private func note(_ soc: Double, _ target: Int, _ on: Bool) -> Text? {
+        if !on { return T("Turn on for a notification with a Stop charging button when the battery gets there.") }
+        if soc >= Double(target) { return T("Stop charging yourself, or set a higher %.") }
+        if let at = stop.scheduled[model.ui.vehicle?.vin ?? ""] {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
+            return T("A notification with a Stop charging button comes at \(TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)). LionFlow reads the car again before it stops charging.")
+        }
+        if stop.permission == .denied { return T("Allow notifications for LionFlow in the iPhone's Settings to get the reminder") }
+        if stop.permission == .notDetermined { return nil }
+        return T("No notification is set for this charging session: it started while LionFlow was closed. It is set the next time LionFlow reads the car.")
+    }
+}
+
+/** − and + beside the charge-stop %. */
+private struct TargetStep: View {
+    @Environment(\.lf) private var c
+    let icon: String
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { LfIcon(icon, c.accentInk, 16).frame(width: 40, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(LfPress())
+            .accessibilityLabel(Text(verbatim: tr(label)))
     }
 }
 
@@ -264,7 +305,7 @@ private struct CarLimitCard: View {
             }
             T(about + " The % for the daily limit can only be changed in the car.").font(LfType.tiny).foregroundColor(c.muted)
             LfDivider()
-            T("LionFlow's own charge limit and charging times are only in the Android app: they need the phone to check on the car while the app is closed, and an iPhone doesn't let an app do that.")
+            T("LionFlow's own charging times are only in the Android app: they need the phone to check on the car while the app is closed, and an iPhone doesn't let an app do that. Stopping at your own % works with a notification, above.")
                 .font(LfType.tiny).foregroundColor(c.muted)
         }
     }
