@@ -128,6 +128,8 @@ class RouteService : Service(), LocationListener {
     private fun finish() {
         handler.removeCallbacks(watchdog)
         try { getSystemService(LocationManager::class.java).removeUpdates(this) } catch (_: Exception) {}
+        // Where the phone is as the drive ends: the car is parked here (for cars that don't send their position).
+        last?.let { PhonePark.save(this, it.latitude, it.longitude, it.time) }
         val f = file ?: return
         file = null
         val pts = Routes.points(f)

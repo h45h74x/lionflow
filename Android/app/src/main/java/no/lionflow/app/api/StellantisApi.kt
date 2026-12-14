@@ -432,6 +432,9 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         if (j.optJSONObject("lastPosition")?.optJSONObject("geometry") == null) try {
             lastPosition(v)?.let { j.put("lastPosition", it) }
         } catch (e: AuthExpiredException) { throw e } catch (_: Exception) { }
+        // Still none (seen on Vauxhall/Opel): where the phone was when the last drive ended, if LionFlow saw one.
+        if (j.optJSONObject("lastPosition")?.optJSONObject("geometry") == null)
+            no.lionflow.app.route.PhonePark.asLastPosition(ctx)?.let { j.put("lastPosition", it) }
         // Some petrol cars send no energy data at all: at least say which kind of car it is, so it shows as one.
         if (!j.has("energies") && !j.has("energy")) blankStatus(v).optJSONArray("energies")?.let { j.put("energies", it) }
         return j
