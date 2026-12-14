@@ -360,7 +360,7 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
     val c = LocalLf.current
     val st = ui.status
     val all = when (target) { "watch" -> HomeLayout.WATCH; "car" -> HomeLayout.CAR; else -> HomeLayout.PHONE }
-    fun applies(i: HomeLayout.Item) = when (i.needs) { "battery" -> Caps.battery(st); "fuel" -> Caps.fuel(st); "garage" -> no.lionflow.app.door.GarageDoor.configured; else -> true }
+    fun applies(i: HomeLayout.Item) = when (i.needs) { "battery" -> Caps.battery(st); "fuel" -> Caps.fuel(st); "garage" -> if (target == "watch") no.lionflow.app.door.GarageDoor.configured else no.lionflow.app.door.GarageDoor.anyConfigured; else -> true }
     val hiddenCsv = when (target) { "watch" -> s.watchHidden; "car" -> s.carHidden; else -> s.homeHidden }
     val hidden = HomeLayout.hidden(hiddenCsv)
     val order = when (target) { "watch" -> s.watchOrder; "car" -> s.carOrder; else -> s.homeOrder }
@@ -438,7 +438,7 @@ fun CarButtonsEditor(vm: AppViewModel, ui: UiState, s: AppSettings, onClose: () 
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val all = HomeLayout.CAR_BUTTONS
     fun applies(i: HomeLayout.Item) = when (i.needs) {
-        "garage" -> no.lionflow.app.door.GarageDoor.configured
+        "garage" -> no.lionflow.app.door.GarageDoor.anyConfigured
         "norway" -> no.lionflow.app.car.Where.inNorway(ctx)
         "battery" -> Caps.battery(ui.status)
         else -> true

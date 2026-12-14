@@ -14,18 +14,75 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import no.lionflow.app.data.SecureStore
+import no.lionflow.app.ui.l10n.tr
 
 /**
  * The garage door: which opener it is (set up in Settings), where the door stands, and opening and closing it.
  * Used by the Home card and the button in Android Auto. Passwords, tokens and links are kept encrypted on the phone
  * and only ever sent to the opener itself.
+ *
+ * This is the first door, kept under the keys it always had. A second door or gate ([second]) works the same way,
+ * with its own opener, and is kept under the same names with "2" at the end.
  */
-object GarageDoor {
+object GarageDoor : DoorSlot(1) {
     /** The openers to choose from, in the order they are offered. */
     val KINDS = listOf("ismartgate" to "ismartgate", "gogogate2" to "Gogogate 2", "homeassistant" to "Home Assistant", "links" to "Web links")
 
-    /** [host]: the opener's or Home Assistant's address; [door]: which door on it; [doorName]: its name, to show. */
-    data class Config(val kind: String, val host: String = "", val user: String = "", val door: String = "1", val doorName: String = "")
+    /**
+     * [host]: the opener's or Home Assistant's address; [door]: which door on it; [doorName]: its name on the opener, to
+     * show; [name]: the person's own name for it ("" for the usual one).
+     */
+    data class Config(val kind: String, val host: String = "", val user: String = "", val door: String = "1", val doorName: String = "", val name: String = "")
+
+    /** What the setup form holds besides [Config]: the password or token, and the two links. */
+    data class Secrets(val secret: String = "", val openUrl: String = "", val closeUrl: String = "")
+
+    /** The second door or gate (optional). */
+    val second = DoorSlot(2)
+
+    /** Both doors, first and second, set up or not. */
+    val all: List<DoorSlot> get() = listOf(this, second)
+
+    /** The doors that are set up, the first door first. */
+    fun configuredDoors(): List<DoorSlot> = all.filter { it.configured }
+
+    /** True when at least one door is set up. */
+    val anyConfigured: Boolean get() = all.any { it.configured }
+
+    /** Sets up both doors from what is stored. */
+    fun initAll(ctx: Context, log: (String) -> Unit) {
+        this.init(ctx, log)
+        second.init(ctx, log)
+    }
+
+    fun serviceFor(c: Config, s: Secrets): DoorService = when (c.kind) {
+        "ismartgate" -> GateApi(c.host, c.user, s.secret, ismartgate = true)
+        "gogogate2" -> GateApi(c.host, c.user, s.secret, ismartgate = false)
+        "homeassistant" -> HomeAssistantApi(c.host, s.secret)
+        else -> LinksApi(s.openUrl.trim(), s.closeUrl.trim())
+    }
+
+    /** The state as a short text ("" when it isn't known). */
+    fun label(s: DoorState): String = when (s) {
+        DoorState.OPEN -> "Door is open"
+        DoorState.CLOSED -> "Door is closed"
+        DoorState.OPENING -> "Opening…"
+        DoorState.CLOSING -> "Closing…"
+        DoorState.UNKNOWN -> ""
+    }
+
+    fun kindName(kind: String?): String = KINDS.firstOrNull { it.first == kind }?.second ?: "Garage door"
+}
+
+/**
+ * One garage door or gate: [number] 1 is the first door ([GarageDoor] itself), 2 the second ([GarageDoor.second]).
+ * Each has its own opener, login, state and name; the second door's stored keys end in "2".
+ */
+open class DoorSlot internal constructor(val number: Int) {
+    /** What stored keys end with: nothing for the first door (the keys it always had), "2" for the second. */
+    private val suffix = if (number == 1) "" else number.toString()
+    private fun k(name: String) = name + suffix
+    private val tag = if (number == 1) "garage" else "garage $number"
 
     private var prefs: SharedPreferences? = null
     private var secure: SecureStore? = null
@@ -33,8 +90,8 @@ object GarageDoor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
 
-    private val _config = MutableStateFlow<Config?>(null)
-    val config: StateFlow<Config?> = _config
+    private val _config = MutableStateFlow<GarageDoor.Config?>(null)
+    val config: StateFlow<GarageDoor.Config?> = _config
     private val _state = MutableStateFlow(DoorState.UNKNOWN)
     val state: StateFlow<DoorState> = _state
     private val _busy = MutableStateFlow(false)
@@ -54,47 +111,50 @@ object GarageDoor {
         val p = ctx.getSharedPreferences("lf_door", Context.MODE_PRIVATE)
         prefs = p
         secure = SecureStore(ctx, "lf_door_secure")
-        val kind = p.getString("kind", null)
-        _config.value = kind?.let { Config(it, p.getString("host", "").orEmpty(), p.getString("user", "").orEmpty(), p.getString("door", "1").orEmpty(), p.getString("doorName", "").orEmpty()) }
+        val kind = p.getString(k("kind"), null)
+        _config.value = kind?.let {
+            GarageDoor.Config(it, p.getString(k("host"), "").orEmpty(), p.getString(k("user"), "").orEmpty(), p.getString(k("door"), "1").orEmpty(),
+                p.getString(k("doorName"), "").orEmpty(), p.getString(k("name"), "").orEmpty())
+        }
     }
 
-    /** What the setup form holds besides [Config]: the password or token, and the two links. */
-    data class Secrets(val secret: String = "", val openUrl: String = "", val closeUrl: String = "")
+    /** The name to show: the person's own, or "Garage door" (the first door) or "Second door". */
+    fun title(): String = _config.value?.name?.trim()?.takeIf { it.isNotEmpty() } ?: tr(defaultName)
 
-    fun secrets(): Secrets = secure?.let { Secrets(it.get("secret").orEmpty(), it.get("open").orEmpty(), it.get("close").orEmpty()) } ?: Secrets()
+    /** The usual name, in English, when the person hasn't given one. */
+    val defaultName: String get() = if (number == 1) "Garage door" else "Second door"
 
-    fun serviceFor(c: Config, s: Secrets): DoorService = when (c.kind) {
-        "ismartgate" -> GateApi(c.host, c.user, s.secret, ismartgate = true)
-        "gogogate2" -> GateApi(c.host, c.user, s.secret, ismartgate = false)
-        "homeassistant" -> HomeAssistantApi(c.host, s.secret)
-        else -> LinksApi(s.openUrl.trim(), s.closeUrl.trim())
-    }
+    fun secrets(): GarageDoor.Secrets = secure?.let { GarageDoor.Secrets(it.get(k("secret")).orEmpty(), it.get(k("open")).orEmpty(), it.get(k("close")).orEmpty()) } ?: GarageDoor.Secrets()
 
     private fun current(): DoorService? {
         val c = _config.value ?: return null
-        return service ?: serviceFor(c, secrets()).also { service = it }
+        return service ?: GarageDoor.serviceFor(c, secrets()).also { service = it }
     }
 
-    fun save(c: Config, s: Secrets) {
-        prefs?.edit()?.putString("kind", c.kind)?.putString("host", c.host.trim())?.putString("user", c.user.trim())
-            ?.putString("door", c.door)?.putString("doorName", c.doorName)?.apply()
-        secure?.put("secret", s.secret.takeIf { it.isNotEmpty() })
-        secure?.put("open", s.openUrl.trim().takeIf { it.isNotEmpty() })
-        secure?.put("close", s.closeUrl.trim().takeIf { it.isNotEmpty() })
+    fun save(c: GarageDoor.Config, s: GarageDoor.Secrets) {
+        val clean = c.copy(host = c.host.trim(), user = c.user.trim(), name = c.name.trim())
+        prefs?.edit()?.putString(k("kind"), clean.kind)?.putString(k("host"), clean.host)?.putString(k("user"), clean.user)
+            ?.putString(k("door"), clean.door)?.putString(k("doorName"), clean.doorName)?.putString(k("name"), clean.name)?.apply()
+        secure?.put(k("secret"), s.secret.takeIf { it.isNotEmpty() })
+        secure?.put(k("open"), s.openUrl.trim().takeIf { it.isNotEmpty() })
+        secure?.put(k("close"), s.closeUrl.trim().takeIf { it.isNotEmpty() })
         service = null; target = null; lastRead = 0L
         _state.value = DoorState.UNKNOWN
-        _config.value = c.copy(host = c.host.trim(), user = c.user.trim())
-        log("garage: set up (${c.kind})")
+        _config.value = clean
+        log("$tag: set up (${c.kind})")
         scope.launch { refresh(force = true) }
     }
 
+    /** Forgets this door only (the other door stays as it is). */
     fun remove() {
-        prefs?.edit()?.clear()?.apply()
-        listOf("secret", "open", "close").forEach { secure?.put(it, null) }
+        val e = prefs?.edit()
+        KEYS.forEach { e?.remove(k(it)) }
+        e?.apply()
+        listOf("secret", "open", "close").forEach { secure?.put(k(it), null) }
         service = null; target = null; poll?.cancel()
         _config.value = null
         _state.value = DoorState.UNKNOWN
-        log("garage: removed")
+        log("$tag: removed")
     }
 
     /** Reads where the door stands (at most every 15 seconds unless [force]). */
@@ -132,10 +192,10 @@ object GarageDoor {
             val sent = lock.withLock { svc.set(c.door, open) }
             if (!sent) {
                 settle(if (open) DoorState.OPEN else DoorState.CLOSED)
-                log("garage: already ${if (open) "open" else "closed"} (${c.kind})")
+                log("$tag: already ${if (open) "open" else "closed"} (${c.kind})")
                 if (open) "The garage door is already open" else "The garage door is already closed"
             } else {
-                log("garage: ${if (open) "open" else "close"} sent (${c.kind})")
+                log("$tag: ${if (open) "open" else "close"} sent (${c.kind})")
                 target = if (open) DoorState.OPEN else DoorState.CLOSED
                 targetUntil = System.currentTimeMillis() + if (c.kind == "links") 20_000L else 60_000L
                 _state.value = if (open) DoorState.OPENING else DoorState.CLOSING
@@ -144,7 +204,7 @@ object GarageDoor {
             }
         } catch (e: Exception) {
             val msg = (e as? DoorException)?.message ?: e.message ?: e.javaClass.simpleName
-            log("garage: failed (${c.kind}): $msg")
+            log("$tag: failed (${c.kind}): $msg")
             msg
         } finally {
             _busy.value = false
@@ -165,7 +225,7 @@ object GarageDoor {
         _busy.value = true
         return try {
             val was = lock.withLock { gate.toggle(c.door) }
-            log("garage: button pressed, was ${was.name.lowercase()} (${c.kind})")
+            log("$tag: button pressed, was ${was.name.lowercase()} (${c.kind})")
             target = when (was) { DoorState.OPEN -> DoorState.CLOSED; DoorState.CLOSED -> DoorState.OPEN; else -> null }
             targetUntil = System.currentTimeMillis() + 60_000L
             when (target) {
@@ -175,7 +235,7 @@ object GarageDoor {
             }
         } catch (e: Exception) {
             val msg = (e as? DoorException)?.message ?: e.message ?: e.javaClass.simpleName
-            log("garage: failed (${c.kind}): $msg")
+            log("$tag: failed (${c.kind}): $msg")
             msg
         } finally {
             _busy.value = false
@@ -207,14 +267,8 @@ object GarageDoor {
         }
     }
 
-    /** The state as a short text ("" when it isn't known). */
-    fun label(s: DoorState): String = when (s) {
-        DoorState.OPEN -> "Door is open"
-        DoorState.CLOSED -> "Door is closed"
-        DoorState.OPENING -> "Opening…"
-        DoorState.CLOSING -> "Closing…"
-        DoorState.UNKNOWN -> ""
+    private companion object {
+        /** The stored settings of a door (the secrets are kept apart, encrypted). */
+        val KEYS = listOf("kind", "host", "user", "door", "doorName", "name")
     }
-
-    fun kindName(kind: String?): String = KINDS.firstOrNull { it.first == kind }?.second ?: "Garage door"
 }

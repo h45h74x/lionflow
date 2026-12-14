@@ -9,6 +9,7 @@ private struct LinkRow: View {
     let subtitle: String
     let icon: String
     var last = false
+    var translateTitle = true
     var translateSubtitle = true
     let action: () -> Void
 
@@ -17,7 +18,7 @@ private struct LinkRow: View {
             HStack(spacing: 12) {
                 LfIcon(icon, c.text2, 18).frame(width: 36, height: 36).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.raised))
                 VStack(alignment: .leading, spacing: 0) {
-                    T(title).font(LfType.label).foregroundColor(c.text)
+                    (translateTitle ? T(title) : Plain(title)).font(LfType.label).foregroundColor(c.text)
                     (translateSubtitle ? T(subtitle) : Plain(subtitle)).font(LfType.tiny).foregroundColor(c.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,7 +109,7 @@ private struct EditSheet<Content: View>: View {
 
 /** Which of the Settings tab's sheets is open. */
 private enum SettingsSheet: String, Identifiable {
-    case name, battery, language, log, feedback, carData, homePhone, homeWatch, garage
+    case name, battery, language, log, feedback, carData, homePhone, homeWatch, garage, garage2
     var id: String { rawValue }
 }
 
@@ -176,6 +177,7 @@ struct SettingsView: View {
         case .homePhone: HomeEditor(target: "phone") { sheet = nil }
         case .homeWatch: HomeEditor(target: "watch") { sheet = nil }
         case .garage: GarageSetupSheet { sheet = nil }
+        case .garage2: GarageSetupSheet(door: .second) { sheet = nil }
         }
     }
 
@@ -310,7 +312,16 @@ struct SettingsView: View {
     @ViewBuilder private var integrations: some View {
         SectionTitle("Integrations")
         GroupCard {
-            LinkRow(title: "Garage door", subtitle: garageSummary(), icon: garageIcon, last: true, translateSubtitle: false) { sheet = .garage }
+            let door1 = GarageDoor.shared, door2 = GarageDoor.second
+            // A second door or gate can be added once there is a garage door.
+            let second = door1.configured || door2.configured
+            let name1 = door1.config.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            LinkRow(title: name1.isEmpty ? "Garage door" : name1, subtitle: garageSummary(door1), icon: garageIcon, last: !second,
+                    translateTitle: name1.isEmpty, translateSubtitle: false) { sheet = .garage }
+            if second {
+                LinkRow(title: door2.configured ? door2.title : "Add a second door or gate", subtitle: garageSummary(door2), icon: garageIcon, last: true,
+                        translateTitle: !door2.configured, translateSubtitle: false) { sheet = .garage2 }
+            }
         }
     }
 

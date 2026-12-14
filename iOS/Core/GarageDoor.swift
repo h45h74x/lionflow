@@ -393,19 +393,45 @@ final class LinksApi: DoorService, @unchecked Sendable {
 /// The garage door: which opener it is (set up in Settings), where the door stands, and opening and closing it.
 /// Used by the Home card and the watch. Passwords, tokens and links are kept in the Keychain and only ever sent to
 /// the opener itself.
+///
+/// `shared` is the first door, kept under the keys it always had. A second door or gate (`second`) works the same
+/// way, with its own opener, and is kept under keys of its own ("garageDoor2.", "garage-door2@").
 final class GarageDoor: @unchecked Sendable {
-    static let shared = GarageDoor()
+    static let shared = GarageDoor(number: 1)
+    /** The second door or gate (optional). */
+    static let second = GarageDoor(number: 2)
+    /** Both doors, first and second, set up or not. */
+    static var all: [GarageDoor] { [shared, second] }
+    /** The doors that are set up, the first door first. */
+    static var configuredDoors: [GarageDoor] { all.filter { $0.configured } }
+    /** True when at least one door is set up. */
+    static var anyConfigured: Bool { all.contains { $0.configured } }
+
+    /** 1 for the first door, 2 for the second. */
+    let number: Int
+    /** What the stored settings' names start with. */
+    private let prefix: String
+    /** What the Keychain keys start with. */
+    private let keyPrefix: String
+
+    init(number: Int) {
+        self.number = number
+        prefix = number == 1 ? "garageDoor." : "garageDoor\(number)."
+        keyPrefix = number == 1 ? "garage-door@" : "garage-door\(number)@"
+    }
 
     /** The openers to choose from, in the order they are offered. */
     static let kinds: [(String, String)] = [("ismartgate", "ismartgate"), ("gogogate2", "Gogogate 2"), ("homeassistant", "Home Assistant"), ("links", "Web links")]
 
-    /** `host`: the opener's or Home Assistant's address; `door`: which door on it; `doorName`: its name, to show. */
+    /// `host`: the opener's or Home Assistant's address; `door`: which door on it; `doorName`: its name on the opener,
+    /// to show; `name`: the person's own name for it ("" for the usual one).
     struct Config: Equatable {
         var kind: String
         var host = ""
         var user = ""
         var door = "1"
         var doorName = ""
+        var name = ""
     }
 
     /** What the setup form holds besides `Config`: the password or token, and the two links. */
@@ -419,6 +445,7 @@ final class GarageDoor: @unchecked Sendable {
     private var defaults: UserDefaults?
     private var secrets: SecretBackend?
     private var log: (String) -> Void = { _ in }
+    private var tag: String { number == 1 ? "garage" : "garage \(number)" }
     private var _config: Config?
     private var _state: DoorState = .unknown
     private var _busy = false
@@ -431,7 +458,9 @@ final class GarageDoor: @unchecked Sendable {
     var onChange: () -> Void = {}
 
     // The Keychain keys have an "@" no account profile starts with, so signing out of a car account leaves them.
-    private static func key(_ name: String) -> String { "garage-door@" + name }
+    private func key(_ name: String) -> String { keyPrefix + name }
+    /** The stored settings of a door (the secrets are kept apart, in the Keychain). */
+    private static let settingNames = ["kind", "host", "user", "door", "doorName", "name"]
 
     private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
     private func changed() { onChange() }
@@ -441,14 +470,25 @@ final class GarageDoor: @unchecked Sendable {
     var busy: Bool { locked { _busy } }
     var configured: Bool { config != nil }
 
+    /** The usual name, in English, when the person hasn't given one. */
+    var defaultName: String { number == 1 ? "Garage door" : "Second door" }
+
+    /** The name to show: the person's own, or "Garage door" (the first door) or "Second door", translated. */
+    var title: String {
+        let n = (config?.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? tr(defaultName) : n
+    }
+
     func start(_ defaults: UserDefaults, _ secrets: SecretBackend, log: @escaping (String) -> Void) {
         locked {
             self.defaults = defaults
             self.secrets = secrets
             self.log = log
-            _config = defaults.string(forKey: "garageDoor.kind").map {
-                Config(kind: $0, host: defaults.string(forKey: "garageDoor.host") ?? "", user: defaults.string(forKey: "garageDoor.user") ?? "",
-                       door: defaults.string(forKey: "garageDoor.door") ?? "1", doorName: defaults.string(forKey: "garageDoor.doorName") ?? "")
+            let p = prefix
+            _config = defaults.string(forKey: p + "kind").map {
+                Config(kind: $0, host: defaults.string(forKey: p + "host") ?? "", user: defaults.string(forKey: p + "user") ?? "",
+                       door: defaults.string(forKey: p + "door") ?? "1", doorName: defaults.string(forKey: p + "doorName") ?? "",
+                       name: defaults.string(forKey: p + "name") ?? "")
             }
             service = nil
             _state = .unknown
@@ -457,7 +497,7 @@ final class GarageDoor: @unchecked Sendable {
 
     func savedSecrets() -> Secrets {
         locked {
-            Secrets(secret: secrets?.read(Self.key("secret")) ?? "", openUrl: secrets?.read(Self.key("open")) ?? "", closeUrl: secrets?.read(Self.key("close")) ?? "")
+            Secrets(secret: secrets?.read(key("secret")) ?? "", openUrl: secrets?.read(key("open")) ?? "", closeUrl: secrets?.read(key("close")) ?? "")
         }
     }
 
@@ -481,24 +521,26 @@ final class GarageDoor: @unchecked Sendable {
     }
 
     private func savedSecretsUnlocked() -> Secrets {
-        Secrets(secret: secrets?.read(Self.key("secret")) ?? "", openUrl: secrets?.read(Self.key("open")) ?? "", closeUrl: secrets?.read(Self.key("close")) ?? "")
+        Secrets(secret: secrets?.read(key("secret")) ?? "", openUrl: secrets?.read(key("open")) ?? "", closeUrl: secrets?.read(key("close")) ?? "")
     }
 
     func save(_ c: Config, _ s: Secrets) {
         var c = c
         c.host = c.host.trimmingCharacters(in: .whitespacesAndNewlines)
         c.user = c.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.name = c.name.trimmingCharacters(in: .whitespacesAndNewlines)
         locked {
             if let d = defaults {
-                d.set(c.kind, forKey: "garageDoor.kind")
-                d.set(c.host, forKey: "garageDoor.host")
-                d.set(c.user, forKey: "garageDoor.user")
-                d.set(c.door, forKey: "garageDoor.door")
-                d.set(c.doorName, forKey: "garageDoor.doorName")
+                d.set(c.kind, forKey: prefix + "kind")
+                d.set(c.host, forKey: prefix + "host")
+                d.set(c.user, forKey: prefix + "user")
+                d.set(c.door, forKey: prefix + "door")
+                d.set(c.doorName, forKey: prefix + "doorName")
+                d.set(c.name, forKey: prefix + "name")
             }
             func put(_ name: String, _ v: String) {
                 let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
-                secrets?.write(Self.key(name), name == "secret" ? (v.isEmpty ? nil : v) : (t.isEmpty ? nil : t))
+                secrets?.write(key(name), name == "secret" ? (v.isEmpty ? nil : v) : (t.isEmpty ? nil : t))
             }
             put("secret", s.secret)
             put("open", s.openUrl)
@@ -509,22 +551,22 @@ final class GarageDoor: @unchecked Sendable {
             _state = .unknown
             _config = c
         }
-        log("garage: set up (\(c.kind))")
+        log("\(tag): set up (\(c.kind))")
         changed()
         Task { await self.refresh(force: true) }
     }
 
     func remove() {
         locked {
-            for k in ["kind", "host", "user", "door", "doorName"] { defaults?.removeObject(forKey: "garageDoor." + k) }
-            for k in ["secret", "open", "close"] { secrets?.write(Self.key(k), nil) }
+            for k in Self.settingNames { defaults?.removeObject(forKey: prefix + k) }
+            for k in ["secret", "open", "close"] { secrets?.write(key(k), nil) }
             service = nil
             target = nil
             poll?.cancel()
             _config = nil
             _state = .unknown
         }
-        log("garage: removed")
+        log("\(tag): removed")
         changed()
     }
 
@@ -588,15 +630,15 @@ final class GarageDoor: @unchecked Sendable {
             let sent = try await svc.set(c.door, open: open)
             if !sent {
                 settle(open ? .open : .closed)
-                log("garage: already \(open ? "open" : "closed") (\(c.kind))")
+                log("\(tag): already \(open ? "open" : "closed") (\(c.kind))")
                 return open ? "The garage door is already open" : "The garage door is already closed"
             }
-            log("garage: \(open ? "open" : "close") sent (\(c.kind))")
+            log("\(tag): \(open ? "open" : "close") sent (\(c.kind))")
             moving(to: open ? .open : .closed, seconds: c.kind == "links" ? 20 : 60)
             return open ? "Opening the garage door" : "Closing the garage door"
         } catch {
             let msg = (error as? DoorError)?.message ?? Http.describe(error)
-            log("garage: failed (\(c.kind)): \(msg)")
+            log("\(tag): failed (\(c.kind)): \(msg)")
             return msg
         }
     }
@@ -613,7 +655,7 @@ final class GarageDoor: @unchecked Sendable {
         defer { end() }
         do {
             let was = try await gate.toggle(c.door)
-            log("garage: button pressed, was \(was.rawValue) (\(c.kind))")
+            log("\(tag): button pressed, was \(was.rawValue) (\(c.kind))")
             switch was {
             case .open: moving(to: .closed, seconds: 60); return "Closing the garage door"
             case .closed: moving(to: .open, seconds: 60); return "Opening the garage door"
@@ -627,7 +669,7 @@ final class GarageDoor: @unchecked Sendable {
             }
         } catch {
             let msg = (error as? DoorError)?.message ?? Http.describe(error)
-            log("garage: failed (\(c.kind)): \(msg)")
+            log("\(tag): failed (\(c.kind)): \(msg)")
             return msg
         }
     }

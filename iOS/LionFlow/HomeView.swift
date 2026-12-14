@@ -163,7 +163,10 @@ struct HomeView: View {
             case "charging": if Caps.battery(model.ui.status) { ChargingSummary() }
             case "monthCost": if Caps.battery(model.ui.status) { MonthCostCard() }
             case "cardata": CarDataCard()
-            case "garage": GarageCard()
+            case "garage":
+                // A card for each door that is set up.
+                GarageCard(door: .shared)
+                GarageCard(door: .second)
             default: EmptyView()
             }
         }

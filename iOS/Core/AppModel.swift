@@ -113,7 +113,7 @@ final class AppServices {
             api.signOut()
         }
         let log = remote
-        GarageDoor.shared.start(defaults, secrets) { log.addLog($0) }
+        for door in GarageDoor.all { door.start(defaults, secrets) { log.addLog($0) } }
     }
 }
 

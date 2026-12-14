@@ -78,7 +78,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var showChanges by remember { mutableStateOf(false) }
     var showCarData by remember { mutableStateOf(false) }
     var editHome by remember { mutableStateOf<String?>(null) }
-    var editGarage by remember { mutableStateOf(false) }
+    var editGarage by remember { mutableStateOf(0) }   // which door's setup is open: 1 or 2, 0 for none
     var editCarButtons by remember { mutableStateOf(false) }
     var askRestore by remember { mutableStateOf<android.net.Uri?>(null) }
     val restorer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) askRestore = uri }
@@ -295,10 +295,20 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
 
         SectionTitle("Integrations")
         GroupCard {
-            val garageCfg by no.lionflow.app.door.GarageDoor.config.collectAsState()
-            LinkRow("Garage door", garageCfg.let { garageSummary() }, LfIcons.Garage, last = true) { editGarage = true }
+            val door1 = no.lionflow.app.door.GarageDoor
+            val door2 = no.lionflow.app.door.GarageDoor.second
+            val garageCfg by door1.config.collectAsState()
+            val garage2Cfg by door2.config.collectAsState()
+            // A second door or gate can be added once there is a garage door.
+            val second = garageCfg != null || garage2Cfg != null
+            val name1 = garageCfg?.name?.takeIf { it.isNotBlank() }
+            LinkRow(name1 ?: "Garage door", garageCfg.let { garageSummary(door1) }, LfIcons.Garage, last = !second, translate = name1 == null) { editGarage = 1 }
+            if (second) {
+                val name2 = garage2Cfg?.let { door2.title() }
+                LinkRow(name2 ?: "Add a second door or gate", garageSummary(door2), LfIcons.Garage, last = true, translate = name2 == null) { editGarage = 2 }
+            }
         }
-        if (editGarage) GarageSetup(vm, s) { editGarage = false }
+        if (editGarage != 0) GarageSetup(vm, s, if (editGarage == 2) no.lionflow.app.door.GarageDoor.second else no.lionflow.app.door.GarageDoor) { editGarage = 0 }
         if (editCarButtons) CarButtonsEditor(vm, ui, s) { editCarButtons = false }
 
         SectionTitle("Android Auto")
@@ -521,7 +531,7 @@ private fun SegRow(title: String, options: List<Pair<String, String>>, selected:
 }
 
 @Composable
-private fun LinkRow(title: String, subtitle: String, icon: ImageVector, last: Boolean = false, onClick: () -> Unit) {
+private fun LinkRow(title: String, subtitle: String, icon: ImageVector, last: Boolean = false, translate: Boolean = true, onClick: () -> Unit) {
     val c = LocalLf.current
     Column {
         Row(
@@ -530,7 +540,7 @@ private fun LinkRow(title: String, subtitle: String, icon: ImageVector, last: Bo
         ) {
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(c.raised), contentAlignment = Alignment.Center) { LfIcon(icon, c.text2, 18.dp) }
             Column(Modifier.weight(1f)) {
-                Text(title, style = Type.label, color = c.text)
+                if (translate) Text(title, style = Type.label, color = c.text) else androidx.compose.material3.Text(title, style = Type.label, color = c.text)
                 Text(subtitle, style = Type.tiny, color = c.muted)
             }
             LfIcon(LfIcons.Chevron, c.muted, 16.dp)
