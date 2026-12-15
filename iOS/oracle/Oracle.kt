@@ -158,6 +158,8 @@ fun main(args: Array<String>) {
         o.put("toggle", arr(listOf(Triple("charging,monthCost", "charging", true), Triple("a", "b", false), Triple("a,b", "b", false), Triple("", "x", true), Triple(" a , b ,", "a", true), Triple("a,a", "a", true))
             .map { JSONArray().put(it.first).put(it.second).put(it.third).put(HomeLayout.toggle(it.first, it.second, it.third)) }))
         o.put("phoneCards", arr(listOf(AppSettings(), AppSettings(homeOrder = "cardata,parked", homeHidden = "battery,lock, fuel"), AppSettings(homeHidden = "")).map { HomeLayout.phoneCards(it).joinToString(",") }))
+        // Trips and Climate share a row only when they follow each other (an order saved before the split means both).
+        o.put("rows", arr(listOf("", "tripsClimate", "climate,battery,trips", "climate,trips", "cardata,trips").map { HomeLayout.rows(HomeLayout.phoneCards(AppSettings(homeOrder = it, homeHidden = ""))).joinToString(",") }))
         o.put("defaults", arr(listOf(HomeLayout.PHONE_HIDDEN, HomeLayout.WATCH_HIDDEN, HomeLayout.CAR_HIDDEN, HomeLayout.PHONE.joinToString(";") { "${it.id}|${it.title}|${it.note}|${it.needs}" },
             HomeLayout.WATCH.joinToString(";") { "${it.id}|${it.title}|${it.note}|${it.needs}" })))
         out("layout_expected.json", o)

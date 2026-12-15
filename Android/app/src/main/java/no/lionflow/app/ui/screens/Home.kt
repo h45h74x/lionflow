@@ -84,11 +84,13 @@ fun HomeScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean, exp
                     Spacer(Modifier.height(4.dp))
                     // Things the left column doesn't already show. Charging stays on top; the rest follows the user's own choice and order.
                     if (no.lionflow.app.ui.Caps.battery(ui.status)) ChargingSummary(vm, ui, s)
-                    for (id in no.lionflow.app.data.HomeLayout.phoneCards(s)) {
+                    for (id in homeRows(ui, s)) {
                         when (id) {
                             "warnings" -> WarningsCard(ui)
                             "parked" -> ParkedCard(vm, ui)
-                            "tripsClimate" -> TripsClimateRow(vm, ui, s)
+                            "trips" -> TripsCard(vm, ui, s)
+                            "climate" -> ClimateTile(Modifier.fillMaxWidth(), vm, ui, s)
+                            "trips+climate", "climate+trips" -> TripsClimateRow(vm, ui, s, climateFirst = id.startsWith("climate"))
                             "service" -> ServiceCard(vm, ui, s)
                             "fuel" -> FuelMonthCard(vm, ui, s)
                             "cardata" -> CarDataCard(vm, ui, s)
@@ -117,14 +119,16 @@ private fun HomePhone(vm: AppViewModel, ui: UiState, s: AppSettings) {
             NoStatusCard(ui)
             QuietCarCard(vm, ui)
             HomeBanners(ui, s)
-            for (id in no.lionflow.app.data.HomeLayout.phoneCards(s)) {
+            for (id in homeRows(ui, s)) {
                 when (id) {
                     "warnings" -> WarningsCard(ui)
                     "battery" -> BatteryCard(vm, ui, s)
                     "lock" -> LockLine(ui)
                     "actions" -> QuickActions(vm, ui)
                     "parked" -> ParkedCard(vm, ui)
-                    "tripsClimate" -> TripsClimateRow(vm, ui, s)
+                    "trips" -> TripsCard(vm, ui, s)
+                    "climate" -> ClimateTile(Modifier.fillMaxWidth(), vm, ui, s)
+                    "trips+climate", "climate+trips" -> TripsClimateRow(vm, ui, s, climateFirst = id.startsWith("climate"))
                     "service" -> ServiceCard(vm, ui, s)
                     "fuel" -> FuelMonthCard(vm, ui, s)
                     "charging" -> if (no.lionflow.app.ui.Caps.battery(ui.status)) ChargingSummary(vm, ui, s)
@@ -432,14 +436,18 @@ private fun QuickActions(vm: AppViewModel, ui: UiState) {
     }
 }
 
-/** Trips and Climate side by side, each half the width. Cars without climate get the full-width trips card. */
+/** The cards the user chose, in their order, with Trips and Climate sharing a row when they follow each other. Cars without climate have no Climate card. */
+private fun homeRows(ui: UiState, s: AppSettings): List<String> =
+    no.lionflow.app.data.HomeLayout.rows(no.lionflow.app.data.HomeLayout.phoneCards(s).filter { it != "climate" || no.lionflow.app.ui.Caps.climate(ui.status) })
+
+/** Trips and Climate side by side, each half the width, in the order the user put them. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TripsClimateRow(vm: AppViewModel, ui: UiState, s: AppSettings) {
-    if (!no.lionflow.app.ui.Caps.climate(ui.status)) { TripsCard(vm, ui, s); return }
+private fun TripsClimateRow(vm: AppViewModel, ui: UiState, s: AppSettings, climateFirst: Boolean) {
     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (climateFirst) ClimateTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
         TripsTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
-        ClimateTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
+        if (!climateFirst) ClimateTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
     }
 }
 

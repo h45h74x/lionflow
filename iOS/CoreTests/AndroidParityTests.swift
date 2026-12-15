@@ -459,6 +459,13 @@ final class AndroidParityTests: ParityTestCase {
         var nothingHidden = AppSettings()
         nothingHidden.homeHidden = ""
         sameList("phoneCards", [AppSettings(), custom, nothingHidden].map { HomeLayout.phoneCards($0).joined(separator: ",") }, w["phoneCards"])
+        let rowOrders = ["", "tripsClimate", "climate,battery,trips", "climate,trips", "cardata,trips"]
+        sameList("rows", rowOrders.map { order -> String in
+            var s = AppSettings()
+            s.homeOrder = order
+            s.homeHidden = ""
+            return HomeLayout.rows(HomeLayout.phoneCards(s)).joined(separator: ",")
+        }, w["rows"])
         func describe(_ items: [HomeLayout.Item]) -> String { items.map { "\($0.id)|\($0.title)|\($0.note)|\($0.needs)" }.joined(separator: ";") }
         sameList("defaults", [HomeLayout.phoneHidden, HomeLayout.watchHidden, HomeLayout.carHidden, describe(HomeLayout.phone), describe(HomeLayout.watch)], w["defaults"])
     }

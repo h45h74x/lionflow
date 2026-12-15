@@ -229,6 +229,7 @@ struct HomeEditor: View {
         switch i.needs {
         case "battery": return Caps.battery(model.ui.status)
         case "fuel": return Caps.fuel(model.ui.status)
+        case "climate": return Caps.climate(model.ui.status)
         // The watch has the first door only.
         case "garage": return target == "watch" ? GarageDoor.shared.configured : GarageDoor.anyConfigured
         default: return true

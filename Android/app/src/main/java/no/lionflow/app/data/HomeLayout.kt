@@ -5,7 +5,7 @@ package no.lionflow.app.data
  * status lines. Kept as plain lists of ids in the settings, so a part added later simply shows up at the end.
  */
 object HomeLayout {
-    /** [needs]: "battery" for parts only cars with a traction battery have, "fuel" for cars with a tank, "garage" once a garage door is set up, "" for all. */
+    /** [needs]: "battery" for parts only cars with a traction battery have, "fuel" for cars with a tank, "climate" for cars LionFlow can pre-heat or cool, "garage" once a garage door is set up, "" for all. */
     data class Item(val id: String, val title: String, val note: String = "", val needs: String = "")
 
     val PHONE = listOf(
@@ -14,7 +14,8 @@ object HomeLayout {
         Item("lock", "Locked or unlocked"),
         Item("actions", "Lock, lights, horn and Find car"),
         Item("parked", "Where the car is parked", "Address, which way it faces, walking directions"),
-        Item("tripsClimate", "Trips and climate"),
+        Item("trips", "Trips"),
+        Item("climate", "Climate", needs = "climate"),
         Item("service", "Next service"),
         Item("fuel", "Fuel this month", "Distance, litres and cost", needs = "fuel"),
         Item("charging", "Charging", "State, speed and limit", needs = "battery"),
@@ -95,7 +96,11 @@ object HomeLayout {
         return if (a >= 0) a + 0.5 else 1e6
     }
 
-    fun ids(csv: String): List<String> = csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    /** Trips and Climate were one part until they could be shown and moved apart: an order or choice saved then means both. */
+    const val TRIPS_CLIMATE = "tripsClimate"
+
+    fun ids(csv: String): List<String> =
+        csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }.flatMap { if (it == TRIPS_CLIMATE) listOf("trips", "climate") else listOf(it) }
     fun hidden(csv: String): Set<String> = ids(csv).toSet()
 
     /** [all] in the user's [order]; parts the order doesn't mention keep their usual place at the end. */
@@ -108,6 +113,21 @@ object HomeLayout {
     fun phoneCards(s: AppSettings): List<String> {
         val h = hidden(s.homeHidden)
         return ordered(PHONE, s.homeOrder).map { it.id }.filter { it !in h }
+    }
+
+    /**
+     * The phone's [cards] as Home draws them: Trips and Climate right after each other share one row, each half the
+     * width ("trips+climate", or "climate+trips"); apart, each is a card of its own.
+     */
+    fun rows(cards: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < cards.size) {
+            val a = cards[i]
+            val b = cards.getOrNull(i + 1)
+            if ((a == "trips" && b == "climate") || (a == "climate" && b == "trips")) { out += "$a+$b"; i += 2 } else { out += a; i++ }
+        }
+        return out
     }
 
     /** Moves [id] one step up or down among the parts that apply to this car, and returns the new order. */

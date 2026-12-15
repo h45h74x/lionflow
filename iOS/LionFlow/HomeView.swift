@@ -150,14 +150,19 @@ struct HomeView: View {
     /// left, the rest on the right.
     @ViewBuilder private func cards(left: Bool?) -> some View {
         let leftIds: Set<String> = ["battery", "lock", "actions", "parked", "charging"]
-        ForEach(HomeLayout.phoneCardsAll(model.prefs).filter { left == nil || leftIds.contains($0) == left! }, id: \.self) { id in
+        let cards = HomeLayout.phoneCardsAll(model.prefs)
+            .filter { left == nil || leftIds.contains($0) == left! }
+            .filter { $0 != "climate" || Caps.climate(model.ui.status) }
+        ForEach(HomeLayout.rows(cards), id: \.self) { id in
             switch id {
             case "warnings": WarningsCard()
             case "battery": BatteryCard()
             case "lock": LockLine()
             case "actions": QuickActions()
             case "parked": ParkedCard()
-            case "tripsClimate": TripsClimateRow()
+            case "trips": TripsCard()
+            case "climate": ClimateTile()
+            case "trips+climate", "climate+trips": TripsClimateRow(climateFirst: id.hasPrefix("climate"))
             case "service": ServiceCard()
             case "fuel": FuelMonthCard()
             case "charging": if Caps.battery(model.ui.status) { ChargingSummary() }
@@ -699,19 +704,16 @@ private struct ParkedCard: View {
     }
 }
 
-/** Trips and Climate side by side, each half the width. Cars without climate get the full-width trips card. */
+/** Trips and Climate side by side, each half the width, in the order the user put them. */
 private struct TripsClimateRow: View {
-    @EnvironmentObject private var model: AppModel
+    let climateFirst: Bool
     var body: some View {
-        if Caps.climate(model.ui.status) {
-            HStack(alignment: .top, spacing: 12) {
-                TripsTile()
-                ClimateTile()
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        } else {
-            TripsCard()
+        HStack(alignment: .top, spacing: 12) {
+            if climateFirst { ClimateTile() }
+            TripsTile()
+            if !climateFirst { ClimateTile() }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
