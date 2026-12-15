@@ -108,7 +108,22 @@ class CarPreviewTest {
 
     // ---------------- sample data ----------------
 
-    private fun home(nb: Boolean, tiles: Int = 6, charging: Boolean = false, loading: Boolean = false): HomeModel {
+    /** A stand-in for the car photo chosen in the phone app: sky, road and a car shape, wider than tall like most photos. */
+    private val samplePhoto: Bitmap by lazy {
+        val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, 800f, 0xFF6FA8DC.toInt(), 0xFFDCE9F5.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, 1200f, 560f, p); p.shader = null
+        p.color = 0xFF55585E.toInt(); c.drawRect(0f, 560f, 1200f, 800f, p)
+        p.color = 0xFF1E5AA8.toInt(); c.drawRoundRect(RectF(220f, 380f, 980f, 600f), 70f, 70f, p)
+        c.drawRoundRect(RectF(360f, 280f, 820f, 420f), 60f, 60f, p)
+        p.color = 0xFFBFD7EF.toInt(); c.drawRoundRect(RectF(400f, 305f, 780f, 400f), 30f, 30f, p)
+        p.color = 0xFF111111.toInt(); c.drawCircle(380f, 600f, 70f, p); c.drawCircle(820f, 600f, 70f, p)
+        b
+    }
+
+    private fun home(nb: Boolean, tiles: Int = 6, charging: Boolean = false, loading: Boolean = false, photo: Boolean = false, speed: Boolean = true): HomeModel {
         val all = listOf(
             HomeModel.Tile("plan", if (nb) "Planlegg en tur" else "Plan a trip", if (nb) "Batteri-% ved ankomst" else "Battery % on arrival", R.drawable.ic_car_search, true),
             HomeModel.Tile("chargers", if (nb) "Ladere" else "Chargers", if (nb) "Nærmeste først" else "Nearest first", R.drawable.ic_car_charger),
@@ -132,7 +147,8 @@ class CarPreviewTest {
             "E-5008", if (nb) "Bilen rapporterte 4 min siden" else "Car reported 4 min ago", Tone.MUTED,
             if (loading) null else HomeModel.Gauge(if (charging) 64.0 else 79.0, "312 km", lines),
             if (nb) "Henter bilens status…" else "Getting the car's status…", all.take(tiles),
-            speed = HomeModel.Speed(if (loading) null else 87, "km/h", 130f),
+            speed = if (speed) HomeModel.Speed(if (loading) null else 87, "km/h", 130f) else null,
+            photo = if (photo) samplePhoto else null,
         )
     }
 
@@ -282,6 +298,10 @@ class CarPreviewTest {
         for (s in scenes) {
             val hits = shot("home-${s.name}", s, Palette.DARK, 4) { c, k, h -> HomePaint.draw(c, k, home(true), null, h) }
             assertTrue("home: every tile can be tapped", listOf("plan", "chargers", "saved", "trips", "info", "switch", HomePaint.GAUGE).all { key -> hits.any { it.key == key } })
+            // The car's photo on the right, with and without the speed (issue #58).
+            val withPhoto = shot("home-photo-${s.name}", s, Palette.DARK, 4) { c, k, h -> HomePaint.draw(c, k, home(true, photo = true), null, h) }
+            assertTrue("home with photo: the photo and every tile can be tapped", listOf("plan", "chargers", "saved", "trips", "info", "switch", HomePaint.GAUGE, HomePaint.PHOTO).all { key -> withPhoto.any { it.key == key } })
+            shot("home-photo-nospeed-${s.name}", s, Palette.LIGHT, 4) { c, k, h -> HomePaint.draw(c, k, home(false, photo = true, speed = false), null, h) }
             shot("info-${s.name}", s, Palette.DARK, 1) { c, k, h -> InfoPaint.draw(c, k, info(true), null, h) }
             shot("trips-${s.name}", s, Palette.DARK, 1) { c, k, h -> ListPaint.draw(c, k, trips(), 0, null, h) }
             shot("trip-${s.name}", s, Palette.DARK, 1) { c, k, h -> TripPaint.draw(c, k, trip(true, 150), null, h) }

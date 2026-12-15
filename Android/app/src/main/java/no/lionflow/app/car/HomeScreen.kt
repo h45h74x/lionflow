@@ -128,9 +128,31 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             "chargers" -> screenManager.push(ChargerListScreen(carContext, ui))
             "saved" -> screenManager.push(SavedListScreen(carContext, ui))
             "trips" -> screenManager.push(TripListScreen(carContext, ui))
-            "info", HomePaint.GAUGE -> screenManager.push(CarInfoScreen(carContext, ui))
+            "info", HomePaint.GAUGE, HomePaint.PHOTO -> screenManager.push(CarInfoScreen(carContext, ui))
             "switch" -> screenManager.push(CarListScreen(carContext, ui))
         }
+    }
+
+    /** The photo last read, with the file and the time it was changed, so a new photo is read again and the same one is not. */
+    private var photo: Triple<String, Long, android.graphics.Bitmap?>? = null
+    /** When the photo's file was last looked at: the screen is drawn every second, the file is looked at every 5. */
+    private var photoChecked = 0L
+
+    /** The car's photo from the phone app, if there is one and it is not turned off (Settings → Home screens → Android Auto). */
+    private fun photo(hidden: Set<String>): android.graphics.Bitmap? {
+        if ("photo" in hidden) return null
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (photo != null && now - photoChecked < 5_000L) return photo?.third
+        photoChecked = now
+        val app = CarHub.app(carContext)
+        val path = try { app.api.cachedVehicle()?.vin?.let { app.settings.photoFor(it) } } catch (_: Exception) { null }?.substringBefore("?")
+        val changed = path?.let { java.io.File(it).lastModified() } ?: 0L
+        if (path == null || changed == 0L) { photo = Triple("", 0L, null); return null }
+        photo?.let { (p, t, b) -> if (p == path && t == changed) return b }
+        // Small enough for the car's screen: its longest side about 800 pixels.
+        val b = no.lionflow.app.data.CarPhoto.load(path, maxSide = 800)
+        photo = Triple(path, changed, b)
+        return b
     }
 
     private fun model(): HomeModel {
@@ -164,7 +186,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         )
         // The time before the car's name (some cars show no clock while Android Auto is on screen). Redrawn every second.
         val title = if ("clock" in hidden) s.carName else android.text.format.DateFormat.getTimeFormat(carContext).format(java.util.Date()).let { t -> if (s.carName.isBlank()) t else "$t · ${s.carName}" }
-        return HomeModel(title, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed)
+        return HomeModel(title, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed, photo(hidden))
     }
 
     private fun gauge(st: VehicleStatus, s: no.lionflow.app.data.AppSettings): HomeModel.Gauge {

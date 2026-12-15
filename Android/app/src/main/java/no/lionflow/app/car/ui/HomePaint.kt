@@ -6,7 +6,7 @@ import android.graphics.RectF
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** The start screen: the car's name, a battery gauge with the car's state, and the tiles. */
+/** The start screen: the car's name, a battery gauge with the car's state, the tiles, and the speed and the car's photo if chosen. */
 class HomeModel(
     val title: String,
     val status: String,
@@ -17,6 +17,8 @@ class HomeModel(
     val tiles: List<Tile>,
     /** The speed in a dial as big as the battery's (null: not shown). */
     val speed: Speed? = null,
+    /** The photo of the car from the phone app, on the right (null: none, or not shown). */
+    val photo: android.graphics.Bitmap? = null,
 ) {
     /** [value] in whole km/h or mph (null: not known yet); the dial fills up to [top]. */
     class Speed(val value: Int?, val unit: String, val top: Float)
@@ -33,6 +35,8 @@ class HomeModel(
 object HomePaint {
     /** Key of the gauge card (tapping it opens the car's details). */
     const val GAUGE = "gauge"
+    /** Key of the car's photo (opens the car's details too). */
+    const val PHOTO = "photo"
 
     fun draw(c: Canvas, k: Kit, m: HomeModel, pressed: String?, hits: MutableList<Hit>) {
         val u = k.u; val pal = k.pal
@@ -44,27 +48,60 @@ object HomePaint {
         val gap = 2.2f * u
         val wide = body.width() >= body.height() * 1.2f
         val sp = m.speed
-        val gauge: RectF; val grid: RectF; var dial: RectF? = null
+        val photo = m.photo
+        val gauge: RectF; val grid: RectF; var dial: RectF? = null; var pic: RectF? = null
         if (wide) {
-            // With the speed: battery on the left, speed on the right, the same size, and the tiles between them.
-            val gw = if (sp != null) (body.width() * 0.25f).coerceIn(40f * u, 60f * u) else (body.width() * 0.28f).coerceIn(42f * u, 64f * u)
+            // With the speed or the photo: battery on the left, speed and photo on the right, as wide as the battery, and the tiles between them.
+            val right = sp != null || photo != null
+            val gw = if (right) (body.width() * 0.25f).coerceIn(40f * u, 60f * u) else (body.width() * 0.28f).coerceIn(42f * u, 64f * u)
             gauge = RectF(body.left, body.top, body.left + gw, body.bottom)
-            if (sp != null) dial = RectF(body.right - gw, body.top, body.right, body.bottom)
-            grid = RectF(gauge.right + gap, body.top, (dial?.left ?: (body.right + gap)) - gap, body.bottom)
+            if (right) {
+                val col = RectF(body.right - gw, body.top, body.right, body.bottom)
+                when {
+                    // Both: the photo on top, the speed under it.
+                    sp != null && photo != null -> {
+                        val split = col.top + (col.height() - gap) * 0.55f
+                        pic = RectF(col.left, col.top, col.right, split)
+                        dial = RectF(col.left, split + gap, col.right, col.bottom)
+                    }
+                    sp != null -> dial = col
+                    else -> pic = col
+                }
+            }
+            grid = RectF(gauge.right + gap, body.top, (if (right) body.right - gw else body.right + gap) - gap, body.bottom)
         } else {
-            // Tall screen: battery and speed side by side at the top, the same size.
+            // Tall screen: battery, speed and photo side by side at the top, the same size.
             val gh = (body.height() * 0.30f).coerceIn(34f * u, 52f * u)
-            if (sp != null) {
-                val half = (body.width() - gap) / 2f
-                gauge = RectF(body.left, body.top, body.left + half, body.top + gh)
-                dial = RectF(gauge.right + gap, body.top, body.right, body.top + gh)
-            } else gauge = RectF(body.left, body.top, body.right, body.top + gh)
+            val n = 1 + (if (sp != null) 1 else 0) + (if (photo != null) 1 else 0)
+            val w = (body.width() - gap * (n - 1)) / n
+            gauge = RectF(body.left, body.top, body.left + w, body.top + gh)
+            var x = gauge.right + gap
+            if (sp != null) { dial = RectF(x, body.top, x + w, body.top + gh); x += w + gap }
+            if (photo != null) pic = RectF(x, body.top, body.right, body.top + gh)
             grid = RectF(body.left, gauge.bottom + gap, body.right, body.bottom)
         }
         val ringR = drawGauge(c, k, gauge, m, pressed == GAUGE)
         hits += Hit(gauge, GAUGE)
         if (sp != null) dial?.let { drawSpeed(c, k, it, sp, ringR) }
+        if (photo != null) pic?.let { drawPhoto(c, k, it, photo, pressed == PHOTO); hits += Hit(it, PHOTO) }
         drawTiles(c, k, grid, m.tiles, pressed, hits)
+    }
+
+    /** The car's photo, filling its card (the middle of the photo when the shapes differ), with rounded corners. */
+    private fun drawPhoto(c: Canvas, k: Kit, r: RectF, b: android.graphics.Bitmap, pressed: Boolean) {
+        val u = k.u
+        val radius = 3.6f * u
+        k.card(c, r, radius, pressed = pressed)
+        if (b.width <= 0 || b.height <= 0 || r.width() < 4f * u || r.height() < 4f * u) return
+        val scale = maxOf(r.width() / b.width, r.height() / b.height)
+        val sw = r.width() / scale; val sh = r.height() / scale
+        val sx = (b.width - sw) / 2f; val sy = (b.height - sh) / 2f
+        val src = android.graphics.Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt())
+        val save = c.save()
+        c.clipPath(android.graphics.Path().apply { addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW) })
+        c.drawBitmap(b, src, r, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        if (pressed) c.drawColor(Kit.alpha(k.pal.text, 0.12f))
+        c.restoreToCount(save)
     }
 
     /** The battery's ring radius on a card like [r] (the speed dial uses the same, so both are as big). */

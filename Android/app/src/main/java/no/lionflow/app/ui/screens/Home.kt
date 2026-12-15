@@ -1,6 +1,5 @@
 package no.lionflow.app.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -960,17 +959,5 @@ private fun parkedLabel(vm: no.lionflow.app.ui.AppViewModel, st: no.lionflow.app
 }
 
 
-/**
- * The car photo, turned the right way: a phone camera often saves a picture on its side with a note (EXIF) saying
- * how to turn it, and BitmapFactory doesn't read that note.
- */
-internal fun carPhoto(path: String): androidx.compose.ui.graphics.ImageBitmap? = try {
-    val b = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 2 })
-    val turn = when (android.media.ExifInterface(path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
-        android.media.ExifInterface.ORIENTATION_ROTATE_90, android.media.ExifInterface.ORIENTATION_TRANSPOSE -> 90f
-        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-        android.media.ExifInterface.ORIENTATION_ROTATE_270, android.media.ExifInterface.ORIENTATION_TRANSVERSE -> 270f
-        else -> 0f
-    }
-    (if (b != null && turn != 0f) android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(turn) }, true) else b)?.asImageBitmap()
-} catch (_: Exception) { null }
+/** The car photo, turned the right way (see [no.lionflow.app.data.CarPhoto.load]). */
+internal fun carPhoto(path: String): androidx.compose.ui.graphics.ImageBitmap? = no.lionflow.app.data.CarPhoto.load(path)?.asImageBitmap()
