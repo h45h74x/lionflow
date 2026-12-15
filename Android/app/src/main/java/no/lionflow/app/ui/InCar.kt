@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +52,7 @@ fun rememberInCar(): Boolean {
  * Android Auto's rules: the phone must not ask for attention while driving.
  */
 @Composable
-fun InCarScreen() {
+fun InCarScreen(useAnyway: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Color(0xFF0B0C0E)).padding(32.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
@@ -62,5 +63,11 @@ fun InCarScreen() {
         Spacer(Modifier.height(10.dp))
         Text(tr("Use it there while you drive. The phone app is back when Android Auto is disconnected."),
             color = Color(0xFF9A9EA6), fontSize = 15.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(28.dp))
+        // For a passenger, or a phone connected to another car: the app on the phone after all (until Android Auto
+        // disconnects). Settings → Android Auto turns this note off for good.
+        TextButton(onClick = useAnyway) {
+            Text(tr("Use the phone app anyway"), color = Color(0xFFC9CDD4), fontSize = 15.sp, textAlign = TextAlign.Center)
+        }
     }
 }

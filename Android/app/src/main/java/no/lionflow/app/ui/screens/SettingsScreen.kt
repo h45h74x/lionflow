@@ -315,6 +315,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         GroupCard {
             LinkRow("Buttons at the top right", "Which round buttons the start screen in the car has, and their order", LfIcons.Car) { editCarButtons = true }
             ToggleRow("Line up the video picture with the car's sound", "YouTube and NRK in the car. Android Auto plays sound a little late. This holds the picture back by about 0.4 seconds so they match. Turn it off if playback looks choppy", s.carVideoSync) { v -> set { it.copy(carVideoSync = v) } }
+            if (vm.fromPlay) ToggleRow("Phone app hidden while driving", "While Android Auto is connected, the phone shows only a note to use the car's screen. Turn it off to use the app on the phone too, e.g. as a passenger or in another car", s.carHidesPhone) { v -> set { it.copy(carHidesPhone = v) } }
             ToggleRow("Plain lists in the car", "For cars whose screen can't be touched (a dial or a touchpad instead). Android Auto's own tiles and lists are shown in place of the screens LionFlow draws. Takes effect the next time the car connects", s.carPlain, showDivider = false) { v -> set { it.copy(carPlain = v) } }
         }
         Text(

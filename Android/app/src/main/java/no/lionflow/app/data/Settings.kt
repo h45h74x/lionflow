@@ -53,6 +53,7 @@ data class AppSettings(
     val carVideo: Boolean = true,       // YouTube in Android Auto, only while parked
     val carVideoSync: Boolean = true,   // hold the picture back ~0.4 s so it lines up with the car's delayed audio
     val carPlain: Boolean = false,      // Android Auto's own tiles and lists instead of the drawn screens (cars without a touch screen)
+    val carHidesPhone: Boolean = true,  // while Android Auto is connected, the phone shows only a note instead of the app
     val chargeLimitOn: Boolean = false, // LionFlow stops charging at chargeLimitPct
     val chargeLimitPct: Int = 80,
     /** Car is set to charge to 100 % while LionFlow stops it at chargeLimitPct (lets it go past the car's own daily limit). */
@@ -150,6 +151,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         carVideo = p.getBoolean("carVideo", true),
         carVideoSync = p.getBoolean("carVideoSync", true),
         carPlain = p.getBoolean("carPlain", false),
+        carHidesPhone = p.getBoolean("carHidesPhone", true),
         batteryKwh = p.getFloat("batteryKwh", 0f).toDouble(),
         chargeLimitOn = p.getBoolean("chargeLimitOn", false),
         chargeLimitPct = p.getInt("chargeLimitPct", 80),
@@ -233,6 +235,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("carVideo", s.carVideo)
             .putBoolean("carVideoSync", s.carVideoSync)
             .putBoolean("carPlain", s.carPlain)
+            .putBoolean("carHidesPhone", s.carHidesPhone)
             .putFloat("batteryKwh", s.batteryKwh.toFloat())
             .putBoolean("chargeLimitOn", s.chargeLimitOn)
             .putInt("chargeLimitPct", s.chargeLimitPct)
