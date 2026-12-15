@@ -5,15 +5,10 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Bitmap
 import android.graphics.LinearGradient
-import android.graphics.Path
 import android.graphics.Shader
-import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * The start screen: the car's photo over the whole screen (if chosen), the car's name and the time at the top, the
@@ -289,32 +284,10 @@ object HomePaint {
         return min(r.right, right + 2f * u)
     }
 
-    /** A rounded square with smooth corners (a squircle): the corners as a superellipse. */
-    private fun squircle(r: RectF, size: Float): Path {
-        val s = min(size, min(r.width(), r.height()) / 2f)
-        val p = Path()
-        val n = 4.0
-        fun pw(v: Double) = Math.signum(v) * abs(v).pow(2.0 / n)
-        val corners = listOf(
-            Triple(r.right - s, r.top + s, -90.0), Triple(r.right - s, r.bottom - s, 0.0),
-            Triple(r.left + s, r.bottom - s, 90.0), Triple(r.left + s, r.top + s, 180.0),
-        )
-        var first = true
-        for ((cx, cy, from) in corners) {
-            for (i in 0..12) {
-                val a = Math.toRadians(from + 90.0 * i / 12)
-                val x = cx + s * pw(cos(a)).toFloat(); val y = cy + s * pw(sin(a)).toFloat()
-                if (first) { p.moveTo(x, y); first = false } else p.lineTo(x, y)
-            }
-        }
-        p.close()
-        return p
-    }
-
     /** A tile: see-through black over a blurred photo (or a plain card without one), the icon above the text. */
     private fun drawTile(c: Canvas, k: Kit, r: RectF, t: HomeModel.Tile, pressed: Boolean, bd: Backdrop?, screen: RectF) {
         val u = k.u; val pal = k.pal
-        val shape = squircle(r, min(r.height() * 0.4f, 9f * u))
+        val shape = k.squircle(r, min(r.height() * 0.4f, 9f * u))
         if (bd != null) {
             val save = c.save()
             c.clipPath(shape)
