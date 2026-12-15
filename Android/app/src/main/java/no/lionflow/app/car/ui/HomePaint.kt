@@ -19,6 +19,8 @@ class HomeModel(
     val speed: Speed? = null,
     /** The photo of the car from the phone app, on the right (null: none, or not shown). */
     val photo: android.graphics.Bitmap? = null,
+    /** The time, drawn on the photo, else above the speed, else before the car's name (null: not shown). */
+    val clock: String? = null,
 ) {
     /** [value] in whole km/h or mph (null: not known yet); the dial fills up to [top]. */
     class Speed(val value: Int?, val unit: String, val top: Float)
@@ -41,7 +43,9 @@ object HomePaint {
     fun draw(c: Canvas, k: Kit, m: HomeModel, pressed: String?, hits: MutableList<Hit>) {
         val u = k.u; val pal = k.pal
         c.drawColor(pal.bg)
-        k.header(c, m.title, m.status, false, pressed, hits, m.statusTone)
+        // Without the photo and the speed the time goes before the car's name.
+        val title = if (m.clock != null && m.photo == null && m.speed == null) (if (m.title.isBlank()) m.clock else "${m.clock} · ${m.title}") else m.title
+        k.header(c, title, m.status, false, pressed, hits, m.statusTone)
 
         val body = k.st.body
         if (body.width() < 20f * u || body.height() < 20f * u) return
@@ -82,8 +86,8 @@ object HomePaint {
         }
         val ringR = drawGauge(c, k, gauge, m, pressed == GAUGE)
         hits += Hit(gauge, GAUGE)
-        if (sp != null) dial?.let { drawSpeed(c, k, it, sp, ringR) }
-        if (photo != null) pic?.let { drawPhoto(c, k, it, photo, pressed == PHOTO); hits += Hit(it, PHOTO) }
+        if (sp != null) dial?.let { drawSpeed(c, k, it, sp, ringR, if (photo == null) m.clock else null) }
+        if (photo != null) pic?.let { drawPhoto(c, k, it, photo, pressed == PHOTO); hits += Hit(it, PHOTO); m.clock?.let { t -> drawClockOnPhoto(c, k, it, t) } }
         drawTiles(c, k, grid, m.tiles, pressed, hits)
     }
 
@@ -117,6 +121,18 @@ object HomePaint {
         c.restoreToCount(save)
     }
 
+    /** The time at the top of the photo, white with a soft shadow so it reads on any picture. */
+    private fun drawClockOnPhoto(c: Canvas, k: Kit, r: RectF, time: String) {
+        val u = k.u
+        val size = (r.height() * 0.2f).coerceIn(5f * u, 9f * u)
+        if (r.height() < size * 2f) return
+        val p = k.text(0f, android.graphics.Color.WHITE, Kit.bold, Paint.Align.CENTER).apply {
+            textSize = size
+            setShadowLayer(1.4f * u, 0f, 0.3f * u, android.graphics.Color.argb(200, 0, 0, 0))
+        }
+        c.drawText(k.fit(time, p, r.width() - 3f * u, 0.7f), r.centerX(), r.top + 1.8f * u + size * 0.8f, p)
+    }
+
     /** The battery's ring radius on a card like [r] (the speed dial uses the same, so both are as big). */
     private fun ringRadius(k: Kit, r: RectF): Float {
         val u = k.u; val pad = 3.4f * u
@@ -125,13 +141,21 @@ object HomePaint {
     }
 
     /** The speed: a dial open at the bottom like a speedometer, the number large in it and the unit under it. */
-    private fun drawSpeed(c: Canvas, k: Kit, r: RectF, sp: HomeModel.Speed, batteryR: Float?) {
+    private fun drawSpeed(c: Canvas, k: Kit, r: RectF, sp: HomeModel.Speed, batteryR: Float?, clock: String? = null) {
         val u = k.u; val pal = k.pal
         k.card(c, r, 3.6f * u)
+        // The time at the top of the card, the dial under it.
+        var area = r
+        if (clock != null) {
+            val size = (r.height() * 0.12f).coerceIn(4.6f * u, 8f * u)
+            val tp = k.text(0f, pal.text, Kit.bold, Paint.Align.CENTER).apply { textSize = size }
+            c.drawText(k.fit(clock, tp, r.width() - 3f * u, 0.7f), r.centerX(), r.top + 2.2f * u + size * 0.8f, tp)
+            area = RectF(r.left, r.top + 2.2f * u + size, r.right, r.bottom)
+        }
         // As big as the battery's ring when there is room; the card may be narrower when the battery's lines sit beside it.
-        val ringR = min(batteryR ?: ringRadius(k, r), min(r.width(), r.height()) * 0.5f - 3.4f * u)
+        val ringR = min(batteryR ?: ringRadius(k, area), min(area.width(), area.height()) * 0.5f - 3.4f * u)
         if (ringR < 4f * u) return
-        val cx = r.centerX(); val cy = r.centerY() + ringR * 0.06f
+        val cx = area.centerX(); val cy = area.centerY() + ringR * 0.06f
         val sw = ringR * 0.17f
         val oval = RectF(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
         c.drawArc(oval, 135f, 270f, false, k.stroke(pal.raised, sw))
