@@ -87,19 +87,21 @@ object HomePaint {
         val ringR = drawGauge(c, k, gauge, m, pressed == GAUGE)
         hits += Hit(gauge, GAUGE)
         if (sp != null) dial?.let { drawSpeed(c, k, it, sp, ringR, if (photo == null) m.clock else null) }
-        if (photo != null) pic?.let { drawPhoto(c, k, it, photo, pressed == PHOTO); hits += Hit(it, PHOTO); m.clock?.let { t -> drawClockOnPhoto(c, k, it, t) } }
+        if (photo != null) pic?.let { val shown = drawPhoto(c, k, it, photo, pressed == PHOTO); hits += Hit(it, PHOTO); if (shown != null) m.clock?.let { t -> drawClockOnPhoto(c, k, shown, t) } }
         drawTiles(c, k, grid, m.tiles, pressed, hits)
     }
 
     /**
      * The car's photo, filling its card (the middle of the photo when the shapes differ), with rounded corners. On a card
      * much narrower than the photo (a tall column) that would cut the car off: then the whole photo, as wide as the card.
+     * Returns where the photo was drawn (null: not drawn).
      */
-    private fun drawPhoto(c: Canvas, k: Kit, r: RectF, b: android.graphics.Bitmap, pressed: Boolean) {
+    private fun drawPhoto(c: Canvas, k: Kit, r: RectF, b: android.graphics.Bitmap, pressed: Boolean): RectF? {
         val u = k.u
         val radius = 3.6f * u
         k.card(c, r, radius, pressed = pressed)
-        if (b.width <= 0 || b.height <= 0 || r.width() < 4f * u || r.height() < 4f * u) return
+        if (b.width <= 0 || b.height <= 0 || r.width() < 4f * u || r.height() < 4f * u) return null
+        val shown: RectF
         val cover = maxOf(r.width() / b.width, r.height() / b.height)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         val save = c.save()
@@ -109,6 +111,7 @@ object HomePaint {
             c.clipPath(android.graphics.Path().apply { addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW) })
             c.drawBitmap(b, android.graphics.Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt()), r, paint)
             if (pressed) c.drawColor(Kit.alpha(k.pal.text, 0.12f))
+            shown = r
         } else {
             val pad = 1.6f * u
             val w = r.width() - pad * 2f
@@ -117,20 +120,22 @@ object HomePaint {
             val inner = 2.6f * u
             c.clipPath(android.graphics.Path().apply { addRoundRect(dst, inner, inner, android.graphics.Path.Direction.CW) })
             c.drawBitmap(b, null, dst, paint)
+            shown = dst
         }
         c.restoreToCount(save)
+        return shown
     }
 
     /** The time at the top of the photo, white with a soft shadow so it reads on any picture. */
     private fun drawClockOnPhoto(c: Canvas, k: Kit, r: RectF, time: String) {
         val u = k.u
-        val size = (r.height() * 0.2f).coerceIn(5f * u, 9f * u)
-        if (r.height() < size * 2f) return
+        val size = (r.height() * 0.22f).coerceIn(4.6f * u, 9f * u)
+        if (r.height() < size * 1.6f) return
         val p = k.text(0f, android.graphics.Color.WHITE, Kit.bold, Paint.Align.CENTER).apply {
             textSize = size
             setShadowLayer(1.4f * u, 0f, 0.3f * u, android.graphics.Color.argb(200, 0, 0, 0))
         }
-        c.drawText(k.fit(time, p, r.width() - 3f * u, 0.7f), r.centerX(), r.top + 1.8f * u + size * 0.8f, p)
+        c.drawText(k.fit(time, p, r.width() - 3f * u, 0.7f), r.centerX(), r.top + 1.4f * u + size * 0.8f, p)
     }
 
     /** The battery's ring radius on a card like [r] (the speed dial uses the same, so both are as big). */
