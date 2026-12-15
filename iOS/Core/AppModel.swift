@@ -923,8 +923,20 @@ final class AppModel: ObservableObject {
                 guard let self = self, !Task.isCancelled else { return }
                 self.ui.now = nowMillis()
                 self.maybeAutoRefresh(force: false)
+                self.followCharging()
             }
         }
+    }
+
+    /// While the car charges and the app is open, the battery level keeps up: many cars send no new report while
+    /// they charge until they are asked. With "Wake car when app opens" on, the car is woken for a fresh report when
+    /// the last one is over 5 minutes old, at most every 10 minutes (the car is plugged in, so this costs its 12 V
+    /// battery nothing worth counting).
+    private func followCharging() {
+        guard let st = ui.status, let at = st.updatedAtMillis else { return }
+        if isDemo || !remote.isSetUp || !settings.value.wakeOnOpen || !st.isCharging || st.moving { return }
+        if nowMillis() - at < 5 * 60_000 { return }
+        Task { _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in self.refreshAfterWake() }) }
     }
 
     /** At most once per 5 minutes, and only while the app is open. */

@@ -653,8 +653,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 delay(15_000)
                 _ui.update { it.copy(now = System.currentTimeMillis()) }
                 maybeAutoRefresh(force = false)
+                followCharging()
             }
         }
+    }
+
+    /**
+     * While the car charges and the app is open, the battery level keeps up: many cars send no new report while they
+     * charge until they are asked. With "Wake car when app opens" on, the car is woken for a fresh report when the
+     * last one is over 5 minutes old, at most every 10 minutes (the car is plugged in, so this costs its 12 V battery
+     * nothing worth counting).
+     */
+    private fun followCharging() {
+        val st = _ui.value.status ?: return
+        if (isDemo || !remote.isSetUp || !settings.value.wakeOnOpen || !st.isCharging || st.moving) return
+        val at = st.updatedAtMillis ?: return
+        if (System.currentTimeMillis() - at < 5 * 60_000) return
+        viewModelScope.launch { remote.preWake(minIntervalMs = 10 * 60_000) { refreshAfterWake() } }
     }
 
     /** At most once per 5 minutes, and only while the app is open. */
