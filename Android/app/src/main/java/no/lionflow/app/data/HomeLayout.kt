@@ -52,7 +52,7 @@ object HomeLayout {
         Item("outside", "Outside temperature", "A line next to the battery"),
         Item("odometer", "Odometer", "A line next to the battery"),
         Item("service", "Next service", "A line next to the battery"),
-        Item("clock", "Clock", "The time, on the car's photo or above the speed"),
+        Item("clock", "Clock", "The time, at the top right"),
     )
     const val CAR_HIDDEN = "odometer,service"
 

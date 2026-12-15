@@ -110,16 +110,21 @@ class CarPreviewTest {
 
     /** A stand-in for the car photo chosen in the phone app: sky, road and a car shape, wider than tall like most photos. */
     private val samplePhoto: Bitmap by lazy {
-        val b = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
+        val b = Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, 800f, 0xFF6FA8DC.toInt(), 0xFFDCE9F5.toInt(), android.graphics.Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, 1200f, 560f, p); p.shader = null
-        p.color = 0xFF55585E.toInt(); c.drawRect(0f, 560f, 1200f, 800f, p)
-        p.color = 0xFF1E5AA8.toInt(); c.drawRoundRect(RectF(220f, 380f, 980f, 600f), 70f, 70f, p)
-        c.drawRoundRect(RectF(360f, 280f, 820f, 420f), 60f, 60f, p)
-        p.color = 0xFFBFD7EF.toInt(); c.drawRoundRect(RectF(400f, 305f, 780f, 400f), 30f, 30f, p)
-        p.color = 0xFF111111.toInt(); c.drawCircle(380f, 600f, 70f, p); c.drawCircle(820f, 600f, 70f, p)
+        // An evening sky, a tree line and a road, with a dark car in the middle.
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, 520f, intArrayOf(0xFF1F3A66.toInt(), 0xFF6E8FC2.toInt(), 0xFFF2B46B.toInt()), floatArrayOf(0f, 0.6f, 1f), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, 1600f, 520f, p); p.shader = null
+        p.color = 0xFF2C2A20.toInt(); c.drawRect(0f, 440f, 1600f, 540f, p)
+        p.color = 0xFFFFD58A.toInt(); c.drawCircle(420f, 470f, 46f, p)
+        p.shader = android.graphics.LinearGradient(0f, 520f, 0f, 900f, 0xFF3A3A3E.toInt(), 0xFF1B1B1E.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 520f, 1600f, 900f, p); p.shader = null
+        p.color = 0xFF16181C.toInt(); c.drawRoundRect(RectF(500f, 460f, 1150f, 660f), 80f, 80f, p)
+        c.drawRoundRect(RectF(610f, 370f, 1010f, 500f), 70f, 70f, p)
+        p.color = 0xFF5E7390.toInt(); c.drawRoundRect(RectF(650f, 392f, 980f, 470f), 30f, 30f, p)
+        p.color = 0xFFF4F1E6.toInt(); c.drawRoundRect(RectF(1080f, 520f, 1140f, 540f), 10f, 10f, p)
+        p.color = 0xFF050505.toInt(); c.drawCircle(640f, 660f, 62f, p); c.drawCircle(1010f, 660f, 62f, p)
         b
     }
 
@@ -300,7 +305,7 @@ class CarPreviewTest {
         for (s in scenes) {
             val hits = shot("home-${s.name}", s, Palette.DARK, 4) { c, k, h -> HomePaint.draw(c, k, home(true), null, h) }
             assertTrue("home: every tile can be tapped", listOf("plan", "chargers", "saved", "trips", "info", "switch", HomePaint.GAUGE).all { key -> hits.any { it.key == key } })
-            // The car's photo on the right, with and without the speed (issue #58).
+            // The car's photo as the background, with and without the speed (issue #58).
             val withPhoto = shot("home-photo-${s.name}", s, Palette.DARK, 4) { c, k, h -> HomePaint.draw(c, k, home(true, photo = true), null, h) }
             assertTrue("home with photo: the photo and every tile can be tapped", listOf("plan", "chargers", "saved", "trips", "info", "switch", HomePaint.GAUGE, HomePaint.PHOTO).all { key -> withPhoto.any { it.key == key } })
             shot("home-photo-nospeed-${s.name}", s, Palette.LIGHT, 4) { c, k, h -> HomePaint.draw(c, k, home(false, photo = true, speed = false), null, h) }

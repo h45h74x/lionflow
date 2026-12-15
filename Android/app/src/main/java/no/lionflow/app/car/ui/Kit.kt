@@ -115,6 +115,9 @@ class Stage(val width: Int, val height: Int, val dpi: Int, visible: Rect?, stabl
 class Kit(val pal: Palette, val st: Stage, private val icons: IconSource?) {
     val u: Float = st.u
 
+    /** The same helpers with other colours (light text on a photo in the light look). */
+    fun with(p: Palette): Kit = Kit(p, st, icons)
+
     companion object {
         val regular: Typeface by lazy { Typeface.create("sans-serif", Typeface.NORMAL) }
         val medium: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }

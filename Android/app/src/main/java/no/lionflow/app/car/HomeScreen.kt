@@ -149,8 +149,8 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val changed = path?.let { java.io.File(it).lastModified() } ?: 0L
         if (path == null || changed == 0L) { photo = Triple("", 0L, null); return null }
         photo?.let { (p, t, b) -> if (p == path && t == changed) return b }
-        // Small enough for the car's screen: its longest side about 800 pixels.
-        val b = no.lionflow.app.data.CarPhoto.load(path, maxSide = 800)
+        // Sharp enough to fill the car's screen, small enough to keep: its longest side about 1600 pixels.
+        val b = no.lionflow.app.data.CarPhoto.load(path, maxSide = 1600)
         photo = Triple(path, changed, b)
         return b
     }
@@ -184,7 +184,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             (ui.guard.speed.value ?: 0f.takeIf { ui.guard.parked.value })?.let { v -> (v * (if (miles) 2.23694f else 3.6f)).roundToInt() },
             if (miles) "mph" else "km/h", if (miles) 80f else 130f,
         )
-        // The time (some cars show no clock while Android Auto is on screen): on the car's photo or above the speed. Redrawn every second.
+        // The time (some cars show no clock while Android Auto is on screen), at the top right. Redrawn every second.
         val clock = if ("clock" in hidden) null else android.text.format.DateFormat.getTimeFormat(carContext).format(java.util.Date())
         return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed, photo(hidden), clock)
     }
@@ -239,7 +239,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         if ("odometer" !in hidden) st.odometerKm?.let { lines += HomeModel.Line(R.drawable.ic_car_gauge, fmtDistance(it, s), Tone.TEXT) }
         lines.id = "service"
         if ("service" !in hidden) st.kmToService?.let { lines += HomeModel.Line(R.drawable.ic_car_history, tr("Next service") + " · " + fmtDistance(it, s), Tone.TEXT) }
-        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second })
+        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second }, fuel = fuelOnly)
     }
 }
 
