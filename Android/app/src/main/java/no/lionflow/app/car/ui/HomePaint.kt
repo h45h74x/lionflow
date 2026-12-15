@@ -77,7 +77,7 @@ object HomePaint {
         // Clear in the middle, smoothly darker towards the bottom (where the tiles are), a little darker at the top
         // (the name and the time) and at the sides (the battery and the speed).
         p.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-            intArrayOf(Kit.alpha(BLACK, 0.55f), Kit.alpha(BLACK, 0.12f), Kit.alpha(BLACK, 0f), Kit.alpha(BLACK, 0.45f), Kit.alpha(BLACK, 0.9f)),
+            intArrayOf(Kit.alpha(BLACK, 0.55f), Kit.alpha(BLACK, 0.12f), Kit.alpha(BLACK, 0f), Kit.alpha(BLACK, 0.4f), Kit.alpha(BLACK, 0.86f)),
             floatArrayOf(0f, 0.24f, 0.42f, 0.7f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         p.shader = LinearGradient(0f, 0f, w.toFloat(), 0f,
@@ -169,11 +169,13 @@ object HomePaint {
         val x = h.left + 3.2f * u
         var right = k.st.titleRight
         m.clock?.let { t ->
+            // Kept well clear of the car's own buttons, which can be a little wider than reserved for them.
+            val cr = right - h.height() * 0.8f
             val cp = shadowed(k.text(0f, pal.text, Kit.bold, Paint.Align.RIGHT).apply { textSize = min(h.height() * 0.6f, 9.5f * u) }, k, shadow)
             val w = cp.measureText(t)
-            if (right - x > w + 24f * u) {
-                c.drawText(t, right, k.mid(cp, cy), cp)
-                right -= w + 4f * u
+            if (cr - x > w + 24f * u) {
+                c.drawText(t, cr, k.mid(cp, cy), cp)
+                right = cr - w - 4f * u
             }
         }
         val room = right - x
@@ -254,10 +256,10 @@ object HomePaint {
         // The range, with a battery (or a pump) in front.
         val rs = big * 0.34f
         val rp = shadowed(k.text(0f, pal.text, Kit.bold).apply { textSize = rs }, k, shadow)
-        val ic = rs * 1.05f
+        val ic = rs * 1.45f
         val capR = rs * 0.72f
         k.icon(c, if (g.fuel) no.lionflow.app.R.drawable.ic_car_fuel else no.lionflow.app.R.drawable.ic_car_battery, r.left + ic / 2f, y + capR / 2f, ic, pal.accentInk)
-        val rx = r.left + ic + rs * 0.45f
+        val rx = r.left + ic + rs * 0.35f
         c.drawText(k.fit(g.range, rp, r.right - rx, 0.8f), rx, y + capR, rp)
         var right = max(bar.right, rx + rp.measureText(g.range))
         y += capR
@@ -291,7 +293,7 @@ object HomePaint {
     private fun squircle(r: RectF, size: Float): Path {
         val s = min(size, min(r.width(), r.height()) / 2f)
         val p = Path()
-        val n = 5.0
+        val n = 4.0
         fun pw(v: Double) = Math.signum(v) * abs(v).pow(2.0 / n)
         val corners = listOf(
             Triple(r.right - s, r.top + s, -90.0), Triple(r.right - s, r.bottom - s, 0.0),
@@ -312,12 +314,12 @@ object HomePaint {
     /** A tile: see-through black over a blurred photo (or a plain card without one), the icon above the text. */
     private fun drawTile(c: Canvas, k: Kit, r: RectF, t: HomeModel.Tile, pressed: Boolean, bd: Backdrop?, screen: RectF) {
         val u = k.u; val pal = k.pal
-        val shape = squircle(r, min(r.height() * 0.32f, 7f * u))
+        val shape = squircle(r, min(r.height() * 0.4f, 9f * u))
         if (bd != null) {
             val save = c.save()
             c.clipPath(shape)
             c.drawBitmap(bd.blur, null, screen, Paint(Paint.FILTER_BITMAP_FLAG))
-            c.drawColor(Kit.alpha(BLACK, 0.42f))
+            c.drawColor(Kit.alpha(BLACK, 0.34f))
             c.restoreToCount(save)
         } else c.drawPath(shape, k.fill(pal.card))
         if (pressed) c.drawPath(shape, k.fill(Kit.alpha(if (pal.dark) WHITE else BLACK, 0.12f)))
@@ -331,7 +333,7 @@ object HomePaint {
         val stacked = r.height() >= 17f * u && r.width() < r.height() * 3.4f
         if (stacked) {
             // Icon, name and the line under it, in the middle of the tile.
-            val icon = min(r.height() * 0.27f, 7.4f * u)
+            val icon = min(r.height() * 0.3f, 8f * u)
             val block = icon + 2f * u + tp.textSize * 0.72f + 1.6f * u + sp.textSize * 0.72f
             var y = r.centerY() - block / 2f
             k.icon(c, t.icon, r.centerX(), y + icon / 2f, icon, if (t.primary) pal.accentInk else pal.text)
