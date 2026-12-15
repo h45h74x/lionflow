@@ -59,10 +59,12 @@ final class TourTests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text))
     }
 
-    /** Moves the page a little: up for a negative number, down for a positive one (in parts of the screen's height). */
+    /// Moves the page a little: up for a negative number, down for a positive one (in parts of the screen's height).
+    /// The finger goes down at the very left edge, beside the cards: in the middle it can land on a row with a menu
+    /// (the currency in Settings), which then opens instead of the page moving.
     private func nudge(_ part: CGFloat) {
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55 + part))
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.55))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.55 + part))
         from.press(forDuration: 0.05, thenDragTo: to)
         Thread.sleep(forTimeInterval: 0.4)
     }
