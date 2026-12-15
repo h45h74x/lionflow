@@ -872,6 +872,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var holdPrecond: Pair<Boolean, Long>? = null
     private var holdLock: no.lionflow.app.model.LockHold? = null
 
+    /** When the car last answered "pre-heating is already running" to a start. */
+    private var precondAlreadyOnAt = 0L
+
+    /**
+     * The car refuses "start pre-heating" when it is already pre-heating (e.g. started by a schedule), even while its
+     * report still says off. That answer is newer than the report, so pre-heating is shown as on for a while.
+     */
+    private fun precondAlreadyOn(label: String, r: CommandResult.Failed): Boolean {
+        if (label != "Pre-heating" || !r.reason.startsWith("Pre-heating is already running")) return false
+        precondAlreadyOnAt = System.currentTimeMillis()
+        holdPrecond = true to precondAlreadyOnAt + 15 * 60_000L
+        remote.addLog("Pre-heating: the car says it is already running, shown as on")
+        _ui.update { s -> s.copy(status = s.status?.copy(preconditioningOn = true)) }
+        toast(no.lionflow.app.ui.l10n.L10n.tr("Pre-heating is already running"))
+        return true
+    }
+
     private fun applyHolds(st: VehicleStatus): VehicleStatus {
         val now = System.currentTimeMillis()
         var out = st
@@ -920,7 +937,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Arrives later only when we stopped waiting at "delivered".
                 onFinal = { r ->
                     when (r) {
-                        is CommandResult.Failed -> { holdPrecond = null; holdLock = null; remote.addLog("$label failed: ${r.reason}"); toast("$label didn't go through: ${r.reason}") }
+                        is CommandResult.Failed -> if (!precondAlreadyOn(label, r)) { holdPrecond = null; holdLock = null; remote.addLog("$label failed: ${r.reason}"); toast("$label didn't go through: ${r.reason}") }
                         else -> remote.addLog("$label: done (the car confirmed)")
                     }
                     viewModelScope.launch { delay(2_000); refresh() }
@@ -936,11 +953,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     refreshSoon()
                 }
                 is CommandResult.Failed -> {
-                    holdPrecond = null; holdLock = null
                     _ui.update { it.copy(commandInProgress = null, commandProgress = null) }
-                    remote.addLog("$label failed: ${r.reason}")
-                    // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
-                    toast("$label didn't go through: ${r.reason}")
+                    if (!precondAlreadyOn(label, r)) {
+                        holdPrecond = null; holdLock = null
+                        remote.addLog("$label failed: ${r.reason}")
+                        // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
+                        toast("$label didn't go through: ${r.reason}")
+                    }
                 }
             }
         }
@@ -969,7 +988,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             refresh()
         }
         if (on && r !is CommandResult.Failed) viewModelScope.launch {
-            if (remote.confirmPreconditioningStarted(sentAt) == false) {
+            if (remote.confirmPreconditioningStarted(sentAt) == false && precondAlreadyOnAt < sentAt) {
                 holdPrecond = null
                 toast(no.lionflow.app.ui.l10n.L10n.tr("The car took the command but did not start pre-heating. Some cars won't while unlocked or with a door open."))
             }

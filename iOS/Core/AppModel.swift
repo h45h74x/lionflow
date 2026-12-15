@@ -1173,6 +1173,26 @@ final class AppModel: ObservableObject {
 
     // MARK: Remote commands
 
+    /** When the car last answered "pre-heating is already running" to a start. */
+    private var precondAlreadyOnAt: Int64 = 0
+
+    /**
+     * The car refuses "start pre-heating" when it is already pre-heating (e.g. started by a schedule), even while its
+     * report still says off. That answer is newer than the report, so pre-heating is shown as on for a while.
+     */
+    private func precondAlreadyOn(_ label: String, _ reason: String) -> Bool {
+        guard label == "Pre-heating", reason.hasPrefix("Pre-heating is already running") else { return false }
+        precondAlreadyOnAt = nowMillis()
+        holdPrecond = (true, precondAlreadyOnAt + 15 * 60_000)
+        remote.addLog("Pre-heating: the car says it is already running, shown as on")
+        if var st = ui.status {
+            st.preconditioningOn = true
+            ui.status = st
+        }
+        toast(tr("Pre-heating is already running"))
+        return true
+    }
+
     private func applyHolds(_ st: VehicleStatus) -> VehicleStatus {
         let now = nowMillis()
         var out = st
@@ -1234,7 +1254,9 @@ final class AppModel: ObservableObject {
                 // Arrives later only when we stopped waiting at "delivered".
                 onFinal: { @Sendable r in
                     Task { @MainActor in
-                        if case .failed(let reason) = r {
+                        if case .failed(let reason) = r, self.precondAlreadyOn(label, reason) {
+                            // Shown as on; nothing else to do.
+                        } else if case .failed(let reason) = r {
                             self.holdPrecond = nil
                             self.holdLock = nil
                             self.remote.addLog("\(label) failed: \(reason)")
@@ -1258,10 +1280,11 @@ final class AppModel: ObservableObject {
                 self.toast(r == .delivered ? "\(label) — the car got it" : "\(label) — done")
                 self.refreshSoon()
             case .failed(let reason):
-                self.holdPrecond = nil
-                self.holdLock = nil
                 self.ui.commandInProgress = nil
                 self.ui.commandProgress = nil
+                if self.precondAlreadyOn(label, reason) { break }
+                self.holdPrecond = nil
+                self.holdLock = nil
                 self.remote.addLog("\(label) failed: \(reason)")
                 // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
                 self.toast("\(label) didn't go through: \(reason)")
@@ -1308,7 +1331,7 @@ final class AppModel: ObservableObject {
             }
             if on, !failed {
                 Task { @MainActor in
-                    if await self.remote.confirmPreconditioningStarted(sentAt: sentAt) == false {
+                    if await self.remote.confirmPreconditioningStarted(sentAt: sentAt) == false, self.precondAlreadyOnAt < sentAt {
                         self.holdPrecond = nil
                         self.toast(tr("The car took the command but did not start pre-heating. Some cars won't while unlocked or with a door open."))
                     }
