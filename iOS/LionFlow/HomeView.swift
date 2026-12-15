@@ -505,6 +505,13 @@ extension EnvironmentValues {
     }
 }
 
+/// The range at the consumption of the owner's own driving, e.g. "From your driving: ≈ 280 km at 17.9 kWh/100 km".
+func realRangeLine(_ ui: UiState, _ s: AppSettings) -> String? {
+    guard let st = ui.status, let e = RealRange.estimate(ui.trips, batteryPct: st.batteryPct, energyType: st.energyType, usableKwh: ChargePower.usableKwh(st)) else { return nil }
+    let use = s.distanceUnit == "mi" ? String(format: "%.1f mi/kWh", 100 / e.kwhPer100 / 1.609344) : String(format: "%.1f kWh/100 km", e.kwhPer100)
+    return tr("From your driving: ≈ {0} at {1}").replacingOccurrences(of: "{0}", with: fmtDistance(e.km, s)).replacingOccurrences(of: "{1}", with: use)
+}
+
 private struct BatteryCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
@@ -550,6 +557,9 @@ private struct BatteryCard: View {
                         .font(LfType.label).foregroundColor(c.text)
                 }
                 .padding(.top, 6)
+            }
+            if let line = realRangeLine(model.ui, model.prefs) {
+                Plain(line).font(LfType.body).foregroundColor(c.text2).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
             }
             if battery {
                 HStack(spacing: 10) {
@@ -945,6 +955,7 @@ struct ChargingSummary: View {
                 Spacer()
             }
             ProgressBar(fraction: (st?.batteryPct ?? 0) / 100, color: c.meter)
+            if let line = realRangeLine(model.ui, s) { Plain(line).font(LfType.small).foregroundColor(c.muted) }
             T(chargingLine(st, s)).font(LfType.small).foregroundColor(c.text2)
             if charging, let rem = st?.remainingMinutes {
                 let done = TimeFmt.format(nowMillis() + Int64(rem) * 60_000, "HH:mm")

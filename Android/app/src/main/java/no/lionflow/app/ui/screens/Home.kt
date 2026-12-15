@@ -377,11 +377,21 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     style = Type.label, color = c.text)
             }
         }
+        realRangeLine(ui, s)?.let { Text(it, style = Type.body, color = c.text2, modifier = Modifier.padding(top = 4.dp)) }
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LfIcon(if (st?.isCharging == true) LfIcons.Bolt else LfIcons.Plug, if (st?.isCharging == true) c.accentInk else c.text2, 20.dp)
             Text(chargingLine(st, s), style = Type.body, color = c.text2, modifier = Modifier.weight(1f))
         }
     }
+}
+
+/** The range at the consumption of the owner's own driving, e.g. "From your driving: ≈ 280 km at 17.9 kWh/100 km". */
+private fun realRangeLine(ui: UiState, s: AppSettings): String? {
+    val st = ui.status ?: return null
+    val e = no.lionflow.app.model.RealRange.estimate(ui.trips, st.batteryPct, st.energyType, no.lionflow.app.model.ChargePower.usableKwh(st)) ?: return null
+    val use = if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", 100 / e.kwhPer100 / 1.609344)
+        else String.format(java.util.Locale.US, "%.1f kWh/100 km", e.kwhPer100)
+    return no.lionflow.app.ui.l10n.L10n.tr("From your driving: ≈ {0} at {1}").replace("{0}", fmtDistance(e.km, s)).replace("{1}", use)
 }
 
 @Composable
@@ -674,6 +684,7 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
             }
         }
         ProgressBar(((st?.batteryPct ?: 0.0) / 100.0).toFloat(), c.meter)
+        realRangeLine(ui, s)?.let { Text(it, style = Type.small, color = c.muted) }
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth()) {
             Text(chargingLine(st, s), style = Type.small, color = c.muted, modifier = Modifier.weight(1f))
             st?.chargingMode?.takeIf { st.isCharging }?.let { Text(if (it == "Quick") "Fast charging" else "AC charging", style = Type.small, color = c.muted) }
