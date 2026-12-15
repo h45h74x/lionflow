@@ -87,20 +87,33 @@ object HomePaint {
         drawTiles(c, k, grid, m.tiles, pressed, hits)
     }
 
-    /** The car's photo, filling its card (the middle of the photo when the shapes differ), with rounded corners. */
+    /**
+     * The car's photo, filling its card (the middle of the photo when the shapes differ), with rounded corners. On a card
+     * much narrower than the photo (a tall column) that would cut the car off: then the whole photo, as wide as the card.
+     */
     private fun drawPhoto(c: Canvas, k: Kit, r: RectF, b: android.graphics.Bitmap, pressed: Boolean) {
         val u = k.u
         val radius = 3.6f * u
         k.card(c, r, radius, pressed = pressed)
         if (b.width <= 0 || b.height <= 0 || r.width() < 4f * u || r.height() < 4f * u) return
-        val scale = maxOf(r.width() / b.width, r.height() / b.height)
-        val sw = r.width() / scale; val sh = r.height() / scale
-        val sx = (b.width - sw) / 2f; val sy = (b.height - sh) / 2f
-        val src = android.graphics.Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt())
+        val cover = maxOf(r.width() / b.width, r.height() / b.height)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         val save = c.save()
-        c.clipPath(android.graphics.Path().apply { addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW) })
-        c.drawBitmap(b, src, r, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-        if (pressed) c.drawColor(Kit.alpha(k.pal.text, 0.12f))
+        if (r.width() / cover >= b.width * 0.65f) {
+            val sw = r.width() / cover; val sh = r.height() / cover
+            val sx = (b.width - sw) / 2f; val sy = (b.height - sh) / 2f
+            c.clipPath(android.graphics.Path().apply { addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW) })
+            c.drawBitmap(b, android.graphics.Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt()), r, paint)
+            if (pressed) c.drawColor(Kit.alpha(k.pal.text, 0.12f))
+        } else {
+            val pad = 1.6f * u
+            val w = r.width() - pad * 2f
+            val h = minOf(b.height * w / b.width, r.height() - pad * 2f)
+            val dst = RectF(r.left + pad, r.centerY() - h / 2f, r.right - pad, r.centerY() + h / 2f)
+            val inner = 2.6f * u
+            c.clipPath(android.graphics.Path().apply { addRoundRect(dst, inner, inner, android.graphics.Path.Direction.CW) })
+            c.drawBitmap(b, null, dst, paint)
+        }
         c.restoreToCount(save)
     }
 
