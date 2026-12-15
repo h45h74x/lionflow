@@ -144,12 +144,13 @@ class CarPreviewTest {
             HomeModel.Line(R.drawable.ic_car_climate, if (nb) "3°C ute" else "3°C outside", Tone.TEXT),
         )
         return HomeModel(
-            // The time before the name, as on the real screen (Settings → Home screens → Android Auto → Clock).
-            if (nb) "08:42 · E-5008" else "8:42 AM · E-5008", if (nb) "Bilen rapporterte 4 min siden" else "Car reported 4 min ago", Tone.MUTED,
+            "E-5008", if (nb) "Bilen rapporterte 4 min siden" else "Car reported 4 min ago", Tone.MUTED,
             if (loading) null else HomeModel.Gauge(if (charging) 64.0 else 79.0, "312 km", lines),
             if (nb) "Henter bilens status…" else "Getting the car's status…", all.take(tiles),
             speed = if (speed) HomeModel.Speed(if (loading) null else 87, "km/h", 130f) else null,
             photo = if (photo) samplePhoto else null,
+            // The time, as on the real screen (Settings → Home screens → Android Auto → Clock): on the photo, above the speed or before the name.
+            clock = if (nb) "08:42" else "8:42 AM",
         )
     }
 
