@@ -225,6 +225,23 @@ object OsmChargers {
         return parse(raw(q), amenity)
     }
 
+    /** Places of one kind inside a box of the map (south, west, north, east), for the part of the map on show. */
+    suspend fun inBox(south: Double, west: Double, north: Double, east: Double, limit: Int = 500, amenity: String = "charging_station"): List<Charger> {
+        // In France the national charger list (IRVE) is asked first, as in [near].
+        if (amenity == "charging_station" && IrveChargers.covers((south + north) / 2, (west + east) / 2)) {
+            try {
+                val list = IrveChargers.inBox(south, west, north, east, limit)
+                if (list.isNotEmpty()) return list
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
+        val b = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", south, west, north, east)
+        val q = "[out:json][timeout:25];(" +
+            "node[\"amenity\"=\"$amenity\"]($b);" +
+            "way[\"amenity\"=\"$amenity\"]($b);" +
+            ");out center $limit;"
+        return parse(raw(q), amenity)
+    }
+
     /**
      * Asks a server whether it has room right now: seconds to wait (0 = free), or null when it doesn't answer at all.
      * Takes at most 3 s, so a dead or busy server is known before any real search is started.
@@ -298,7 +315,8 @@ object OsmChargers {
             for (k in t.keys()) {
                 if (k.endsWith(":output") || k == "maxpower" || k == "charging_station:output") {
                     val v = t.optString(k).lowercase()
-                    val num = Regex("([0-9]+(?:[.,][0-9]+)?)").find(v)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: continue
+                    // A value can list several outputs ("22 kW;50 kW"): the biggest counts, not the first.
+                    val num = Regex("([0-9]+(?:[.,][0-9]+)?)").findAll(v).mapNotNull { it.groupValues[1].replace(',', '.').toDoubleOrNull() }.maxOrNull() ?: continue
                     val kw = when {
                         v.contains("mw") -> num * 1000
                         v.contains("kw") -> num
@@ -334,12 +352,20 @@ object IrveChargers {
     fun covers(lat: Double, lon: Double): Boolean =
         (lat in 42.33..51.09 && lon in -4.8..8.23) || (lat in 41.33..43.03 && lon in 8.53..9.57)
 
-    suspend fun near(lat: Double, lon: Double, radiusM: Int, limit: Int): List<Charger> = withContext(kotlinx.coroutines.Dispatchers.IO) {
+    suspend fun near(lat: Double, lon: Double, radiusM: Int, limit: Int): List<Charger> {
         val dLat = radiusM / 111_320.0
         val dLon = radiusM / (111_320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.2))
+        return parse(rows(lat - dLat, lon - dLon, lat + dLat, lon + dLon), lat, lon, radiusM, limit)
+    }
+
+    /** The stations inside a box of the map (south, west, north, east), nearest to its middle first. */
+    suspend fun inBox(south: Double, west: Double, north: Double, east: Double, limit: Int): List<Charger> =
+        parse(rows(south, west, north, east), (south + north) / 2, (west + east) / 2, Int.MAX_VALUE, limit)
+
+    private suspend fun rows(south: Double, west: Double, north: Double, east: Double): JSONArray = withContext(kotlinx.coroutines.Dispatchers.IO) {
         fun f(v: Double) = String.format(Locale.US, "%.5f", v)
-        val where = "consolidated_latitude >= ${f(lat - dLat)} and consolidated_latitude <= ${f(lat + dLat)} and " +
-            "consolidated_longitude >= ${f(lon - dLon)} and consolidated_longitude <= ${f(lon + dLon)}"
+        val where = "consolidated_latitude >= ${f(south)} and consolidated_latitude <= ${f(north)} and " +
+            "consolidated_longitude >= ${f(west)} and consolidated_longitude <= ${f(east)}"
         val url = URL.toHttpUrl().newBuilder()
             .addQueryParameter("select", "id_station_itinerance,nom_station,nom_enseigne,nom_operateur,adresse_station,consolidated_latitude,consolidated_longitude,puissance_nominale,nbre_pdc")
             .addQueryParameter("where", where)
@@ -351,7 +377,7 @@ object IrveChargers {
             if (!resp.isSuccessful) throw java.io.IOException("IRVE ${resp.code}")
             resp.body?.string().orEmpty()
         }
-        parse(JSONArray(text), lat, lon, radiusM, limit)
+        JSONArray(text)
     }
 
     fun parse(rows: JSONArray, lat: Double, lon: Double, radiusM: Int, limit: Int): List<Charger> {

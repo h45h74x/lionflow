@@ -113,6 +113,8 @@ private struct CarMap: UIViewRepresentable {
     var pins: [PlanPinData] = []
     var fit = UIEdgeInsets(top: 110, left: 40, bottom: 40, right: 40)
     var onSelectPlan: (String?) -> Void = { _ in }
+    /** The map stopped moving, zoomed in enough: the part on show (south, west, north, east), to load its chargers. */
+    var onRegion: (Double, Double, Double, Double) -> Void = { _, _, _, _ in }
     let onSelect: (Charger?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -283,6 +285,13 @@ private struct CarMap: UIViewRepresentable {
             for case let pin as CarPin in mapView.annotations {
                 (mapView.view(for: pin) as? CarTopView)?.point(pin.heading, mapHeading: mapView.camera.heading)
             }
+            // Chargers follow the map: wherever it is moved to (zoomed in about as far as zoom 10 on Android), its chargers are loaded.
+            let r = mapView.region
+            let width = Double(mapView.bounds.width)
+            if parent.route == nil, width > 0, r.span.longitudeDelta > 0, r.span.longitudeDelta <= 360 * width / (512 * 1024) {
+                parent.onRegion(r.center.latitude - r.span.latitudeDelta / 2, r.center.longitude - r.span.longitudeDelta / 2,
+                                r.center.latitude + r.span.latitudeDelta / 2, r.center.longitude + r.span.longitudeDelta / 2)
+            }
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
@@ -439,7 +448,8 @@ private struct MapScreen: View {
         return ZStack(alignment: .topLeading) {
             CarMap(car: car, carHeading: st?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus,
                    covered: p.open ? (showSheet ? sheetH : 0) : cardHeight + 20,
-                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil }) { selected = $0 }
+                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil },
+                   onRegion: { model.loadChargersInView($0, $1, $2, $3) }) { selected = $0 }
                 .ignoresSafeArea(edges: .top)
             if !p.open {
                 browse(st)

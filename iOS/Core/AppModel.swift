@@ -82,6 +82,7 @@ final class AppServices {
     var statusChanged: (VehicleStatus?) -> Void = { _ in }
     var weather: (Double, Double) async throws -> Weather = { lat, lon in try await WeatherApi.forecast(lat, lon) }
     var chargersNear: (Double, Double) async throws -> [Charger] = { lat, lon in try await OsmChargers.near(lat, lon) }
+    var chargersInBox: (Double, Double, Double, Double) async throws -> [Charger] = { s, w, n, e in try await OsmChargers.inBox(s, w, n, e) }
     var address: (Double, Double) async -> String? = { lat, lon in try? await Geocoder.reverse(lat, lon) }
 
     /// `knownInstall`: the app's settings file was already there when it started. Then this is never treated as a
@@ -1613,6 +1614,37 @@ final class AppModel: ObservableObject {
     }
 
     private var chargerRetries = 0
+    private var viewTask: Task<Void, Never>?
+    /** The last part of the map whose chargers were loaded (south, west, north, east). */
+    private var lastBox: [Double]?
+
+    /// Chargers in the part of the map on show, added to those already known, so moving the map to another town
+    /// shows its chargers too, not only those near the car. Called when the map stops moving. Same as the Android app.
+    func loadChargersInView(_ south: Double, _ west: Double, _ north: Double, _ east: Double) {
+        if settings.value.chargerSource != "osm" { return }
+        if let b = lastBox, south >= b[0], west >= b[1], north <= b[2], east <= b[3] { return }
+        viewTask?.cancel()
+        let inBox = services.chargersInBox
+        viewTask = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)   // the map may still be moving
+            if Task.isCancelled { return }
+            let dLat = (north - south) * 0.2
+            let dLon = (east - west) * 0.2
+            let box = [south - dLat, west - dLon, north + dLat, east + dLon]
+            do {
+                let list = try await inBox(box[0], box[1], box[2], box[3])
+                if Task.isCancelled { return }
+                self.lastBox = box
+                var seen = Set<String>()
+                self.ui.chargers = Array((list + self.ui.chargers).filter { seen.insert($0.id).inserted }.prefix(2000))
+                self.ui.chargerError = nil
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                self.remote.addLog("chargers in view failed: \(Http.describe(error))")
+                self.ui.chargerError = error is BusyException ? "Charger servers are busy — try again in a minute" : "Couldn't load chargers"
+            }
+        }
+    }
 
     func loadChargers(_ lat: Double? = nil, _ lon: Double? = nil) {
         let src = settings.value.chargerSource
@@ -1635,6 +1667,7 @@ final class AppModel: ObservableObject {
                 let list = try await near(la, lo)
                 if !list.isEmpty { self.saveChargers(src, la, lo, list) }
                 self.chargerRetries = 0
+                self.lastBox = nil   // the list below replaces the chargers of the map: the view must be loaded again
                 self.ui.chargers = list
                 self.ui.chargerError = list.isEmpty ? "No chargers found nearby" : nil
             } catch {

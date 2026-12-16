@@ -154,6 +154,13 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             m.uiSettings.isLogoEnabled = false
             if (first) {
                 m.addOnCameraMoveListener { bearing = m.cameraPosition.bearing.toFloat() }
+                // Chargers follow the map: wherever it is moved to (zoomed in enough), its chargers are loaded.
+                m.addOnCameraIdleListener {
+                    if (m.cameraPosition.zoom >= 10.0) {
+                        val b = m.projection.visibleRegion.latLngBounds
+                        vm.loadChargersInView(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast)
+                    }
+                }
                 m.addOnMapClickListener { pt ->
                     val at: PointF = m.projection.toScreenLocation(pt)
                     val planHit = try { m.queryRenderedFeatures(at, "lf-plan-stops", "lf-plan-chargers").firstOrNull()?.getStringProperty("id") } catch (_: Exception) { null }

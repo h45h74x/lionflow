@@ -132,15 +132,26 @@ enum IrveChargers {
     static func near(_ lat: Double, _ lon: Double, radiusM: Int, limit: Int) async throws -> [Charger] {
         let dLat = Double(radiusM) / 111_320.0
         let dLon = Double(radiusM) / (111_320.0 * max(cos(lat * .pi / 180), 0.2))
+        let found = try await rows(lat - dLat, lon - dLon, lat + dLat, lon + dLon)
+        return parse(found, lat, lon, radiusM: radiusM, limit: limit)
+    }
+
+    /** The stations inside a box of the map (south, west, north, east), nearest to its middle first. */
+    static func inBox(_ south: Double, _ west: Double, _ north: Double, _ east: Double, limit: Int) async throws -> [Charger] {
+        let found = try await rows(south, west, north, east)
+        return parse(found, (south + north) / 2, (west + east) / 2, radiusM: Int.max, limit: limit)
+    }
+
+    private static func rows(_ south: Double, _ west: Double, _ north: Double, _ east: Double) async throws -> JSONArray {
         func f(_ v: Double) -> String { String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), v) }
-        let whereText = "consolidated_latitude >= \(f(lat - dLat)) and consolidated_latitude <= \(f(lat + dLat)) and " +
-            "consolidated_longitude >= \(f(lon - dLon)) and consolidated_longitude <= \(f(lon + dLon))"
+        let whereText = "consolidated_latitude >= \(f(south)) and consolidated_latitude <= \(f(north)) and " +
+            "consolidated_longitude >= \(f(west)) and consolidated_longitude <= \(f(east))"
         let select = "id_station_itinerance,nom_station,nom_enseigne,nom_operateur,adresse_station,consolidated_latitude,consolidated_longitude,puissance_nominale,nbre_pdc"
         func q(_ s: String) -> String { urlEncode(s).replacingOccurrences(of: "+", with: "%20") }
         var req = try Http.request(url + "?select=" + q(select) + "&where=" + q(whereText) + "&limit=4000", headers: [("User-Agent", Http.contactAgent)])
         req.timeoutInterval = 12
-        let rows = try JSONArray(try await Http.text(req))
-        return parse(rows, lat, lon, radiusM: radiusM, limit: limit)
+        let text = try await Http.text(req)
+        return try JSONArray(text)
     }
 
     static func parse(_ rows: JSONArray, _ lat: Double, _ lon: Double, radiusM: Int, limit: Int) -> [Charger] {
@@ -231,6 +242,27 @@ enum OsmChargers {
         throw BusyException()
     }
 
+    /// Chargers inside a box of the map (south, west, north, east), for the part of the map on show. In France the
+    /// national list (IRVE) is asked first, as in `near`. Same as the Android app.
+    static func inBox(_ south: Double, _ west: Double, _ north: Double, _ east: Double, limit: Int = 500) async throws -> [Charger] {
+        if IrveChargers.covers((south + north) / 2, (west + east) / 2) {
+            do {
+                let list = try await IrveChargers.inBox(south, west, north, east, limit: limit)
+                if !list.isEmpty { return list }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
+        }
+        func f(_ v: Double) -> String { String(format: "%.5f", locale: Locale(identifier: "en_US_POSIX"), v) }
+        let b = "\(f(south)),\(f(west)),\(f(north)),\(f(east))"
+        let q = "[out:json][timeout:25];(" +
+            "node[\"amenity\"=\"charging_station\"](\(b));" +
+            "way[\"amenity\"=\"charging_station\"](\(b));" +
+            ");out center \(limit);"
+        let j = try await raw(q)
+        return parse(j, "charging_station")
+    }
+
     /** Any Overpass query, answered by the first server that isn't busy. */
     static func raw(_ q: String) async throws -> JSONObject {
         var last: Error? = nil
@@ -254,6 +286,13 @@ enum OsmChargers {
     }
 
     private static let number = try! NSRegularExpression(pattern: "([0-9]+(?:[.,][0-9]+)?)")
+
+    /** The biggest number in a text ("22 kW;50 kW" lists several outputs: the biggest counts), or nil. */
+    static func maxNumber(_ v: String) -> Double? {
+        let ns = v as NSString
+        return number.matches(in: v, options: [], range: NSRange(location: 0, length: ns.length))
+            .compactMap { Double(ns.substring(with: $0.range(at: 1)).replacingOccurrences(of: ",", with: ".")) }.max()
+    }
 
     /** The first number in a text ("50 kW", "22,5"), or nil. */
     static func firstNumber(_ v: String) -> Double? {
@@ -289,7 +328,7 @@ enum OsmChargers {
             var maxKw = 0.0
             for k in t.keys() where k.hasSuffix(":output") || k == "maxpower" || k == "charging_station:output" {
                 let v = t.optString(k).lowercased()
-                guard let num = firstNumber(v) else { continue }
+                guard let num = maxNumber(v) else { continue }
                 var kw = num
                 if v.contains("mw") { kw = num * 1000 }
                 else if v.contains("kw") { kw = num }

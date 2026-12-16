@@ -367,6 +367,9 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(c[1].lat, 63.44)
         XCTAssertEqual(OsmChargers.parse(j, "fuel")[3].name, "Fuel station")
         XCTAssertEqual(Charger.fromJson(c[0].toJson()), c[0])
+        // A value can list several outputs: the biggest counts.
+        XCTAssertEqual(OsmChargers.maxNumber("22 kw;50 kw"), 50)
+        XCTAssertNil(OsmChargers.maxNumber("yes"))
     }
 
     func testAddressesAreShortened() throws {

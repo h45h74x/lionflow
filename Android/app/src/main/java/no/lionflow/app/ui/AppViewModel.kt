@@ -1314,6 +1314,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var chargerRetries = 0
+    private var viewJob: kotlinx.coroutines.Job? = null
+    /** The last part of the map whose chargers were loaded (south, west, north, east). */
+    private var lastBox: DoubleArray? = null
+
+    /**
+     * Chargers in the part of the map on show, added to those already known — so panning to Lyon or Bordeaux shows
+     * their chargers too, not only those within 12 km of the car. Called when the map stops moving.
+     */
+    fun loadChargersInView(south: Double, west: Double, north: Double, east: Double) {
+        if (settings.value.chargerSource != "osm") return
+        lastBox?.let { b -> if (south >= b[0] && west >= b[1] && north <= b[2] && east <= b[3]) return }
+        viewJob?.cancel()
+        viewJob = viewModelScope.launch {
+            delay(700) // the map may still be moving
+            val dLat = (north - south) * 0.2
+            val dLon = (east - west) * 0.2
+            val box = doubleArrayOf(south - dLat, west - dLon, north + dLat, east + dLon)
+            try {
+                val list = no.lionflow.app.api.OsmChargers.inBox(box[0], box[1], box[2], box[3])
+                lastBox = box
+                _ui.update { u -> u.copy(chargers = (list + u.chargers).distinctBy { it.id }.take(2000), chargerError = null) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                remote.addLog("chargers in view failed: ${no.lionflow.app.api.Http.describe(e)}")
+                _ui.update { it.copy(chargerError = if (e is no.lionflow.app.api.OsmChargers.BusyException) "Charger servers are busy — try again in a minute" else "Couldn't load chargers") }
+            }
+        }
+    }
 
     fun loadChargers(lat: Double? = null, lon: Double? = null) {
         val src = settings.value.chargerSource
@@ -1336,6 +1365,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val list = if (src == "nobil") NobilApi.near(key, la, lo) else no.lionflow.app.api.OsmChargers.near(la, lo)
                 if (list.isNotEmpty()) saveChargers(src, la, lo, list)
                 chargerRetries = 0
+                lastBox = null // the list below replaces the chargers of the map: the view must be loaded again
                 _ui.update { it.copy(chargers = list, chargerError = if (list.isEmpty()) "No chargers found nearby" else null) }
             } catch (e: CancellationException) {
                 throw e
