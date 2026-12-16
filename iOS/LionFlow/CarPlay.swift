@@ -2,12 +2,13 @@ import CarPlay
 import Combine
 import UIKit
 
-/// LionFlow in CarPlay, built like LionFlow's start screen in Android Auto as far as CarPlay's templates allow (CarPlay
-/// apps can only use Apple's templates: no drawing of their own, and CarPlay shows the time itself). The start
-/// screen has the car's photo with its name, battery and range at the top, the same lines as in Android Auto
-/// (your own range, charging, doors, outside, pre-heating, odometer, service), then the same tiles: Chargers,
-/// Previous trips, Car Info, and a button for each garage door. Pre-heating can be started and stopped, and the car
-/// locked.
+/// LionFlow in CarPlay, built like LionFlow's start screen in Android Auto as far as CarPlay allows (CarPlay apps can
+/// only use Apple's templates and can't draw a screen of their own; CarPlay shows the time itself). The start screen
+/// is a grid of tiles whose pictures LionFlow draws itself, in the look of Android Auto's squircles: the battery in
+/// large bold type with its bar (tap: the car's lines, as under the gauge in Android Auto), the car's photo (tap: Car
+/// Info), Chargers, Previous trips, a button for each garage door (with its number when there are two), pre-heating,
+/// and Lock while the car is unlocked. The car's photo, battery and range also come as a widget for CarPlay's
+/// dashboard (Widget/DriveWidget.swift).
 ///
 /// Apple has granted LionFlow the CarPlay EV charging and driving task entitlements (in project.yml, and on the app's
 /// identifier with Apple, so the provisioning profile carries them).
@@ -15,7 +16,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var controller: CPInterfaceController?
     private var watch: AnyCancellable?
     private var ticker: Timer?
-    private let home = CPListTemplate(title: "LionFlow", sections: [])
+    private let grid = CPGridTemplate(title: "LionFlow", gridButtons: [])
+    /// What the grid's tiles show, so they are only drawn again when something on them changed.
+    private var gridKey = ""
+    /// The car's lines, behind the battery tile.
+    private let home = CPListTemplate(title: tr("Car"), sections: [])
     private let chargerList = CPListTemplate(title: tr("Chargers"), sections: [])
     private let tripList = CPListTemplate(title: tr("Previous trips"), sections: [])
     /// The car's photo, as read last, with the file it came from, so the same photo is not read again.
@@ -26,7 +31,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         Task { @MainActor in
             let model = AppHolder.shared.model
             self.fill(model)
-            interfaceController.setRootTemplate(self.home, animated: false, completion: nil)
+            interfaceController.setRootTemplate(self.grid, animated: false, completion: nil)
             // The screens follow the car, at most every few seconds.
             self.watch = model.$ui
                 .throttle(for: .seconds(3), scheduler: RunLoop.main, latest: true)
@@ -129,7 +134,76 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
         fillChargers(ui, s)
         fillTrips(ui, s)
+        fillGrid(model)
     }
+
+    // MARK: The grid of tiles
+
+    /// The start screen's tiles, as in Android Auto: at most 8 (CarPlay's limit for a grid).
+    @MainActor private func fillGrid(_ model: AppModel) {
+        let ui = model.ui
+        let s = model.prefs
+        let st = ui.status
+        let fuelOnly = st?.energyType == "Fuel"
+        let pct: Double? = st.flatMap { fuelOnly ? ($0.fuelPct ?? $0.batteryPct) : $0.batteryPct }
+        let range = st.map { "≈ " + fmtDistance(fuelOnly ? ($0.fuelRangeKm ?? $0.rangeKm) : $0.rangeKm, s) } ?? tr("Loading…")
+        let doors = GarageDoor.configuredDoors
+        let canHeat = model.remoteReady && st.map { Caps.climate($0) } == true
+        let heating = st?.preconditioningOn == true
+        let canLock = model.remoteReady && st?.locked == false && model.supports("/Doors")
+        let charging = st?.isCharging == true
+
+        let key = [pct.map { "\(Int($0.rounded()))" } ?? "-", range, s.carName, ui.photoPath ?? "", fuelOnly ? "f" : "e", charging ? "c" : "",
+                   doors.map { $0.title }.joined(separator: "|"), canHeat ? (heating ? "H" : "h") : "", canLock ? "L" : "", fuelOnly ? "" : "ch"].joined(separator: "#")
+        if key == gridKey { return }
+        gridKey = key
+
+        var buttons: [CPGridButton] = []
+        // The battery (or the tank) in large bold type with its bar; under it the range.
+        buttons.append(CPGridButton(titleVariants: [range], image: Tile.battery(pct, fuel: fuelOnly, charging: charging)) { [weak self] _ in
+            Task { @MainActor in self?.push(self?.home) }
+        })
+        // The car's photo; under it the car's name. Tapping it opens Car Info, as in Android Auto.
+        buttons.append(CPGridButton(titleVariants: [s.carName, tr("Car Info")], image: Tile.photo(carPhoto(ui))) { [weak self] _ in
+            Task { @MainActor in self?.openInfo(model) }
+        })
+        buttons.append(CPGridButton(titleVariants: [tr(fuelOnly ? "Fuel stations" : "Chargers")], image: Tile.icon(fuelOnly ? "fuelpump.fill" : "bolt.car.fill", fallback: "bolt.fill")) { [weak self] _ in
+            Task { @MainActor in self?.push(self?.chargerList) }
+        })
+        buttons.append(CPGridButton(titleVariants: [tr("Previous trips")], image: Tile.icon("clock.arrow.circlepath", fallback: "clock.fill")) { [weak self] _ in
+            Task { @MainActor in self?.push(self?.tripList) }
+        })
+        // A button for each garage door; with two, each with its number, as in Android Auto.
+        for door in doors {
+            let image = doors.count > 1 ? Tile.garage(door.number) : Tile.icon(garageIcon, fallback: "house.fill")
+            buttons.append(CPGridButton(titleVariants: [door.title], image: image) { [weak self] _ in
+                Task { @MainActor in self?.askDoor(door, model) }
+            })
+        }
+        if canHeat {
+            buttons.append(CPGridButton(titleVariants: [tr(heating ? "Stop pre-heating" : "Start pre-heating"), tr("Pre-heating")],
+                                        image: Tile.icon("fanblades.fill", fallback: "thermometer", lit: heating)) { _ in
+                Task { @MainActor in model.preconditioning(!heating) }
+            })
+        }
+        if canLock {
+            buttons.append(CPGridButton(titleVariants: [tr("Lock")], image: Tile.icon("lock.fill", fallback: "lock.fill")) { _ in
+                Task { @MainActor in model.lockCar(true) }
+            })
+        }
+        grid.updateGridButtons(Array(buttons.prefix(8)))
+    }
+
+    /// The car's photo from the phone app, whole (for the photo tile).
+    @MainActor private func carPhoto(_ ui: UiState) -> UIImage? {
+        guard let stamped = ui.photoPath else { return nil }
+        if let p = fullPhoto, p.path == stamped { return p.image }
+        let image = UIImage(contentsOfFile: stamped.components(separatedBy: "?")[0])
+        fullPhoto = (stamped, image)
+        return image
+    }
+
+    private var fullPhoto: (path: String, image: UIImage?)?
 
     /// The lines under the battery in Android Auto: the range from your own driving, charging (and when it is full)
     /// or whether the car is plugged in, the doors, the tank of a plug-in hybrid, outside, pre-heating, the odometer
@@ -284,5 +358,118 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// An SF Symbol, or the older one where this iOS doesn't have it (CarPlay runs from iOS 15).
     private func symbol(_ name: String, fallback: String) -> UIImage? {
         UIImage(systemName: name) ?? UIImage(systemName: fallback)
+    }
+}
+
+/// The grid's tile pictures, drawn as Android Auto's tiles: rounded squares (squircles) with a dark frosted fill and
+/// a thin light edge, the icon in white; the battery in large bold type with its bar; the car's photo filling its
+/// tile.
+private enum Tile {
+    static let side: CGFloat = 120
+
+    private static func draw(_ body: (CGContext, CGRect) -> Void) -> UIImage {
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: rect.size, format: format).image { ctx in
+            let shape = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: side * 0.28)
+            ctx.cgContext.saveGState()
+            shape.addClip()
+            // The frosted fill: dark, a little lighter at the top.
+            let colors = [UIColor(white: 0.2, alpha: 1).cgColor, UIColor(white: 0.09, alpha: 1).cgColor] as CFArray
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: side), options: [])
+            }
+            body(ctx.cgContext, rect)
+            ctx.cgContext.restoreGState()
+            UIColor(white: 1, alpha: 0.16).setStroke()
+            shape.lineWidth = 1.5
+            shape.stroke()
+        }
+        return image.withRenderingMode(.alwaysOriginal)
+    }
+
+    /// The battery's colour by its level, as in Android Auto: red under 10 %, orange under 20 %, else LionFlow's green.
+    static func levelColor(_ pct: Double?) -> UIColor {
+        guard let p = pct else { return UIColor(white: 0.5, alpha: 1) }
+        if p < 10 { return UIColor(red: 1, green: 0.35, blue: 0.32, alpha: 1) }
+        if p < 20 { return UIColor(red: 1, green: 0.71, blue: 0.28, alpha: 1) }
+        return UIColor(red: 0.78, green: 0.95, blue: 0.42, alpha: 1)
+    }
+
+    /// The level in large bold type ("82" with a smaller "%" in the level's colour), the bar under it, and a bolt
+    /// (or a pump) above.
+    static func battery(_ pct: Double?, fuel: Bool, charging: Bool) -> UIImage {
+        draw { _, rect in
+            let color = levelColor(pct)
+            let num = pct.map { "\(Int(min(max($0, 0), 100).rounded()))" } ?? "–"
+            let big = UIFont.systemFont(ofSize: num.count > 2 ? 40 : 48, weight: .bold)
+            let small = UIFont.systemFont(ofSize: 22, weight: .bold)
+            let text = NSMutableAttributedString(string: num, attributes: [.font: big, .foregroundColor: UIColor.white])
+            if pct != nil { text.append(NSAttributedString(string: "%", attributes: [.font: small, .foregroundColor: color])) }
+            let size = text.size()
+            text.draw(at: CGPoint(x: (rect.width - size.width) / 2, y: rect.height * 0.5 - size.height * 0.62))
+            // The bar.
+            let barW = rect.width * 0.62, barH: CGFloat = 7
+            let bar = CGRect(x: (rect.width - barW) / 2, y: rect.height * 0.72, width: barW, height: barH)
+            UIColor(white: 1, alpha: 0.22).setFill()
+            UIBezierPath(roundedRect: bar, cornerRadius: barH / 2).fill()
+            let f = CGFloat(min(max((pct ?? 0) / 100, 0), 1))
+            if f > 0.01 {
+                color.setFill()
+                UIBezierPath(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: max(barH, barW * f), height: barH), cornerRadius: barH / 2).fill()
+            }
+            // A bolt while it charges (or a pump for a car that only burns fuel), at the top.
+            let mark = fuel ? "fuelpump.fill" : charging ? "bolt.fill" : nil
+            if let mark = mark, let icon = UIImage(systemName: mark, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold))?
+                .withTintColor(color, renderingMode: .alwaysOriginal) {
+                icon.draw(at: CGPoint(x: (rect.width - icon.size.width) / 2, y: rect.height * 0.12))
+            }
+        }
+    }
+
+    /// The car's photo filling the tile (a car symbol on the dark fill without one).
+    static func photo(_ photo: UIImage?) -> UIImage {
+        guard let photo = photo else { return icon("car.fill", fallback: "car.fill") }
+        return draw { _, rect in
+            let scale = max(rect.width / photo.size.width, rect.height / photo.size.height)
+            let w = photo.size.width * scale, h = photo.size.height * scale
+            photo.draw(in: CGRect(x: (rect.width - w) / 2, y: (rect.height - h) / 2, width: w, height: h))
+        }
+    }
+
+    /// An SF Symbol in white (in LionFlow's green when `lit`, e.g. while pre-heating), in the middle of the tile.
+    static func icon(_ name: String, fallback: String, lit: Bool = false) -> UIImage {
+        draw { _, rect in
+            let config = UIImage.SymbolConfiguration(pointSize: 46, weight: .semibold)
+            let color = lit ? levelColor(100) : UIColor.white
+            guard let icon = (UIImage(systemName: name, withConfiguration: config) ?? UIImage(systemName: fallback, withConfiguration: config))?
+                .withTintColor(color, renderingMode: .alwaysOriginal) else { return }
+            icon.draw(at: CGPoint(x: (rect.width - icon.size.width) / 2, y: (rect.height - icon.size.height) / 2))
+        }
+    }
+
+    /// A garage (house shape) with the door's number inside, as Android Auto's button for each door.
+    static func garage(_ number: Int) -> UIImage {
+        draw { _, rect in
+            let u = rect.width / 24 * 0.62
+            let ox = (rect.width - 24 * u) / 2, oy = (rect.height - 24 * u) / 2
+            let roof = UIBezierPath()
+            roof.move(to: CGPoint(x: ox + 3 * u, y: oy + 21 * u))
+            roof.addLine(to: CGPoint(x: ox + 3 * u, y: oy + 10 * u))
+            roof.addLine(to: CGPoint(x: ox + 12 * u, y: oy + 3.5 * u))
+            roof.addLine(to: CGPoint(x: ox + 21 * u, y: oy + 10 * u))
+            roof.addLine(to: CGPoint(x: ox + 21 * u, y: oy + 21 * u))
+            roof.lineWidth = 2 * u
+            roof.lineJoinStyle = .round
+            roof.lineCapStyle = .round
+            UIColor.white.setStroke()
+            roof.stroke()
+            let font = UIFont.systemFont(ofSize: 11 * u, weight: .bold)
+            let text = NSAttributedString(string: "\(number)", attributes: [.font: font, .foregroundColor: UIColor.white])
+            let size = text.size()
+            text.draw(at: CGPoint(x: ox + 12 * u - size.width / 2, y: oy + 19.5 * u - size.height * 0.8))
+        }
     }
 }

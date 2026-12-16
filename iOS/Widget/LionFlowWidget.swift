@@ -8,6 +8,7 @@ import WidgetKit
 struct LionFlowWidgets: WidgetBundle {
     var body: some Widget {
         CarWidget()
+        DriveWidget()
         if #available(iOS 16.1, *) { LiveChargeWidget() }
     }
 }
