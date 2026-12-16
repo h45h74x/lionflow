@@ -19,7 +19,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         Task { @MainActor in
             let model = AppHolder.shared.model
             self.carList.tabImage = UIImage(systemName: "car.fill")
-            self.chargerList.tabImage = UIImage(systemName: "bolt.car.fill")
+            self.chargerList.tabImage = UIImage(systemName: "bolt.fill")
             self.tripList.tabImage = UIImage(systemName: "clock.fill")
             let tabs = CPTabBarTemplate(templates: [self.carList, self.chargerList, self.tripList])
             self.fill(model)
@@ -63,7 +63,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         if model.remoteReady, let st = st {
             if Caps.climate(st) {
                 let on = st.preconditioningOn
-                let item = CPListItem(text: tr(on ? "Stop pre-heating" : "Start pre-heating"), detailText: nil, image: UIImage(systemName: "fan.fill"))
+                let item = CPListItem(text: tr(on ? "Stop pre-heating" : "Start pre-heating"), detailText: nil, image: UIImage(systemName: "thermometer"))
                 item.handler = { _, done in Task { @MainActor in model.preconditioning(!on); done() } }
                 actions.append(item)
             }
