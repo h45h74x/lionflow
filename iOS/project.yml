@@ -88,6 +88,9 @@ targets:
       path: LionFlow/LionFlow.entitlements
       properties:
         com.apple.security.application-groups: [$(LF_APP_GROUP)]
+        # CarPlay (granted by Apple): the chargers list (EV charging) and the car's state and controls (driving task).
+        com.apple.developer.carplay-charging: true
+        com.apple.developer.carplay-driving-task: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LF_BUNDLE_ID)

@@ -5,8 +5,8 @@ import UIKit
 /// LionFlow in CarPlay: the car's battery, range and state, the nearest chargers and the last trips, as CarPlay's own
 /// lists (CarPlay apps can only use Apple's templates). Pre-heating can be started and stopped, and the car locked.
 ///
-/// CarPlay shows the app only when Apple has granted it a CarPlay entitlement (EV charging), and the entitlement is in
-/// LionFlow.entitlements and the provisioning profile. Until then this scene is simply never used.
+/// Apple has granted LionFlow the CarPlay EV charging and driving task entitlements (in project.yml, and on the app's
+/// identifier with Apple, so the provisioning profile carries them).
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var controller: CPInterfaceController?
     private var watch: AnyCancellable?
