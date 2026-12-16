@@ -239,7 +239,10 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         if ("odometer" !in hidden) st.odometerKm?.let { lines += HomeModel.Line(R.drawable.ic_car_gauge, fmtDistance(it, s), Tone.TEXT) }
         lines.id = "service"
         if ("service" !in hidden) st.kmToService?.let { lines += HomeModel.Line(R.drawable.ic_car_history, tr("Next service") + " · " + fmtDistance(it, s), Tone.TEXT) }
-        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second }, fuel = fuelOnly)
+        // The range from the owner's own driving, the same figure as on the phone's Home tab.
+        val real = no.lionflow.app.model.RealRange.estimate(CarHub.trips.value.orEmpty(), pct, st.energyType, no.lionflow.app.model.ChargePower.usableKwh(st))
+            ?.let { "≈ " + fmtDistance(it.km, s) + " · " + tr("Your driving") }
+        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second }, fuel = fuelOnly, real = real)
     }
 }
 

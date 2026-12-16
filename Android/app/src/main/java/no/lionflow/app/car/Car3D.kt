@@ -28,6 +28,7 @@ internal object Car3D {
     private var snapper: MapSnapshotter? = null
     private var snapperFor: String? = null
     @Volatile private var busy = false
+    @Volatile private var busySince = 0L
 
     /** The zoom where [reachM] metres from the car reach half of a picture [h] pixels high. */
     fun zoomFor(lat: Double, h: Int, reachM: Double): Double {
@@ -58,9 +59,12 @@ internal object Car3D {
      * Asks for a 3D picture [w] × [h] with the car at [lat], [lon] low in the middle, looking towards [bearing].
      * [done] gets it on the main thread, or null when it failed. While one is being made, further asks are left out.
      */
-    fun request(ctx: Context, w: Int, h: Int, lat: Double, lon: Double, bearing: Float, zoom: Double, dark: Boolean, satellite: Boolean, done: (TripModel.Scene?) -> Unit) {
-        if (busy || w < 64 || h < 64) return
+    fun request(ctx: Context, w: Int, h: Int, lat: Double, lon: Double, bearing: Float, zoom: Double, dark: Boolean, satellite: Boolean, done: (TripModel.Scene?, String?) -> Unit) {
+        // One that never answered doesn't hold the next ones up for ever.
+        if (busy && android.os.SystemClock.elapsedRealtime() - busySince < 20_000L) return
+        if (w < 64 || h < 64) return
         busy = true
+        busySince = android.os.SystemClock.elapsedRealtime()
         main.post {
             try {
                 MapLibre.getInstance(ctx.applicationContext)
@@ -78,14 +82,17 @@ internal object Car3D {
                 } else s.setCameraPosition(cam)
                 s.start({ snap ->
                     busy = false
-                    done(TripModel.Scene(snap.bitmap, lat, lon) { la, lo -> snap.pixelForLatLng(LatLng(la, lo)) })
-                }, { _ ->
+                    done(TripModel.Scene(snap.bitmap, lat, lon) { la, lo -> snap.pixelForLatLng(LatLng(la, lo)) }, null)
+                }, { error ->
                     busy = false
-                    done(null)
+                    // A new picture maker next time, in case this one is stuck.
+                    snapper = null; snapperFor = null
+                    done(null, error)
                 })
             } catch (e: Throwable) {
                 busy = false
-                done(null)
+                snapper = null; snapperFor = null
+                done(null, "${e.javaClass.simpleName}: ${e.message}")
             }
         }
     }

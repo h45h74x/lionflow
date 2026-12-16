@@ -74,6 +74,15 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
                 // The phone's GPS and the car's speed: the car's place on the route and the speed follow live.
                 launch { combine(ui.guard.fix, ui.guard.speed, CarHub.live) { _, _, _ -> Unit }.collect { redraw() } }
                 launch { while (true) { delay(1_000L); ui.guard.update() } }
+                // Following the car while it moves: drawn some 20 times a second, so the map glides instead of
+                // jumping once a second with each GPS fix.
+                launch {
+                    while (true) {
+                        delay(50L)
+                        val f = ui.guard.fix.value
+                        if (zoom > 0 && f != null && f.hasSpeed() && f.speed > 1.5f && System.currentTimeMillis() - f.time < 5_000L) redraw()
+                    }
+                }
                 // A saved trip deleted on the phone: nothing left to show here.
                 if (savedId != null) launch { SavedRoutes.changes.drop(1).collect { if (SavedRoutes.all(carContext).none { it.id == savedId }) goBack() } }
                 // The planner's state is watched here; while it works, a mark goes round.
@@ -165,8 +174,9 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
     private var sceneFor: String? = null
     private var sceneHeading = 0f
     private var sceneAsked = 0L
-    /** The map library couldn't make 3D pictures here: the laid-back map is used instead. */
+    /** The map library couldn't make 3D pictures here (three times running): the laid-back map is used instead. */
     private var sceneFailed = false
+    private var sceneFails = 0
 
     /** Asks for a new 3D picture when the car has moved or turned a fair bit since the last one. */
     private fun scene3d(lat: Double, lon: Double, k: Kit, satellite: Boolean): TripModel.Scene? {
@@ -182,9 +192,12 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             sceneAsked = now
             val asked = heading
             val app = carContext.applicationContext
-            Car3D.request(app, w, h, lat, lon, asked, Car3D.zoomFor(lat, h, reach[zoom]) + 0.6, k.pal.dark, satellite) { made ->
-                if (made == null) { if (scene == null) { sceneFailed = true; ui.log("3D map", null) } }
-                else { scene = made; sceneFor = key; sceneHeading = asked }
+            Car3D.request(app, w, h, lat, lon, asked, Car3D.zoomFor(lat, h, reach[zoom]) + 0.6, k.pal.dark, satellite) { made, why ->
+                if (made == null) {
+                    sceneFails++
+                    ui.log("3D map not made (${sceneFails}): ${why ?: "no reason given"}")
+                    if (sceneFails >= 3 && scene == null) sceneFailed = true
+                } else { scene = made; sceneFor = key; sceneHeading = asked; sceneFails = 0 }
                 redraw()
             }
         }
@@ -200,6 +213,21 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         return ((Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0).toFloat()
     }
 
+    /**
+     * Where the car is now: the last GPS fix moved on along its course at its speed for the time since it came (at
+     * most 1.5 s, so a lost signal doesn't run the car off).
+     */
+    private fun predicted(fix: android.location.Location): Pair<Double, Double> {
+        if (!fix.hasSpeed() || !fix.hasBearing() || fix.speed < 1.5f) return fix.latitude to fix.longitude
+        val age = (android.os.SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1e9
+        if (age <= 0.0) return fix.latitude to fix.longitude
+        val d = fix.speed * age.coerceAtMost(1.5)
+        val b = Math.toRadians(fix.bearing.toDouble())
+        val dLat = d * Math.cos(b) / 111_320.0
+        val dLon = d * Math.sin(b) / (111_320.0 * Math.cos(Math.toRadians(fix.latitude)).coerceAtLeast(0.01))
+        return (fix.latitude + dLat) to (fix.longitude + dLon)
+    }
+
     private fun updateHeading(r: SavedRoutes.Saved, at: Int, fix: android.location.Location?) {
         val target = if (fix != null && fix.hasBearing() && fix.speed > 2f) fix.bearing else {
             // Along the route: towards a point some 60 m ahead.
@@ -211,7 +239,7 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         // Turned a part of the way each time, so the map doesn't jump.
         var d = ((target - heading + 540f) % 360f) - 180f
         if (kotlin.math.abs(d) < 2f) d = 0f
-        heading = (heading + d * 0.5f + 360f) % 360f
+        heading = (heading + d * 0.2f + 360f) % 360f
     }
 
     /** The map picture close around the car, with the area it shows. */
@@ -297,7 +325,9 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         val st = CarHub.status.value
         // Where the car is: the phone's GPS when it has a fresh fix (it rides along), else where the car last reported.
         val fix = ui.guard.fix.value?.takeIf { System.currentTimeMillis() - it.time < 30_000L }
-        val lat = fix?.latitude ?: st?.lat; val lon = fix?.longitude ?: st?.lon
+        // While driving, the car is moved on smoothly between the GPS fixes (which come about once a second).
+        val ahead = fix?.let { predicted(it) }
+        val lat = ahead?.first ?: st?.lat; val lon = ahead?.second ?: st?.lon
         val nowPct = CarHub.live.value.pct ?: st?.batteryPct
         val live = SavedRoutes.live(carContext, r, lat, lon, nowPct)
         val next = live.nextStop

@@ -38,6 +38,8 @@ class HomeModel(
         val lines: List<Line>,
         /** A car that only burns fuel: a pump in front of the range instead of a battery. */
         val fuel: Boolean = false,
+        /** The range from the owner's own driving ("≈ 280 km · Your driving"), under the car's own (null: none yet). */
+        val real: String? = null,
     )
     class Line(val icon: Int, val text: String, val tone: Int)
     class Tile(val key: String, val title: String, val sub: String, val icon: Int, val primary: Boolean = false)
@@ -222,7 +224,9 @@ object HomePaint {
         val lineH = 6f * u
         var big = big0
         var lines = g.lines.isNotEmpty()
-        fun height(b: Float) = b * 0.72f + b * 0.2f + max(1.4f * u, b * 0.075f) + b * 0.24f + b * 0.34f * 0.72f + (if (lines) b * 0.3f + lineH else 0f)
+        val realRow = g.real != null
+        fun height(b: Float) = b * 0.72f + b * 0.2f + max(1.4f * u, b * 0.075f) + b * 0.24f + b * 0.34f * 0.72f +
+            (if (realRow) b * 0.16f + b * 0.24f * 0.72f else 0f) + (if (lines) b * 0.3f + lineH else 0f)
         while (height(big) > r.height() && big > 9f * u) big *= 0.94f
         if (height(big) > r.height()) lines = false
 
@@ -261,6 +265,15 @@ object HomePaint {
         c.drawText(k.fit(g.range, rp, r.right - rx, 0.8f), rx, y + capR, rp)
         var right = max(bar.right, rx + rp.measureText(g.range))
         y += capR
+
+        // Under it, a little smaller: the range from the owner's own driving.
+        g.real?.let { real ->
+            val qp = shadowed(k.text(0f, Kit.alpha(pal.text, 0.85f), Kit.bold).apply { textSize = big * 0.24f }, k, shadow)
+            y += big * 0.16f + qp.textSize * 0.72f
+            val t = k.fit(real, qp, r.right - rx, 0.8f)
+            c.drawText(t, rx, y, qp)
+            right = max(right, rx + qp.measureText(t))
+        }
 
         // What the car is doing, side by side with a line between them; as many as fit.
         if (lines) {

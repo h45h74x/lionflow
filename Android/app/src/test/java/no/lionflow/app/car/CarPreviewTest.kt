@@ -150,7 +150,7 @@ class CarPreviewTest {
         )
         return HomeModel(
             "E-5008", if (nb) "Bilen rapporterte 4 min siden" else "Car reported 4 min ago", Tone.MUTED,
-            if (loading) null else HomeModel.Gauge(if (charging) 64.0 else 79.0, "312 km", lines),
+            if (loading) null else HomeModel.Gauge(if (charging) 64.0 else 79.0, "312 km", lines, real = if (nb) "≈ 268 km · Din kjøring" else "≈ 268 km · Your driving"),
             if (nb) "Henter bilens status…" else "Getting the car's status…", all.take(tiles),
             speed = if (speed) HomeModel.Speed(if (loading) null else 87, "km/h", 130f) else null,
             photo = if (photo) samplePhoto else null,
