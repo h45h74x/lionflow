@@ -485,7 +485,7 @@ enum Reports {
         blocks.append(.bars(title: x.tr("Where you charge"), note: "", legend: [], rows: Array(places), color: 1))
         blocks.append(.bars(title: x.tr("Battery level when charging starts"), note: "", legend: [], rows: starts, color: 2))
         var notes = [x.tr("Energy is what went into the battery: measured by the car when it reports it, otherwise worked out from the % charged and the battery size. Losses in the charger and cable are not counted.")]
-        if priced.isEmpty { notes.append(x.tr("Set your prices in the charging log on the Charging tab to see costs here.")) }
+        if priced.isEmpty { notes.append(x.tr("Set your prices in the charging log on the Battery tab to see costs here.")) }
         else if priced.count < all.count { notes.append(x.tr("Costs use the prices set in the charging log; {0} of {1} sessions have a price.", "\(priced.count)", "\(all.count)")) }
         else { notes.append(x.tr("Costs use the prices set in the charging log.")) }
         return Page(

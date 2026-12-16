@@ -164,7 +164,7 @@ private struct NavItem: Identifiable {
 /** All tabs in menu order. The phone menu shows as many as fit; the rest go under "More". */
 private let allTabs = [
     NavItem(tab: .home, label: "Home", icon: LfIcons.home),
-    NavItem(tab: .charging, label: "Charging", icon: LfIcons.bolt),
+    NavItem(tab: .charging, label: "Battery", icon: LfIcons.bolt),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
     NavItem(tab: .trips, label: "History", icon: LfIcons.route),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
@@ -174,7 +174,7 @@ private let allTabs = [
 ]
 private let railTabs = [
     NavItem(tab: .home, label: "Home", icon: LfIcons.home),
-    NavItem(tab: .charging, label: "Charging", icon: LfIcons.bolt),
+    NavItem(tab: .charging, label: "Battery", icon: LfIcons.bolt),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
     NavItem(tab: .trips, label: "History", icon: LfIcons.route),

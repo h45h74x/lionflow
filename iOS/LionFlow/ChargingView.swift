@@ -27,10 +27,10 @@ struct ChargingView: View {
         let s = model.prefs
         ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
             if st?.energyType == "Fuel" {
-                ScreenHeader(kicker: ui.vehicle.map { model.vehicleKind($0) } ?? s.carName, title: "Charging")
+                ScreenHeader(kicker: ui.vehicle.map { model.vehicleKind($0) } ?? s.carName, title: "Battery")
                 LfCard { T("Charging controls are unavailable. Fuel level and range are on the Home screen.").font(LfType.body).foregroundColor(c.text2) }
             } else {
-                ScreenHeader(kicker: s.carName, title: "Charging")
+                ScreenHeader(kicker: s.carName, title: "Battery")
                 gauge(st, s)
                 HStack(spacing: 10) {
                     LfIcon(LfIcons.bolt, c.accentInk, 20)

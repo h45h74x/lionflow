@@ -191,7 +191,7 @@ private data class NavItem(val tab: Tab, val label: String, val icon: ImageVecto
 /** All tabs in menu order. The phone menu shows as many as fit; the rest go under "More". */
 private val allTabs = listOf(
     NavItem(Tab.Home, "Home", LfIcons.Home),
-    NavItem(Tab.Charging, "Charging", LfIcons.Bolt),
+    NavItem(Tab.Charging, "Battery", LfIcons.Bolt),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
     NavItem(Tab.Trips, "History", LfIcons.Route),
     NavItem(Tab.Map, "Map", LfIcons.Map),
@@ -201,7 +201,7 @@ private val allTabs = listOf(
 )
 private val railTabs = listOf(
     NavItem(Tab.Home, "Home", LfIcons.Home),
-    NavItem(Tab.Charging, "Charging", LfIcons.Bolt),
+    NavItem(Tab.Charging, "Battery", LfIcons.Bolt),
     NavItem(Tab.Map, "Map", LfIcons.Map),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
     NavItem(Tab.Trips, "History", LfIcons.Route),

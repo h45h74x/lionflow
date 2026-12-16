@@ -382,7 +382,7 @@ object Reports {
         blocks += Bars(x.tr("Where you charge"), "", emptyList(), places, color = 1)
         blocks += Bars(x.tr("Battery level when charging starts"), "", emptyList(), starts, color = 2)
         val notes = arrayListOf(x.tr("Energy is what went into the battery: measured by the car when it reports it, otherwise worked out from the % charged and the battery size. Losses in the charger and cable are not counted."))
-        notes += if (priced.isEmpty()) x.tr("Set your prices in the charging log on the Charging tab to see costs here.")
+        notes += if (priced.isEmpty()) x.tr("Set your prices in the charging log on the Battery tab to see costs here.")
         else if (priced.size < all.size) x.tr("Costs use the prices set in the charging log; {0} of {1} sessions have a price.", priced.size.toString(), all.size.toString())
         else x.tr("Costs use the prices set in the charging log.")
         return Page(

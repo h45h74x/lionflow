@@ -238,7 +238,7 @@ final class TourTests: XCTestCase {
 
     func test02TheBarAtTheBottomOpensEveryTab() {
         demo("Home")
-        bar("Charging")
+        bar("Battery")
         see("Reaches")
         bar("Climate")
         see("Pre-heating")
@@ -444,11 +444,11 @@ final class TourTests: XCTestCase {
         demo("Home")
         if waitUntilTheReportIsOld() {
             // Opening another tab and coming back reads nothing by itself...
-            bar("Charging")
+            bar("Battery")
             bar("Home")
             see("Updated 3 min ago", seconds: 4)
             // ...pulling that tab down does.
-            bar("Charging")
+            bar("Battery")
             pullDown()
             bar("Home")
             seeAFreshReport()
