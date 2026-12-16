@@ -132,7 +132,7 @@ dependencies {
     // TLS 1.3 on Android 8/9 (see LionFlowApp.onCreate)
     implementation("org.conscrypt:conscrypt-android:2.5.3")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
-    implementation("org.maplibre.gl:android-sdk:11.5.2")
+    implementation("org.maplibre.gl:android-sdk:11.13.1")
 
     // Android Auto
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
