@@ -280,6 +280,10 @@ enum ChargeLog {
             active = activeToSession(cur)
             changed()
         } else if let open = a {
+            // A "Failure" report while still plugged in is often a short hiccup: the car goes on charging and the
+            // next report says so. The session stays open, so one charge isn't split in two; unplugging, a finished
+            // or stopped charge, or a day without charging still closes it.
+            if st.plugged && st.chargingStatus == "Failure" { return }
             // Charging stopped. If this report shows a higher level (finished while we weren't looking), use it.
             let higher = pct > open.optDouble("lastPct") && t > open.optLong("lastT")
             finish(open, higher ? pct : nil, higher ? t : nil, higher ? st.residualKwh : nil)

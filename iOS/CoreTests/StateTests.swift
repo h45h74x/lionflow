@@ -269,6 +269,24 @@ final class StateTests: XCTestCase {
         XCTAssertTrue(ChargeLog.sessions.isEmpty)
     }
 
+    func testAFailureReportWhilePluggedInDoesNotSplitTheSession() {
+        _ = ChargePower.record(status(pct: 40, charging: true, residual: 29.2))
+        now += 20 * 60_000
+        var hiccup = status(pct: 93, plugged: true, residual: 67.9)
+        hiccup.chargingStatus = "Failure"
+        _ = ChargePower.record(hiccup)
+        XCTAssertEqual(ChargeLog.active?.startPct, 40)      // still the same session
+        XCTAssertTrue(ChargeLog.sessions.isEmpty)
+        now += 20 * 60_000
+        _ = ChargePower.record(status(pct: 96, charging: true, residual: 70.1))
+        now += 20 * 60_000
+        _ = ChargePower.record(status(pct: 100, plugged: true, residual: 73))
+        XCTAssertNil(ChargeLog.active)
+        XCTAssertEqual(ChargeLog.sessions.count, 1)
+        XCTAssertEqual(ChargeLog.sessions[0].startPct, 40)
+        XCTAssertEqual(ChargeLog.sessions[0].endPct, 100)
+    }
+
     func testDemoModeHasItsOwnLog() {
         _ = ChargePower.record(status(pct: 30, range: 120, charging: true, residual: 21.9))
         now += 3_600_000

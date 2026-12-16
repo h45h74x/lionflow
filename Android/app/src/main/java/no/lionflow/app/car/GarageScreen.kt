@@ -47,10 +47,11 @@ private fun onlyDoor(): DoorSlot? {
 
 /**
  * The question after the garage button: open, close or cancel (open / close or cancel for one-button openers).
- * Nothing moves before one is chosen. With two doors set up, it first asks which (each by its name).
+ * Nothing moves before one is chosen. With two doors set up, it first asks which (each by its name), unless
+ * [door] says which (the start screen's button for that door).
  */
-internal class GarageScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
-    private var door: DoorSlot? = onlyDoor()
+internal class GarageScreen(ctx: CarContext, ui: CarUi, door: DoorSlot? = null) : DrawnScreen(ctx, ui) {
+    private var door: DoorSlot? = door ?: onlyDoor()
 
     init {
         lifecycleScope.launch {

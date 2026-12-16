@@ -57,6 +57,24 @@ internal fun nrkBadge(): CarIcon {
     return CarIcon.Builder(IconCompat.createWithBitmap(b)).build()
 }
 
+/** A garage door with its number under the roof, for the button of each door when two are set up. */
+internal fun garageBadge(number: Int): CarIcon {
+    val n = 96
+    val u = n / 24f
+    val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = 0xFFFFFFFF.toInt(); p.style = Paint.Style.STROKE; p.strokeWidth = 2f * u
+    p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
+    // The same house shape as the garage icon: walls and roof.
+    val roof = android.graphics.Path().apply { moveTo(3 * u, 21 * u); lineTo(3 * u, 10 * u); lineTo(12 * u, 3.5f * u); lineTo(21 * u, 10 * u); lineTo(21 * u, 21 * u) }
+    c.drawPath(roof, p)
+    p.style = Paint.Style.FILL; p.textAlign = Paint.Align.CENTER
+    p.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD); p.textSize = 11 * u
+    c.drawText(number.toString(), 12 * u, 19.5f * u, p)
+    return CarIcon.Builder(IconCompat.createWithBitmap(b)).build()
+}
+
 /**
  * The start screen in the car: the car's name, a battery gauge with what the car is doing, and big tiles for the
  * rest. Dark or light (the sun / moon button switches; without a choice it follows the car).
@@ -104,8 +122,15 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val pal = CarTheme.refresh(carContext)
         val s = CarHub.app(carContext).settings.value
         val fuelOnly = CarHub.status.value?.energyType == "Fuel"
-        return HomeLayout.carButtons(s) { carButtonFits(carContext, it) }.map { id ->
-            when (id) {
+        // With two doors set up, the garage button becomes one per door (each with its number), so either opens
+        // straight away; one button fewer is taken from the rest to keep within Android Auto's room.
+        val doors = GarageDoor.configuredDoors()
+        val split = doors.size > 1
+        val ids = HomeLayout.carButtons(s) { carButtonFits(carContext, it) }
+            .let { if (split && "garage" in it) HomeLayout.carButtons(s, HomeLayout.CAR_BUTTONS_MAX - 1) { i -> carButtonFits(carContext, i) } else it }
+        return ids.flatMap { id ->
+            if (id == "garage" && split) doors.map { d -> Btn(custom = garageBadge(d.number)) { screenManager.push(GarageScreen(carContext, ui, d)) } }
+            else listOf(when (id) {
                 // Sun in the dark look (switch to light), moon in the light look.
                 "theme" -> Btn(if (pal.dark) R.drawable.ic_car_sun else R.drawable.ic_car_moon) { CarTheme.toggle(carContext); invalidate(); redraw() }
                 "garage" -> Btn(R.drawable.ic_car_garage) { screenManager.push(GarageScreen(carContext, ui)) }
@@ -116,7 +141,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                 "trips" -> Btn(R.drawable.ic_car_history) { tapped("trips") }
                 "info" -> Btn(R.drawable.ic_car_gauge) { tapped("info") }
                 else -> Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true); CarHub.loadTrips(carContext, force = true) }
-            }
+            })
         }
     }
 

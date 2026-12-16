@@ -239,6 +239,10 @@ object ChargeLog {
             p.edit().putString(k("active"), a.toString()).apply()
             _active.value = activeToSession(a)
         } else if (a != null) {
+            // A "Failure" report while still plugged in is often a short hiccup: the car goes on charging and the
+            // next report says so. The session stays open, so one charge isn't split in two; unplugging, a finished
+            // or stopped charge, or a day without charging still closes it.
+            if (st.plugged && st.chargingStatus == "Failure") return
             // Charging stopped. If this report shows a higher level (finished while we weren't looking), use it.
             val higher = pct > a.optDouble("lastPct") && t > a.getLong("lastT")
             finish(a, if (higher) pct else null, if (higher) t else null, if (higher) st.residualKwh else null)
