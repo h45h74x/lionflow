@@ -90,7 +90,7 @@ struct TripsView: View {
         let ui = model.ui
         let s = model.prefs
         let sum = TripsSummary(ui, period)
-        ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refresh() }) {
+        ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
             if !wide { BackLink(label: "Home") { model.setTab(.home) } }
             ScreenHeader(kicker: period == "week" ? "Last 7 days" : "Last 30 days", title: "History") {
                 Segmented(options: [("week", "Week"), ("month", "Month")], selected: period) { period = $0 }
@@ -149,7 +149,7 @@ struct TripsView: View {
         return LfCard {
             HStack(alignment: .top, spacing: 4) {
                 Stat(value: numberPart(fmtDistance(sum.km, s)), label: s.distanceUnit == "mi" ? "mi driven" : "km driven")
-                if sum.showFuel { Stat(value: sum.avgL.map { one($0) } ?? "—", label: "l/100 km") }
+                if sum.showFuel { Stat(value: sum.avgL.map { FuelEconomy.number($0, s.fuelEconomyUnit) } ?? "—", label: FuelEconomy.unit(s.fuelEconomyUnit)) }
                 if showElectric { Stat(value: sum.avg.map { one($0) } ?? "—", label: "kWh/100 km") }
                 Stat(value: "\(sum.list.count)", label: "trips")
             }
@@ -201,7 +201,7 @@ private struct TripRow: View {
         var used: Double? = nil
         if let k = trip.kwh, k > 0 { used = k } else if let a = trip.avgKwhPer100 { used = a * trip.distanceKm / 100 }
         if let used = used, let battery = battery, battery > 0 { out.append("−" + Fmt.fixed(used / battery * 100, 0) + " % · " + approx + one(used) + " kWh") }
-        if let l = trip.avgLPer100 { out.append(one(l) + " l/100") }
+        if let l = trip.avgLPer100 { out.append(FuelEconomy.format(l, s.fuelEconomyUnit)) }
         if s.fuelPrice > 0, let l = trip.liters { out.append("≈ " + fuelMoney(l * s.fuelPrice, currency)) }
         return out
     }
@@ -286,7 +286,7 @@ private struct TripDetail: View {
         var speedText = "—"
         if let v = speed { speedText = s.distanceUnit == "mi" ? "\((v * 0.621371).roundToLong) mph" : "\(v.roundToLong) km/h" }
         var use = ("Consumption", "—")
-        if !mildHybrid, let a = trip.avgKwhPer100 { use = ("Consumption", (trip.energyEstimated ? "≈ " : "") + one(a) + " kWh/100") } else if let l = trip.avgLPer100 { use = ("Fuel", one(l) + " l/100") }
+        if !mildHybrid, let a = trip.avgKwhPer100 { use = ("Consumption", (trip.energyEstimated ? "≈ " : "") + one(a) + " kWh/100") } else if let l = trip.avgLPer100 { use = ("Fuel", FuelEconomy.format(l, s.fuelEconomyUnit)) }
         var energy: String? = nil
         if !mildHybrid, let k = trip.kwh, k > 0 { energy = (trip.energyEstimated ? "≈ " : "") + one(k) + " kWh" }
         let fuel = trip.liters.map { one($0) + " l" }
@@ -650,7 +650,7 @@ private struct FuelStatsSheet: View {
 
     private func sinceNew(_ st: VehicleStatus?) -> [StatLine] {
         var out = [StatLine(id: 0, label: "Odometer", value: fmtDistance(st?.odometerKm, model.prefs))]
-        if let avg = FuelStats.lifetimeLPer100(st) { out.append(StatLine(id: 1, label: "Average since new", value: "≈ \(one(avg)) l/100 km")) }
+        if let avg = FuelStats.lifetimeLPer100(st) { out.append(StatLine(id: 1, label: "Average since new", value: "≈ " + FuelEconomy.format(avg, model.prefs.fuelEconomyUnit))) }
         if let l = FuelStats.lifetimeLiters(st) { out.append(StatLine(id: 2, label: "Fuel since new", value: "≈ \(l.roundToLong) l", note: money(l))) }
         return out
     }
@@ -660,7 +660,7 @@ private struct FuelStatsSheet: View {
         return FuelStats.monthly(trips).prefix(13).enumerated().map { i, m in
             var bits = [fmtDistance(m.km, s), tr(m.trips == 1 ? "1 trip" : "\(m.trips) trips")]
             if m.seconds > 0 { bits.append(hoursText(m.seconds)) }
-            if let l = m.lPer100 { bits.append("\(one(l)) l/100 km") }
+            if let l = m.lPer100 { bits.append(FuelEconomy.format(l, s.fuelEconomyUnit)) }
             var value: [String] = []
             if m.liters > 0 {
                 value.append("\(one(m.liters)) l")
@@ -693,8 +693,8 @@ private struct FuelStatsSheet: View {
         if let t = rec.longest { out.append(StatLine(id: 0, label: "Longest trip", value: fmtDistance(t.distanceKm, s), note: day(t))) }
         if let t = rec.longestTime { out.append(StatLine(id: 1, label: "Longest time at the wheel", value: hoursText(t.durationSec ?? 0), note: day(t))) }
         if let d = rec.bestDayMillis { out.append(StatLine(id: 2, label: "Most in one day", value: fmtDistance(rec.bestDayKm, s), note: TimeFmt.format(d, "EEE d MMM yyyy"))) }
-        if let t = rec.mostEconomical { out.append(StatLine(id: 3, label: "Most economical trip", value: "\(one(t.avgLPer100 ?? 0)) l/100 km", note: dayAndKm(t))) }
-        if let t = rec.thirstiest { out.append(StatLine(id: 4, label: "Thirstiest trip", value: "\(one(t.avgLPer100 ?? 0)) l/100 km", note: dayAndKm(t))) }
+        if let t = rec.mostEconomical { out.append(StatLine(id: 3, label: "Most economical trip", value: FuelEconomy.format(t.avgLPer100 ?? 0, s.fuelEconomyUnit), note: dayAndKm(t))) }
+        if let t = rec.thirstiest { out.append(StatLine(id: 4, label: "Thirstiest trip", value: FuelEconomy.format(t.avgLPer100 ?? 0, s.fuelEconomyUnit), note: dayAndKm(t))) }
         return out
     }
 

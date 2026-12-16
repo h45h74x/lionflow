@@ -96,7 +96,7 @@ final class RemoteControl: @unchecked Sendable {
     private var client: MqttClient?
     private var pending: [String: Deferred<String>] = [:]
     private var progress: [String: (String) -> Void] = [:]
-    private var wakeWaiters: [String: () -> Void] = [:]
+    private var wakeWaiters: [String: (String) -> Void] = [:]
     private var finals: [String: (CommandResult) -> Void] = [:]
     private var services: [String: String] = [:]
     // First tries that the car has received (903): an answer that follows within seconds lands here too, so a "500"
@@ -249,11 +249,11 @@ final class RemoteControl: @unchecked Sendable {
             if code == "903" || !Self.inProgress.contains(code) { locked { wakeDone }?.complete(true) }
             if !Self.inProgress.contains(code) {
                 noteWakeAnswer(code)
-                let cb: (() -> Void)? = locked {
+                let cb: ((String) -> Void)? = locked {
                     wakeIds.remove(id)
                     return wakeWaiters.removeValue(forKey: id)
                 }
-                if code == "0" || code == "1" { cb?() }
+                cb?(code == "400" && data.optString("reason").contains("no.matching.service.key") ? "not_compatible" : code)
             }
             return
         }
@@ -555,7 +555,7 @@ final class RemoteControl: @unchecked Sendable {
     /// Skipped if a wake-up (or any command) went out within `minIntervalMs`. `onAwake` runs when the car confirms
     /// it is awake. `spare12V`: skip it while the 12 V battery is low. Off when the user asked for it.
     @discardableResult
-    func preWake(minIntervalMs: Int64, force: Bool = false, spare12V: Bool? = nil, onAwake: @escaping () -> Void = {}) async -> Bool {
+    func preWake(minIntervalMs: Int64, force: Bool = false, spare12V: Bool? = nil, onUnsupported: @escaping () -> Void = {}, onAwake: @escaping () -> Void = {}) async -> Bool {
         if !isSetUp { return false }
         let now = nowMillis()
         let low = (spare12V ?? !force) ? low12V() : nil
@@ -582,7 +582,10 @@ final class RemoteControl: @unchecked Sendable {
                 _ = try await self.publish(c, "/VehCharge/state", JSONObject().put("action", "state")) { id in
                     self.locked {
                         self.wakeIds.insert(id)
-                        self.wakeWaiters[id] = onAwake
+                        self.wakeWaiters[id] = { code in
+                            if code == "0" || code == "1" || code == "903" { onAwake() }
+                            else if code == "not_compatible" { onUnsupported() }
+                        }
                     }
                 }
                 // Never let a lost answer hold up later commands.

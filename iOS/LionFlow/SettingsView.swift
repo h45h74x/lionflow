@@ -138,7 +138,7 @@ struct SettingsView: View {
     @State private var currency = ChargeLog.places.currency
 
     var body: some View {
-        ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refresh() }) {
+        ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
             if !wide { BackLink(label: "Home") { model.setTab(.home) } }
             T("Settings").font(LfType.title).foregroundColor(c.text)
             look
@@ -308,7 +308,7 @@ struct SettingsView: View {
         if let vehicle = ui.vehicle, !model.isDemo {
             let chosen = model.mildHybridOverride(vehicle)
             let plainElectric = model.vehicleKind(vehicle) == "Electric" || (ui.status?.energyType == "Electric" && ui.status?.fuelPct == nil)
-            if !(plainElectric && chosen == nil) {
+            if !((plainElectric || vehicle.kind(nil) == "Petrol / diesel") && chosen == nil) {
                 LfDivider()
                 DropdownRow(title: "48 V mild hybrid", subtitle: detectionText(vehicle.mildHybridDetection),
                             options: [(0, "Automatic"), (1, "On"), (2, "Off (plug-in hybrid)")], selected: chosen == nil ? 0 : (chosen == true ? 1 : 2)) { mode in
@@ -364,6 +364,8 @@ struct SettingsView: View {
         SectionTitle("Units")
         GroupCard {
             SegRow(title: "Distance", options: [("km", "km"), ("mi", "miles")], selected: s.distanceUnit) { v in model.update { $0.distanceUnit = v } }
+            LfDivider()
+            SegRow(title: "Fuel economy", options: [("l100", "L/100 km"), ("mpg", "MPG")], selected: s.fuelEconomyUnit) { v in model.update { $0.fuelEconomyUnit = v } }
             LfDivider()
             SegRow(title: "Charging speed", options: [("kw", "kW"), ("range", s.distanceUnit == "mi" ? "mph" : "km/h"), ("pct", "%/h")], selected: s.chargeSpeed) { v in model.update { $0.chargeSpeed = v } }
             LfDivider()

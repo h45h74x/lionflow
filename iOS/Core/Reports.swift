@@ -10,6 +10,7 @@ enum Reports {
         var fahrenheit: Bool
         var locale = Locale(identifier: "en_US")
         var zone = TimeZone.current
+        var fuelEconomyUnit = "l100"
         var tr: (String) -> String = { $0 }
     }
 
@@ -96,7 +97,9 @@ enum Reports {
             for (i, v) in a.enumerated() { t = t.replacingOccurrences(of: "{\(i)}", with: v) }
             return t
         }
-        var per100: String { fuel ? "l/100 km" : "kWh/100 km" }
+        var per100: String { fuel ? FuelEconomy.unit(u.fuelEconomyUnit) : "kWh/100 km" }
+        func shown(_ v: Double) -> Double? { fuel ? FuelEconomy.value(v, u.fuelEconomyUnit) : v }
+        func consumption(_ v: Double) -> String { fuel ? FuelEconomy.number(v, u.fuelEconomyUnit) : Reports.f1(v) }
         var unit: String { fuel ? "l" : "kWh" }
         func dist(_ km: Double) -> String { u.miles ? n0(km * mi) + " mi" : n0(km) + " km" }
         func speed(_ kmh: Double) -> String { u.miles ? "\((kmh * mi).roundToLong) mph" : "\(kmh.roundToLong) km/h" }
@@ -226,7 +229,7 @@ enum Reports {
         }
         let monthAvg = byMonth.compactMap { m -> Bar? in
             guard let a = x.avg(m.items) else { return nil }
-            return Bar(label: x.month(m.items[0].startMillis ?? 0), sub: x.dist(km(m.items.filter { x.usable($0) })), values: [a], texts: [f1(a)])
+            return Bar(label: x.month(m.items[0].startMillis ?? 0), sub: x.dist(km(m.items.filter { x.usable($0) })), values: [x.shown(a)], texts: [x.consumption(a)])
         }
 
         // Weekdays, Monday first.
@@ -267,7 +270,7 @@ enum Reports {
         if estimated > 0 { notes.append(x.tr("The car reported no energy for {0} trips; LionFlow worked it out from the battery level.", "\(estimated)")) }
         return Page(
             title: x.tr("Driving overview"), subtitle: x.tr("Everything LionFlow has about your trips, {0} – {1}", x.day(first), x.day(last)),
-            stats: [Stat(value: x.dist(total), label: x.tr("Total distance")), Stat(value: avg.map { f1($0) } ?? "—", label: x.per100), Stat(value: n0(Double(trips.count)), label: x.tr("Trips"))],
+            stats: [Stat(value: x.dist(total), label: x.tr("Total distance")), Stat(value: avg.map { x.consumption($0) } ?? "—", label: x.per100), Stat(value: n0(Double(trips.count)), label: x.tr("Trips"))],
             blocks: blocks, notes: notes)
     }
 
@@ -288,7 +291,7 @@ enum Reports {
             return Row(i: g.key, km: d, avg: a)
         }
         func label(_ i: Int) -> String { x.tempRange(at(tempEdges, i - 1), at(tempEdges, i)) }
-        let bars = rows.map { Bar(label: label($0.i), sub: x.dist($0.km), values: [$0.avg], texts: [f1($0.avg)]) }
+        let bars = rows.map { Bar(label: label($0.i), sub: x.dist($0.km), values: [x.shown($0.avg)], texts: [x.consumption($0.avg)]) }
         var blocks: [Block] = [.bars(title: x.tr("Consumption by temperature"), note: x.per100, legend: [], rows: bars, color: 0)]
         // The coldest range against the range where the car uses least.
         let solid = rows.filter { $0.km >= 50 }
@@ -322,7 +325,7 @@ enum Reports {
         let bars = labels.indices.compactMap { i -> Bar? in
             let list = bySpeed[i] ?? []
             guard let a = x.avg(list) else { return nil }
-            return Bar(label: labels[i], sub: "", values: [a], texts: [f1(a)], side: x.dist(km(list)))
+            return Bar(label: labels[i], sub: "", values: [x.shown(a)], texts: [x.consumption(a)], side: x.dist(km(list)))
         }
         var blocks: [Block] = [.bars(title: x.tr("Consumption by average speed"), note: x.per100, legend: [], rows: bars, color: 0)]
         // Temperature against speed.
@@ -336,7 +339,7 @@ enum Reports {
                     let list = cells[r * 100 + c] ?? []
                     guard let a = x.avg(list) else { return nil }
                     let d = km(list)
-                    return Cell(value: f1(a), sub: x.dist(d), heat: min(max((a - all) / all / 0.3, -1.0), 1.0), weak: d < 50)
+                    return Cell(value: x.consumption(a), sub: x.dist(d), heat: min(max((a - all) / all / 0.3, -1.0), 1.0), weak: d < 50)
                 }
                 return row.allSatisfy { $0 == nil } ? nil : GridRow(label: x.tempRange(at(tempRows, r - 1), at(tempRows, r)), cells: row)
             }
@@ -350,7 +353,7 @@ enum Reports {
         var stats: [Stat] = []
         if sec > 0 { stats.append(Stat(value: x.speed(km(ok.filter { ($0.durationSec ?? 0.0) > 0 }) / (sec / 3600)), label: x.tr("Average speed"))) }
         if let f = fastest { stats.append(Stat(value: x.speed(f.avgSpeedKmh ?? 0), label: x.tr("Fastest trip (average)"))) }
-        if let all = all { stats.append(Stat(value: f1(all), label: x.per100)) }
+        if let all = all { stats.append(Stat(value: x.consumption(all), label: x.per100)) }
         return Page(
             title: x.tr("Speed & temperature"), subtitle: x.tr("What the car uses at different average speeds"), stats: stats, blocks: blocks,
             notes: [x.tr("Speed is the average over a whole trip, stops included, so a motorway trip with queues counts as slower. Grey cells: little driving, so the figure says less.")])
@@ -367,7 +370,7 @@ enum Reports {
         let use = labels.indices.compactMap { i -> Bar? in
             let list = byLen[i] ?? []
             guard let a = x.avg(list) else { return nil }
-            return Bar(label: labels[i], sub: "", values: [a], texts: [f1(a)], side: x.dist(km(list.filter { x.usable($0) })))
+            return Bar(label: labels[i], sub: "", values: [x.shown(a)], texts: [x.consumption(a)], side: x.dist(km(list.filter { x.usable($0) })))
         }
         let counts = labels.indices.map { i -> Bar in
             let list = byLen[i] ?? []
@@ -389,8 +392,8 @@ enum Reports {
         }
         let fair = trips.filter { x.usable($0) && $0.distanceKm >= 10 }
         func per(_ t: Trip) -> Double { (x.energy(t) ?? 0) / t.distanceKm * 100 }
-        if let t = minBy(fair, per) { rec.append(Fact(label: x.tr("Most efficient trip"), value: f1(per(t)) + " " + x.per100 + " · " + x.dist(t.distanceKm) + " · " + on(t))) }
-        if let t = maxBy(fair, per) { rec.append(Fact(label: x.tr("Thirstiest trip"), value: f1(per(t)) + " " + x.per100 + " · " + x.dist(t.distanceKm) + " · " + on(t))) }
+        if let t = minBy(fair, per) { rec.append(Fact(label: x.tr("Most efficient trip"), value: x.consumption(per(t)) + " " + x.per100 + " · " + x.dist(t.distanceKm) + " · " + on(t))) }
+        if let t = maxBy(fair, per) { rec.append(Fact(label: x.tr("Thirstiest trip"), value: x.consumption(per(t)) + " " + x.per100 + " · " + x.dist(t.distanceKm) + " · " + on(t))) }
         if let t = maxBy(trips.filter { ($0.avgSpeedKmh ?? 0.0) > 0 && $0.distanceKm >= 10 }, { $0.avgSpeedKmh ?? 0 }) {
             rec.append(Fact(label: x.tr("Highest average speed"), value: x.speed(t.avgSpeedKmh ?? 0) + " · " + x.dist(t.distanceKm) + " · " + on(t)))
         }

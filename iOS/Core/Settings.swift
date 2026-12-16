@@ -4,6 +4,7 @@ struct AppSettings: Equatable {
     var theme = "dark"                // dark | light | system
     var accent = "lime"               // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     var distanceUnit = "km"           // km | mi
+    var fuelEconomyUnit = "l100"     // l100 | mpg (imperial gallons)
     var tempUnit = "c"                // c | f
     var autoRefresh = true
     /** Tag trips like ones the user tagged before (same distance and speed). */
@@ -77,7 +78,7 @@ struct AppSettings: Equatable {
 
     // Each setting once, by the name it is saved under.
     private static let strings: [(String, WritableKeyPath<AppSettings, String>)] = [
-        ("theme", \.theme), ("accent", \.accent), ("dist", \.distanceUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
+        ("theme", \.theme), ("accent", \.accent), ("dist", \.distanceUnit), ("fuelEconomyUnit", \.fuelEconomyUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
         ("carName", \.carName), ("smartMode", \.smartMode), ("chargerSource", \.chargerSource), ("language", \.language), ("timeFormat", \.timeFormat), ("chargeSpeed", \.chargeSpeed),
         ("routeBtAddr", \.routeBtAddr), ("routeBtName", \.routeBtName), ("homeOrder", \.homeOrder), ("homeHidden", \.homeHidden),
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),

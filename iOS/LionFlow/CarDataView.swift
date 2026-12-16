@@ -96,7 +96,7 @@ private func plainRows(_ st: VehicleStatus, _ s: AppSettings) -> [RowSection] {
         ("Charging", charging),
         ("Fuel", fuelLevel.map { "\(whole($0)) %" }),
         ("Fuel range", fuelRange.map { fmtDistance($0, s) }),
-        ("Average since new", FuelStats.lifetimeLPer100(st).map { "≈ \(one($0)) l/100 km" }),
+        ("Average since new", FuelStats.lifetimeLPer100(st).map { "≈ " + FuelEconomy.format($0, s.fuelEconomyUnit) }),
         ("Fuel since new", FuelStats.lifetimeLiters(st).map { "≈ \(whole($0)) l" }),
         ("12 V battery", battery12(st)),
     ])

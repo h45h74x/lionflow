@@ -871,7 +871,11 @@ final class AppModel: ObservableObject {
             var stale = true
             if let at = st?.updatedAtMillis { stale = nowMillis() - at > 5 * 60_000 }
             if self.settings.value.wakeOnOpen && stale && st?.moving != true {
-                _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in self.refreshAfterWake() })
+                let profile = self.api.profile
+                let vin = self.ui.vehicle?.vin
+                _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in
+                    self.refreshAfterWake(profile: profile, vin: vin)
+                })
             }
         }
     }
@@ -879,13 +883,21 @@ final class AppModel: ObservableObject {
     /** Reads the car again after a pause. Safe to call from any thread. */
     /// The car got the wake-up. It then sends fresh data to the carmaker's server, which can take from a few seconds to
     /// about a minute: read again after 4, 14, 34 and 74 seconds, until the data is new.
-    nonisolated private func refreshAfterWake() {
+    nonisolated private func refreshAfterWake(profile: String, vin: String?, manual: Bool = false) {
         let sent = nowMillis()
         Task { @MainActor in
             for (i, d) in [UInt64(4_000), 10_000, 20_000, 40_000].enumerated() {
                 try? await Task.sleep(nanoseconds: d * 1_000_000)
-                if i > 0 && (self.ui.status?.updatedAtMillis ?? 0) >= sent - 15_000 { break }
+                guard !Task.isCancelled, profile == self.api.profile, vin == self.ui.vehicle?.vin else { return }
+                if i > 0 && (self.ui.status?.updatedAtMillis ?? 0) >= sent - 15_000 { return }
                 self.refresh()
+            }
+            if manual {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if !Task.isCancelled && profile == self.api.profile && vin == self.ui.vehicle?.vin &&
+                    !self.ui.refreshing && (self.ui.status?.updatedAtMillis ?? 0) < sent - 15_000 {
+                    self.toast("No newer report from the car yet. Showing the latest available data.")
+                }
             }
         }
     }
@@ -936,7 +948,9 @@ final class AppModel: ObservableObject {
         guard let st = ui.status, let at = st.updatedAtMillis else { return }
         if isDemo || !remote.isSetUp || !settings.value.wakeOnOpen || !st.isCharging || st.moving { return }
         if nowMillis() - at < 5 * 60_000 { return }
-        Task { _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in self.refreshAfterWake() }) }
+        let profile = api.profile
+        let vin = ui.vehicle?.vin
+        Task { _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in self.refreshAfterWake(profile: profile, vin: vin) }) }
     }
 
     /** At most once per 5 minutes, and only while the app is open. */
@@ -976,7 +990,19 @@ final class AppModel: ObservableObject {
     func refreshNow() {
         refresh()
         if isDemo || !remote.isSetUp || ui.status?.moving == true { return }
-        Task { _ = await self.remote.preWake(minIntervalMs: 60_000, force: true, onAwake: { @Sendable in self.refreshAfterWake() }) }
+        let profile = api.profile
+        let vin = ui.vehicle?.vin
+        Task {
+            _ = await self.remote.preWake(minIntervalMs: 60_000, force: true, onUnsupported: { @Sendable in
+                Task { @MainActor in
+                    if profile == self.api.profile && vin == self.ui.vehicle?.vin {
+                        self.toast("This car does not support the wake-up command. Showing the latest available car data.")
+                    }
+                }
+            }, onAwake: { @Sendable in
+                self.refreshAfterWake(profile: profile, vin: vin, manual: true)
+            })
+        }
     }
 
     /** Warnings from the car: optional, so a failure here never disturbs the refresh. At most every 10 minutes. */
