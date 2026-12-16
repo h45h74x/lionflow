@@ -33,13 +33,18 @@ object CampMode {
     private const val K_MIN = "campMinPct"
     private const val K_LAST = "campLastSend"
     private const val K_FAILS = "campFails"
+    private const val K_REMIND = "campRemind"
+    private const val K_PCT = "campPct"
     private const val WORK = "camp_mode"
     private const val CHECK_MIN = 5L
     private const val RESEND_MS = 6 * 60_000L
     const val NOTIFY_ID = 9
+    /** The hourly "camp mode is on" reminder, apart from the message when it ends. */
+    const val REMIND_ID = 10
+    private const val REMIND_MS = 60 * 60_000L
 
     fun isOn(app: LionFlowApp) = app.settings.raw(K_ON) == "1"
-    fun minPct(app: LionFlowApp) = app.settings.raw(K_MIN).toIntOrNull() ?: 20
+    fun minPct(app: LionFlowApp) = app.settings.raw(K_MIN).toIntOrNull() ?: 70
     fun setMinPct(app: LionFlowApp, pct: Int) = app.settings.setRaw(K_MIN, pct.coerceIn(10, 80).toString())
 
     /** Turns camp mode on and checks the car right away. */
@@ -47,6 +52,7 @@ object CampMode {
         app.settings.setRaw(K_ON, "1")
         app.settings.setRaw(K_LAST, "0")
         app.settings.setRaw(K_FAILS, "0")
+        app.settings.setRaw(K_REMIND, System.currentTimeMillis().toString())
         app.remote.addLog("camp mode: on (ends at ${minPct(app)} %)")
         schedule(app, 0)
     }
@@ -55,6 +61,7 @@ object CampMode {
     suspend fun stop(app: LionFlowApp, why: String, stopClimate: Boolean) {
         app.settings.setRaw(K_ON, "0")
         WorkManager.getInstance(app).cancelUniqueWork(WORK)
+        NotificationManagerCompat.from(app).cancel(REMIND_ID)
         app.remote.addLog("camp mode: off ($why)")
         if (stopClimate && app.remote.isSetUp) {
             val vehicle = app.api.cachedVehicle()
@@ -69,8 +76,26 @@ object CampMode {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
     }
 
-    /** One check. Returns a message for a notification when camp mode ended or something went wrong. */
-    suspend fun tick(app: LionFlowApp): String? {
+    /** A notification to show: [id] is [NOTIFY_ID] when camp mode ended, [REMIND_ID] for the hourly reminder. */
+    data class Note(val id: Int, val text: String)
+
+    /** One check. Returns a message when camp mode ended or something went wrong, or the hourly reminder that it is on. */
+    suspend fun tick(app: LionFlowApp): Note? = check(app)?.let { Note(NOTIFY_ID, it) } ?: reminder(app)
+
+    /** Once an hour while camp mode is on: that it is still on, the battery's level and where it ends. */
+    private fun reminder(app: LionFlowApp): Note? {
+        if (!isOn(app)) return null
+        val now = System.currentTimeMillis()
+        val last = app.settings.raw(K_REMIND).toLongOrNull() ?: 0L
+        if (now - last < REMIND_MS) return null
+        app.settings.setRaw(K_REMIND, now.toString())
+        val pct = app.settings.raw(K_PCT).toDoubleOrNull()?.toInt()
+        val text = if (pct != null) no.lionflow.app.ui.l10n.tr("Camp mode is on: the battery is at {0} %, it ends at {1} %.").replace("{0}", "$pct").replace("{1}", "${minPct(app)}")
+            else no.lionflow.app.ui.l10n.tr("Camp mode is on: it ends at {0} %.").replace("{0}", "${minPct(app)}")
+        return Note(REMIND_ID, text)
+    }
+
+    private suspend fun check(app: LionFlowApp): String? {
         if (!isOn(app)) return null
         if (!app.api.isSignedIn || !app.remote.isSetUp) { stop(app, "no remote control", false); return "Camp mode ended: remote control is not set up." }
         val vehicle = app.api.cachedVehicle() ?: run { stop(app, "no car", false); return null }
@@ -82,6 +107,7 @@ object CampMode {
         }
         val min = minPct(app)
         val pct = st.batteryPct
+        if (pct != null) app.settings.setRaw(K_PCT, pct.toString())
         if (pct != null && pct <= min) {
             stop(app, "battery ${pct.toInt()} %", true)
             return "Camp mode ended: the battery is at ${pct.toInt()} % (your limit is $min %)."
@@ -108,11 +134,11 @@ object CampMode {
 class CampWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as LionFlowApp
-        CampMode.tick(app)?.let { notify(it) }
+        CampMode.tick(app)?.let { notify(it.id, it.text) }
         return Result.success()
     }
 
-    private fun notify(text: String) {
+    private fun notify(id: Int, text: String) {
         val ctx = applicationContext
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -127,6 +153,6 @@ class CampWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
-        try { NotificationManagerCompat.from(ctx).notify(CampMode.NOTIFY_ID, n) } catch (_: SecurityException) {}
+        try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (_: SecurityException) {}
     }
 }

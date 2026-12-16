@@ -345,10 +345,11 @@ private fun CampModeCard(batteryPct: Double?) {
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Stop at battery level", style = Type.label, color = c.text)
-            Segmented(listOf(15, 20, 30, 40, 50).map { it.toString() to "$it %" }, min.toString()) {
+            Segmented(listOf(20, 30, 40, 50, 60, 70).map { it.toString() to "$it %" }, min.toString()) {
                 min = it.toInt(); no.lionflow.app.work.CampMode.setMinPct(app, min)
             }
             Text("LionFlow checks the car every few minutes and starts pre-heating again when it stops. The phone needs internet, and Android must let LionFlow run in the background. There can be short pauses between rounds.", style = Type.tiny, color = c.muted)
+            Text("You get a notification every hour while camp mode is on.", style = Type.tiny, color = c.muted)
             if (batteryPct != null && batteryPct <= min) Text("The battery is already at or below this level.", style = Type.tiny, color = c.orangeInk)
         }
     }
