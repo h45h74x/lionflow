@@ -192,6 +192,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val visible = if (planning) emptyList() else ui.chargers.filter { filter == "all" || it.maxKw >= 50 }
     LaunchedEffect(styleLoaded, visible, ui.myLat, ui.status?.lat, is3d, satellite, c.isDark, routeJson, p.plan, p.chargers, planning) {
         val st = styleLoaded ?: return@LaunchedEffect
+        if (satellite && st.getLayer("lf-sat") == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { no.lionflow.app.car.CarMap.checkSatellite(ctx) }
         try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null, satellite) } catch (_: Exception) { }
     }
     // While the map is on show: the car's position as often as it is worth asking while the car drives (every
@@ -547,9 +548,9 @@ private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui
     val hasSat = style.getLayer("lf-sat") != null
     if (satellite && !hasSat) {
         if (style.getSource("lf-sat-src") == null) style.addSource(org.maplibre.android.style.sources.RasterSource("lf-sat-src",
-            org.maplibre.android.style.sources.TileSet("2.2.0", no.lionflow.app.car.CarMap.SATELLITE_TILES).apply {
-                attribution = no.lionflow.app.car.CarMap.CREDIT_SATELLITE; maxZoom = 19f
-            }, 256))
+            org.maplibre.android.style.sources.TileSet("2.2.0", no.lionflow.app.car.CarMap.satelliteTiles(ctx)).apply {
+                attribution = no.lionflow.app.car.CarMap.satelliteCredit(ctx); maxZoom = 19f
+            }, no.lionflow.app.car.CarMap.satelliteTileSize(ctx)))
         val layer = org.maplibre.android.style.layers.RasterLayer("lf-sat", "lf-sat-src")
         val firstAbove = style.layers.firstOrNull { it is org.maplibre.android.style.layers.LineLayer || it is org.maplibre.android.style.layers.SymbolLayer }?.id
         if (firstAbove != null) style.addLayerBelow(layer, firstAbove) else style.addLayer(layer)

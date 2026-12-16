@@ -63,6 +63,7 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           NOBIL_API_KEY: ${{ secrets.NOBIL_API_KEY }}
+          MAPTILER_KEY: ${{ secrets.MAPTILER_KEY }}
         run: |
           gradle :app:assembleRelease :wear:assembleRelease --stacktrace --no-daemon
           # The Play bundle is built separately, without the GitHub self-updater's permissions.

@@ -26,9 +26,37 @@ import kotlin.math.min
  */
 internal object CarMap {
     const val CREDIT = "© OpenStreetMap"
-    const val CREDIT_SATELLITE = "Imagery © Esri, Maxar, Earthstar Geographics"
-    /** Satellite pictures (Esri World Imagery), as on the phone's map. */
-    const val SATELLITE_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+    private const val ESRI_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+    private const val ESRI_CREDIT = "Imagery © Esri, Maxar, Earthstar Geographics"
+    private const val MAPTILER_TILES = "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key="
+    private const val MAPTILER_CREDIT = "© MapTiler © OpenStreetMap contributors"
+    private const val MAPTILER_OUT = "maptilerOut"
+
+    /**
+     * Satellite pictures: MapTiler's (with LionFlow's key) while its monthly allowance lasts; Esri's World Imagery
+     * when the key is used up (MapTiler then refuses: tried again a day later) or the build has no key.
+     */
+    private fun maptiler(ctx: Context): Boolean {
+        if (no.lionflow.app.BuildConfig.MAPTILER_KEY.isBlank()) return false
+        val out = (ctx.applicationContext as no.lionflow.app.LionFlowApp).settings.raw(MAPTILER_OUT).toLongOrNull() ?: 0L
+        return System.currentTimeMillis() - out > 86_400_000L
+    }
+    private fun maptilerRefused(ctx: Context) = (ctx.applicationContext as no.lionflow.app.LionFlowApp).settings.setRaw(MAPTILER_OUT, System.currentTimeMillis().toString())
+
+    /** Checks once that MapTiler still takes the key (before the phone's map asks it for pictures). Off the main thread. */
+    fun checkSatellite(ctx: Context) {
+        if (!maptiler(ctx)) return
+        try {
+            val req = Request.Builder().url(MAPTILER_TILES.replace("{z}/{x}/{y}", "0/0/0") + no.lionflow.app.BuildConfig.MAPTILER_KEY).header("User-Agent", Http.CONTACT_AGENT).build()
+            Http.client.newCall(req).execute().use { r -> if (r.code in listOf(401, 403, 429)) maptilerRefused(ctx) }
+        } catch (_: Exception) { }
+    }
+
+    /** The tile address for map libraries, with {z}, {x} and {y}. */
+    fun satelliteTiles(ctx: Context): String = if (maptiler(ctx)) MAPTILER_TILES + no.lionflow.app.BuildConfig.MAPTILER_KEY else ESRI_TILES
+    /** MapTiler's tiles are 512 pixels, Esri's 256. */
+    fun satelliteTileSize(ctx: Context): Int = if (maptiler(ctx)) 512 else 256
+    fun satelliteCredit(ctx: Context): String = if (maptiler(ctx)) MAPTILER_CREDIT else ESRI_CREDIT
 
     /** Whether the maps show satellite pictures: chosen on the map on the phone or with the button in the car. */
     fun satellite(ctx: Context): Boolean = (ctx.applicationContext as no.lionflow.app.LionFlowApp).settings.raw("mapSatellite") == "1"
@@ -48,11 +76,19 @@ internal object CarMap {
         val dir = File(ctx.cacheDir, "car-tiles/${if (satellite) "sat" else "osm"}/$z/$x").apply { mkdirs() }
         val file = File(dir, if (satellite) "$y.jpg" else "$y.png")
         val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < 30L * 86_400_000L
-        val url = if (satellite) SATELLITE_TILES.replace("{z}", "$z").replace("{y}", "$y").replace("{x}", "$x") else "https://tile.openstreetmap.org/$z/$x/$y.png"
-        val bytes = if (fresh) file.readBytes() else try {
+        fun address(template: String) = template.replace("{z}", "$z").replace("{y}", "$y").replace("{x}", "$x")
+        fun fetch(url: String): Pair<Int, ByteArray?> {
             val req = Request.Builder().url(url).header("User-Agent", Http.CONTACT_AGENT).build()
-            Http.client.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.bytes() else null }
-                ?.also { try { file.writeBytes(it) } catch (_: Exception) { } }
+            return Http.client.newCall(req).execute().use { r -> r.code to (if (r.isSuccessful) r.body?.bytes() else null) }
+        }
+        val bytes = if (fresh) file.readBytes() else try {
+            var got = fetch(if (satellite) address(satelliteTiles(ctx)) else "https://tile.openstreetmap.org/$z/$x/$y.png")
+            // MapTiler's allowance used up (or the key refused): Esri's pictures from now on, for a day.
+            if (satellite && got.second == null && got.first in listOf(401, 403, 429) && maptiler(ctx)) {
+                maptilerRefused(ctx)
+                got = fetch(address(ESRI_TILES))
+            }
+            got.second?.also { try { file.writeBytes(it) } catch (_: Exception) { } }
         } catch (_: Exception) { if (file.exists()) file.readBytes() else null }
         val b = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: return null
         mem.put(key, b)

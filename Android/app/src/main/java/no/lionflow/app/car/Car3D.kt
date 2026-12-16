@@ -46,10 +46,10 @@ internal object Car3D {
     }
 
     /** The satellite pictures with the buildings on top. */
-    private fun satelliteStyle(): String = """
+    private fun satelliteStyle(ctx: Context): String = """
         {"version":8,
          "sources":{
-           "sat":{"type":"raster","tiles":["${CarMap.SATELLITE_TILES}"],"tileSize":256,"maxzoom":19},
+           "sat":{"type":"raster","tiles":["${CarMap.satelliteTiles(ctx)}"],"tileSize":${CarMap.satelliteTileSize(ctx)},"maxzoom":19},
            "openmaptiles":{"type":"vector","url":"https://tiles.openfreemap.org/planet"}},
          "layers":[{"id":"sat","type":"raster","source":"sat"}]}
     """.trimIndent()
@@ -71,7 +71,7 @@ internal object Car3D {
                 var s = snapper
                 if (s == null || snapperFor != key) {
                     s?.cancel()
-                    val style = (if (satellite) Style.Builder().fromJson(satelliteStyle()) else Style.Builder().fromUri(if (dark) DARK else LIGHT))
+                    val style = (if (satellite) Style.Builder().fromJson(satelliteStyle(ctx)) else Style.Builder().fromUri(if (dark) DARK else LIGHT))
                         .withLayer(buildings(dark && !satellite))
                     s = MapSnapshotter(ctx.applicationContext, MapSnapshotter.Options(w, h).withStyleBuilder(style).withCameraPosition(cam).withLogo(false).withPixelRatio(1f))
                     snapper = s; snapperFor = key

@@ -351,7 +351,7 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             stops = stops, endPct = live.pctAtEnd,
             // A round trip ends where it started: no name at the end of the line then.
             destName = if (r.name.trimEnd().endsWith("⇄")) "" else r.name.substringAfterLast("→ ").trim(), totalLabel = fmtDistance(r.totalKm, s),
-            map = if (follow != null) followPic else mapPic, credit = if (CarMap.satellite(carContext)) CarMap.CREDIT_SATELLITE else CarMap.CREDIT,
+            map = if (follow != null) followPic else mapPic, credit = if (CarMap.satellite(carContext)) CarMap.satelliteCredit(carContext) else CarMap.CREDIT,
             follow = follow,
             // No button that hands the drive to another maps app: not supported.
             navLabel = null,

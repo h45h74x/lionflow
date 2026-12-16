@@ -20,6 +20,8 @@ android {
         versionName = System.getenv("APP_VERSION_NAME") ?: "1.1.0-dev"
         // NOBIL charger API key, from GitHub Secrets (NOBIL_API_KEY); empty in local builds.
         buildConfigField("String", "NOBIL_KEY", "\"${System.getenv("NOBIL_API_KEY") ?: ""}\"")
+        // MapTiler key for the satellite pictures, from GitHub Secrets (MAPTILER_KEY); empty in local builds (Esri's then).
+        buildConfigField("String", "MAPTILER_KEY", "\"${System.getenv("MAPTILER_KEY") ?: ""}\"")
     }
 
     signingConfigs {
