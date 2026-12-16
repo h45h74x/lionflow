@@ -98,6 +98,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val lf = app as LionFlowApp
     private val api = lf.api
     private val remote = lf.remote
+    /** Commands the car or its subscription doesn't take, as found out: their buttons are hidden. */
+    val unsupportedCommands get() = remote.unsupported
+    fun supports(service: String, known: Set<String>) = remote.supports(service, known)
     val settings = lf.settings
 
     private val _ui = MutableStateFlow(UiState())

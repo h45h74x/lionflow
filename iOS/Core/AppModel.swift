@@ -188,6 +188,7 @@ final class AppModel: ObservableObject {
         store.onChange = { @Sendable [weak self] _ in Task { @MainActor in self?.syncPrefs() } }
         tags.onChange = { @Sendable [weak self] in Task { @MainActor in self?.dataVersion += 1 } }
         ChargeLog.onChange = { @Sendable [weak self] in Task { @MainActor in self?.dataVersion += 1 } }
+        services.remote.onUnsupported = { @Sendable [weak self] in Task { @MainActor in self?.dataVersion += 1 } }
         let address = services.address
         ChargeLog.addressLookup = { @Sendable lat, lon in await address(lat, lon) }
         decideStartPhase()
@@ -1341,6 +1342,8 @@ final class AppModel: ObservableObject {
     }
 
     func horn() { runCommand("Horn") { p in await self.remote.horn(p) } }
+    /// Whether the car takes this command (as far as is known): buttons for those it doesn't are left out.
+    func supports(_ service: String) -> Bool { remote.supports(service) }
     func lights() { runCommand("Flash lights") { p in await self.remote.lights(p) } }
 
     func preconditioning(_ on: Bool) {

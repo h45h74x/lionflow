@@ -81,6 +81,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         otp.activate(smsCode.trim(), pin.trim())
         secure.put(K_OTP, otp.toJson())
         secure.put(K_PIN, pin.trim())
+        // A new setup (perhaps after a new subscription): every command gets a new chance.
+        forgetUnsupported()
         // Trade a first OTP for an MQTT token so the setup is verified end-to-end.
         // Peugeot sometimes rejects the very first code right after activation, so try a few fresh codes.
         var last: Exception? = null
@@ -189,6 +191,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 }
                 val reason = data.optString("reason")
                 var finalCode = if (code == "400" && reason.contains("no.matching.service.key")) "not_compatible" else code
+                if (finalCode == "not_compatible") services[id]?.let { markUnsupported(it) }
                 if (finalCode != "0" && finalCode != "1") {
                     describeRespData(services[id], data.optJSONObject("resp_data"))?.let { reasons[id] = it }
                     reason.trim('[', ']').ifBlank { null }?.let { peugeotReasons[id] = it }
@@ -214,6 +217,38 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         c.subscribe("psa/RemoteServices/to/cid/${api.customerId}/#", 0)
         client = c
         c
+    }
+
+    // ---------------- commands the car doesn't take ----------------
+
+    /**
+     * Commands the car or its subscription doesn't take (Peugeot answers "no matching service"), per car, as
+     * "VIN|/Horn": their buttons are hidden. Set up remote control again to try them all once more.
+     */
+    val unsupported = kotlinx.coroutines.flow.MutableStateFlow(secure.get(K_UNSUPPORTED)?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: emptySet())
+
+    private fun serviceKey(service: String) = "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
+
+    private fun markUnsupported(service: String) {
+        val vin = api.cachedVehicle()?.vin ?: return
+        val entry = "$vin|${serviceKey(service)}"
+        if (entry in unsupported.value) return
+        val next = unsupported.value + entry
+        unsupported.value = next
+        secure.put(K_UNSUPPORTED, next.joinToString(","))
+        addLog("${serviceKey(service)}: the car or its subscription doesn't take this command; its button is hidden")
+    }
+
+    /** Whether the car in use takes [service] ("/Horn", "/Lights", "/Doors", "/ThermalPrecond", "/VehCharge"), as far as is known. */
+    fun supports(service: String, known: Set<String> = unsupported.value): Boolean {
+        val vin = api.cachedVehicle()?.vin ?: return true
+        return "$vin|${serviceKey(service)}" !in known
+    }
+
+    /** Forgets which commands were refused, so every button shows again (when remote control is set up again). */
+    fun forgetUnsupported() {
+        unsupported.value = emptySet()
+        secure.put(K_UNSUPPORTED, null)
     }
 
     private fun mapCode(code: String, reason: String? = null, peugeotReason: String? = null): CommandResult {
@@ -562,5 +597,6 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         const val K_MQTT_EXP = "mqtt_expires"
         const val K_MQTT_REFRESH = "mqtt_refresh"
         const val K_MQTT_REFRESH_EXP = "mqtt_refresh_expires"
+        const val K_UNSUPPORTED = "unsupported_commands"
     }
 }

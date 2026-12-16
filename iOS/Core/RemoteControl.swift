@@ -80,6 +80,7 @@ final class Deferred<T>: @unchecked Sendable {
 final class RemoteControl: @unchecked Sendable {
     static let kOtp = "otp_state"
     static let kPin = "security_code"
+    static let kUnsupported = "unsupported_commands"
     static let kMqttAccess = "mqtt_access"
     static let kMqttExp = "mqtt_expires"
     static let kMqttRefresh = "mqtt_refresh"
@@ -117,6 +118,8 @@ final class RemoteControl: @unchecked Sendable {
     private var lowLogged: Int64 = 0
     /// The 12 V battery's last reading when it is low (see `Battery12`), else nil.
     var low12V: @Sendable () -> Double? = { nil }
+    /// Called when a command turned out not to be taken by the car, so its button can go.
+    var onUnsupported: @Sendable () -> Void = {}
 
     init(_ api: StellantisApi, _ secure: SecureStore) {
         self.api = api
@@ -145,6 +148,37 @@ final class RemoteControl: @unchecked Sendable {
 
     var isSetUp: Bool { secure.get(Self.kOtp) != nil }
 
+    // MARK: commands the car doesn't take
+
+    /// Commands the car or its subscription doesn't take (the carmaker answers "no matching service"), per car, as
+    /// "VIN|/Horn": their buttons are hidden. Setting up remote control again gives them all a new chance.
+    private var unsupported: Set<String> {
+        Set((secure.get(Self.kUnsupported) ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty })
+    }
+
+    private func serviceKey(_ service: String) -> String {
+        let trimmed = service.drop(while: { $0 == "/" })
+        let first = trimmed.split(whereSeparator: { $0 == "/" || $0 == " " }).first.map(String.init) ?? String(trimmed)
+        return "/" + first
+    }
+
+    private func markUnsupported(_ service: String) {
+        guard let vin = api.cachedVehicle()?.vin else { return }
+        let entry = "\(vin)|\(serviceKey(service))"
+        var set = unsupported
+        guard !set.contains(entry) else { return }
+        set.insert(entry)
+        secure.put(Self.kUnsupported, set.sorted().joined(separator: ","))
+        addLog("\(serviceKey(service)): the car or its subscription doesn't take this command; its button is hidden")
+        onUnsupported()
+    }
+
+    /// Whether the car in use takes `service` ("/Horn", "/Lights", "/Doors", "/ThermalPrecond", "/VehCharge"), as far as is known.
+    func supports(_ service: String) -> Bool {
+        guard let vin = api.cachedVehicle()?.vin else { return true }
+        return !unsupported.contains("\(vin)|\(serviceKey(service))")
+    }
+
     /** Activate remote control with the SMS code and the security code of the carmaker's app. */
     func activate(_ smsCode: String, _ pin: String) async throws {
         let deviceId = String((api.currentAccessToken() ?? Otp.randomHex(8)).prefix(16))
@@ -153,6 +187,8 @@ final class RemoteControl: @unchecked Sendable {
         try await otp.activate(smsCode.trimmingCharacters(in: .whitespacesAndNewlines), code)
         secure.put(Self.kOtp, otp.toJson())
         secure.put(Self.kPin, code)
+        // A new setup (perhaps after a new subscription): every command gets a new chance.
+        secure.put(Self.kUnsupported, nil)
         // Trade a first one-time password for a token, so the setup is verified end to end.
         // The server sometimes rejects the very first code right after activation, so try a few fresh codes.
         var last: Error? = nil
@@ -272,6 +308,7 @@ final class RemoteControl: @unchecked Sendable {
         }
         let reason = data.optString("reason")
         var finalCode = (code == "400" && reason.contains("no.matching.service.key")) ? "not_compatible" : code
+        if finalCode == "not_compatible", let service = locked({ services[id] }) { markUnsupported(service) }
         if finalCode != "0" && finalCode != "1" {
             let service = locked { services[id] }
             if let d = Self.describeRespData(service, data.optJSONObject("resp_data")) { locked { reasons[id] = d } }

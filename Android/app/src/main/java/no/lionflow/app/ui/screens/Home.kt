@@ -441,12 +441,14 @@ private fun QuickActions(vm: AppViewModel, ui: UiState) {
     val confirm = LocalConfirm.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val locked = st?.locked ?: true
+        val unsupported by vm.unsupportedCommands.collectAsState()
         if (vm.remoteReady) {
-            if (no.lionflow.app.ui.Caps.lockState(st)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = true, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
+            if (no.lionflow.app.ui.Caps.lockState(st) && vm.supports("/Doors", unsupported)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = true, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
                 confirm(if (locked) "Unlock your car" else "Lock your car") { vm.lockCar(!locked) }
             }
-            QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
-            QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
+            // Buttons for commands the car or its subscription doesn't take are left out.
+            if (vm.supports("/Lights", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
+            if (vm.supports("/Horn", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
         }
         if (no.lionflow.app.ui.Caps.position(st)) QuickAction(Modifier.weight(1f), LfIcons.Pin, "Find car") { vm.setTab(Tab.Map) }
     }
@@ -732,12 +734,14 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
     // Quick actions
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val locked = st?.locked ?: true
+        val unsupported by vm.unsupportedCommands.collectAsState()
         if (vm.remoteReady) {
-            if (no.lionflow.app.ui.Caps.lockState(st)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = !locked, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
+            if (no.lionflow.app.ui.Caps.lockState(st) && vm.supports("/Doors", unsupported)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = !locked, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
                 confirm(if (locked) "Unlock your car" else "Lock your car") { vm.lockCar(!locked) }
             }
-            QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
-            QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
+            // Buttons for commands the car or its subscription doesn't take are left out.
+            if (vm.supports("/Lights", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
+            if (vm.supports("/Horn", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
         }
         if (no.lionflow.app.ui.Caps.position(st)) QuickAction(Modifier.weight(1f), LfIcons.Pin, "Find car") { vm.setTab(Tab.Map) }
     }

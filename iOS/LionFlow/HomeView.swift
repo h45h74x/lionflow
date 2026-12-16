@@ -664,14 +664,19 @@ private struct QuickActions: View {
         let locked = st?.locked ?? true
         HStack(spacing: 10) {
             if model.remoteReady {
-                if Caps.lockState(st) {
+                if Caps.lockState(st) && model.supports("/Doors") {
                     QuickAction(icon: locked ? LfIcons.lock : LfIcons.unlock, label: locked ? "Unlock" : "Lock", highlighted: true,
                                 busy: ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
                         confirm(locked ? "Unlock your car" : "Lock your car") { model.lockCar(!locked) }
                     }
                 }
-                QuickAction(icon: LfIcons.bulb, label: "Flash", busy: ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { model.lights() } }
-                QuickAction(icon: LfIcons.horn, label: "Horn", busy: ui.commandInProgress == "Horn") { confirm("Sound the horn") { model.horn() } }
+                // Buttons for commands the car or its subscription doesn't take are left out.
+                if model.supports("/Lights") {
+                    QuickAction(icon: LfIcons.bulb, label: "Flash", busy: ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { model.lights() } }
+                }
+                if model.supports("/Horn") {
+                    QuickAction(icon: LfIcons.horn, label: "Horn", busy: ui.commandInProgress == "Horn") { confirm("Sound the horn") { model.horn() } }
+                }
             }
             if Caps.position(st) { QuickAction(icon: LfIcons.pin, label: "Find car") { model.setTab(.map) } }
         }
