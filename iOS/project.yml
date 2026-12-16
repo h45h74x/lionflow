@@ -75,6 +75,14 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [no.lionflow.app.refresh]
         # Charging and pre-heating on the Lock Screen (iOS 16.1 and newer).
         NSSupportsLiveActivities: true
+        # CarPlay (see LionFlow/CarPlay.swift): used once Apple has granted LionFlow a CarPlay entitlement.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
     # The App Group the app shares with its widget (sideloading tools rename it: see Core/WidgetSnapshot.swift).
     entitlements:
       path: LionFlow/LionFlow.entitlements
