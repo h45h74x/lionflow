@@ -166,6 +166,29 @@ jobs:
           track: alpha
           status: completed
 
+      # The weekly release (pushed to main) also goes to everyone on Google Play, with the release notes from the
+      # head commit (Play allows 500 characters).
+      - name: Release notes for Google Play
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/whatsnew"
+          printf '%s' "$NOTES" | grep -v -i '^co-authored-by' | head -c 500 > "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
+
+      - name: Upload to Google Play (production)
+        if: ${{ env.HAS_PLAY_KEY == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip play]') }}
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: no.lionflow.app
+          releaseFiles: Android/LionFlow-${{ env.APP_VERSION_NAME }}.aab
+          releaseName: "${{ env.APP_VERSION_NAME }}"
+          track: production
+          status: completed
+          whatsNewDirectory: ${{ runner.temp }}/whatsnew
+
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
