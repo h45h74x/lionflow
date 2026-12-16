@@ -192,7 +192,7 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             sceneAsked = now
             val asked = heading
             val app = carContext.applicationContext
-            Car3D.request(app, w, h, lat, lon, asked, Car3D.zoomFor(lat, h, reach[zoom]) + 0.6, k.pal.dark, satellite) { made, why ->
+            Car3D.request(app, w, h, lat, lon, asked, Car3D.zoomFor(lat, h, reach[zoom]) + 0.6, reach[zoom], k.pal.dark, satellite) { made, why ->
                 if (made == null) {
                     sceneFails++
                     ui.log("3D map not made (${sceneFails}): ${why ?: "no reason given"}")

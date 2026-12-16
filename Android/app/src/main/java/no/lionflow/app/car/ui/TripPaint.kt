@@ -472,7 +472,8 @@ object TripPaint {
      * is drawn on the map (so it lies on the ground in 3D); the marks stand upright on top.
      */
     private fun followMap(c: Canvas, k: Kit, l: TripLayout, m: TripModel, f: TripModel.Follow) {
-        f.scene?.let { sceneMap(c, k, l, m, f, it); return }
+        // The real 3D picture when there is one; should it fail to draw, the laid-back map below.
+        f.scene?.let { sc -> val ok = try { sceneMap(c, k, l, m, f, sc); true } catch (_: Exception) { false }; if (ok) return }
         val u = k.u; val pal = k.pal
         val box = l.map
         val rad = 3.6f * u

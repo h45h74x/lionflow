@@ -28,6 +28,13 @@ class RealRangeTest {
         assertEquals(21.0, e.kwhPer100, 0.001)
     }
 
+    @Test fun shortTripsAreLeftOut() {
+        // 100 km at 18 kWh/100 km, and ten 2 km trips at 40 kWh/100 km: only the longer ones count.
+        val short = (1..10).map { trip(1, 2.0 + it * 0.001, 0.8) }
+        val e = RealRange.estimate(listOf(trip(1, 60.0, 10.8), trip(2, 40.0, 7.2)) + short, 100.0, "Electric", 50.0, now)!!
+        assertEquals(18.0, e.kwhPer100, 0.001)
+    }
+
     @Test fun nothingWithoutEnoughDrivingOrForHybrids() {
         assertNull(RealRange.estimate(listOf(trip(1, 30.0, 6.0)), 80.0, "Electric", 50.0, now))
         assertNull(RealRange.estimate(listOf(trip(1, 100.0, 20.0)), 80.0, "Hybrid", 12.0, now))

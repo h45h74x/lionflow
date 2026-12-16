@@ -26,6 +26,12 @@ final class RealRangeTests: XCTestCase {
         XCTAssertEqual(e?.kwhPer100 ?? 0, 21, accuracy: 0.001)
     }
 
+    func testShortTripsAreLeftOut() {
+        let short = (1...10).map { trip(1, 2.0 + Double($0) * 0.001, 0.8) }
+        let e = RealRange.estimate([trip(1, 60, 10.8), trip(2, 40, 7.2)] + short, batteryPct: 100, energyType: "Electric", usableKwh: 50, now: now)
+        XCTAssertEqual(e?.kwhPer100 ?? 0, 18, accuracy: 0.001)
+    }
+
     func testNothingWithoutEnoughDrivingOrForHybrids() {
         XCTAssertNil(RealRange.estimate([trip(1, 30, 6)], batteryPct: 80, energyType: "Electric", usableKwh: 50, now: now))
         XCTAssertNil(RealRange.estimate([trip(1, 100, 20)], batteryPct: 80, energyType: "Hybrid", usableKwh: 12, now: now))
