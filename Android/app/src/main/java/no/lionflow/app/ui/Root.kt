@@ -320,7 +320,7 @@ private fun TabContent(vm: AppViewModel, ui: UiState, settings: AppSettings, wid
     if (ui.tab == Tab.Map) { MapScreen(vm, ui, settings); return }
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = ui.refreshing,
-        onRefresh = { vm.refresh() },
+        onRefresh = { vm.refreshNow() },
         modifier = Modifier.fillMaxSize(),
     ) { TabScreens(vm, ui, settings, wide, expanded) }
 }

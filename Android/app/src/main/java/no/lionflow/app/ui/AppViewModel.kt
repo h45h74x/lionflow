@@ -711,8 +711,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshNow() {
         refresh()
         if (isDemo || !remote.isSetUp || _ui.value.status?.moving == true) return
+        val profile = api.profile
+        val vin = _ui.value.vehicle?.vin
         viewModelScope.launch {
-            remote.preWake(minIntervalMs = 60_000, force = true) { refreshAfterWake() }
+            remote.preWake(
+                minIntervalMs = 60_000,
+                force = true,
+                onUnsupported = {
+                    if (profile == api.profile && vin == _ui.value.vehicle?.vin) {
+                        toast("This car does not support the wake-up command. Showing the latest available car data.")
+                    }
+                },
+            ) {
+                if (profile == api.profile && vin == _ui.value.vehicle?.vin) refreshAfterWake(manual = true)
+            }
         }
     }
 
@@ -720,13 +732,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * The car got the wake-up. It then sends fresh data to Peugeot's server, which can take from a few seconds to about
      * a minute: read again after 4, 14, 34 and 74 seconds, until the data is new.
      */
-    private fun refreshAfterWake() {
+    private fun refreshAfterWake(manual: Boolean = false) {
         val sent = System.currentTimeMillis()
+        val profile = api.profile
+        val vin = _ui.value.vehicle?.vin
         viewModelScope.launch {
             for ((i, d) in listOf(4_000L, 10_000L, 20_000L, 40_000L).withIndex()) {
                 delay(d)
-                if (i > 0 && (_ui.value.status?.updatedAtMillis ?: 0L) >= sent - 15_000) break
+                if (profile != api.profile || vin != _ui.value.vehicle?.vin) return@launch
+                if (i > 0 && (_ui.value.status?.updatedAtMillis ?: 0L) >= sent - 15_000) return@launch
                 refresh()
+            }
+            if (manual) {
+                // refresh() starts an asynchronous request; allow the final read to complete.
+                delay(10_000L)
+                if (profile == api.profile && vin == _ui.value.vehicle?.vin &&
+                    !_ui.value.refreshing && (_ui.value.status?.updatedAtMillis ?: 0L) < sent - 15_000) {
+                    toast("No newer report from the car yet. Showing the latest available data.")
+                }
             }
         }
     }

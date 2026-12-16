@@ -45,7 +45,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private var client: MqttClient? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<String>>()
     private val progress = ConcurrentHashMap<String, (String) -> Unit>()
-    private val wakeWaiters = ConcurrentHashMap<String, () -> Unit>()
+    private val wakeWaiters = ConcurrentHashMap<String, (String) -> Unit>()
     private val finals = ConcurrentHashMap<String, (CommandResult) -> Unit>()
     private val services = ConcurrentHashMap<String, String>()
     // First tries that the car has received (903): an answer that follows within seconds lands here too, so a "500"
@@ -173,7 +173,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     if (code !in IN_PROGRESS) {
                         noteWakeAnswer(code)
                         wakeIds.remove(id)
-                        wakeWaiters.remove(id)?.let { cb -> if (code == "0" || code == "1") cb() }
+                        wakeWaiters.remove(id)?.invoke(if (code == "400" && data.optString("reason").contains("no.matching.service.key")) "not_compatible" else code)
                     }
                     return
                 }
@@ -417,7 +417,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
      * [onAwake] runs when the car confirms it is awake.
      * [spare12V]: skip it while the 12 V battery is low. Off when the user asked for it, or the car is on anyway.
      */
-    suspend fun preWake(minIntervalMs: Long, force: Boolean = false, spare12V: Boolean = !force, onAwake: () -> Unit = {}): Boolean {
+    suspend fun preWake(minIntervalMs: Long, force: Boolean = false, spare12V: Boolean = !force, onUnsupported: () -> Unit = {}, onAwake: () -> Unit = {}): Boolean {
         if (!isSetUp) return false
         val now = System.currentTimeMillis()
         if (now - lastWake < minIntervalMs) return false
@@ -438,7 +438,13 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 wakeDone = CompletableDeferred()
                 publish(c, "/VehCharge/state", JSONObject().put("action", "state")) { id ->
                     wakeIds.add(id)
-                    wakeWaiters[id] = onAwake
+                    wakeWaiters[id] = { code ->
+                        when (code) {
+                            "0", "1", "903" -> onAwake()
+                            "not_compatible" -> onUnsupported()
+                            else -> Unit
+                        }
+                    }
                 }
                 // Never let a lost answer hold up later commands.
                 val d = wakeDone
