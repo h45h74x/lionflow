@@ -42,7 +42,9 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(metric.pages.first?.stats[1].value, "10.0")
         XCTAssertEqual(imperial.pages.first?.stats[1].value, "28.2")
         XCTAssertEqual(imperial.pages.first?.stats[1].label, "MPG")
-        XCTAssertEqual(bars(imperial.pages[0])[0][0].texts[0], "28.2")
+        // The month chart of consumption (the first chart is the distance per month).
+        XCTAssertTrue(bars(imperial.pages[0]).joined().contains { $0.texts == ["28.2"] })
+        XCTAssertFalse(bars(metric.pages[0]).joined().contains { $0.texts == ["28.2"] })
     }
 
     func testOverviewAddsUp() {
