@@ -84,7 +84,16 @@ class TripModel(
      * [carX], [carY] where the car is in it; [heading] which way it drives (degrees from north); [tilt] for 3D,
      * where the map is laid down in front of the car and turned so the way ahead points up.
      */
-    class Follow(val view: MapView, val carX: Float, val carY: Float, val heading: Float, val tilt: Boolean)
+    class Follow(val view: MapView, val carX: Float, val carY: Float, val heading: Float, val tilt: Boolean, val scene: Scene? = null,
+                 val carLat: Double = 0.0, val carLon: Double = 0.0)
+
+    /**
+     * The map in real 3D (buildings standing up), made by the map library around [lat], [lon]: a picture as big as
+     * the map, and where a place lands in it (null when out of view).
+     */
+    class Scene(val bitmap: android.graphics.Bitmap, val lat: Double, val lon: Double, private val project: (Double, Double) -> android.graphics.PointF?) {
+        fun at(lat: Double, lon: Double): android.graphics.PointF? = try { project(lat, lon) } catch (_: Exception) { null }
+    }
 
     class Stop(val lat: Double, val lon: Double, val km: Double, val passed: Boolean, val next: Boolean, val pct: Double?, val about: Boolean)
     companion object {
@@ -463,6 +472,7 @@ object TripPaint {
      * is drawn on the map (so it lies on the ground in 3D); the marks stand upright on top.
      */
     private fun followMap(c: Canvas, k: Kit, l: TripLayout, m: TripModel, f: TripModel.Follow) {
+        f.scene?.let { sceneMap(c, k, l, m, f, it); return }
         val u = k.u; val pal = k.pal
         val box = l.map
         val rad = 3.6f * u
@@ -554,6 +564,77 @@ object TripPaint {
         c.drawPath(arrow, k.stroke(pal.orange, 0.7f * u))
         c.restore()
         if (pic == null) c.drawRoundRect(RectF(box.left + 0.5f, box.top + 0.5f, box.right - 0.5f, box.bottom - 0.5f), rad, rad, k.stroke(pal.line, max(1f, 0.18f * u)))
+    }
+
+    /** The map in real 3D: the picture as made, the route on it, the stops and the car where they land. */
+    private fun sceneMap(c: Canvas, k: Kit, l: TripLayout, m: TripModel, f: TripModel.Follow, sc: TripModel.Scene) {
+        val u = k.u; val pal = k.pal
+        val box = l.map
+        val rad = 3.6f * u
+        val n = min(m.lat.size, m.lon.size)
+        val at = m.at.coerceIn(0, n - 1)
+        val line = if (pal.dark) pal.accent else pal.accentInk
+        // The picture is as big as the map; drawn there as is.
+        val sx = box.width() / sc.bitmap.width; val sy = box.height() / sc.bitmap.height
+        fun place(lat: Double, lon: Double): Pair<Float, Float>? {
+            val p = sc.at(lat, lon) ?: return null
+            if (p.x.isNaN() || p.y.isNaN()) return null
+            return box.left + p.x * sx to box.top + p.y * sy
+        }
+        c.save()
+        c.clipPath(Path().apply { addRoundRect(box, rad, rad, Path.Direction.CW) })
+        c.drawBitmap(sc.bitmap, null, box, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        // The route near the car, point by point where each lands in the picture (only points in front of the camera).
+        val near = RectF(box.left - box.width(), box.top - box.height() * 0.2f, box.right + box.width(), box.bottom + box.height())
+        fun path(from: Int, to: Int): Path {
+            val p = Path()
+            var drawing = false
+            for (i in from..to) {
+                val q = place(m.lat[i], m.lon[i])
+                if (q != null && near.contains(q.first, q.second)) { if (drawing) p.lineTo(q.first, q.second) else { p.moveTo(q.first, q.second); drawing = true } }
+                else drawing = false
+            }
+            return p
+        }
+        if (at > 0) {
+            val driven = path(0, at)
+            c.drawPath(driven, k.stroke(Kit.alpha(pal.bg, 0.55f), 2.6f * u))
+            c.drawPath(driven, k.stroke(pal.driven, 1.6f * u))
+        }
+        if (at < n - 1) {
+            val ahead = path(at, n - 1)
+            c.drawPath(ahead, k.stroke(Kit.alpha(if (pal.dark) pal.bg else 0xFFFFFFFF.toInt(), 0.75f), 3.2f * u))
+            c.drawPath(ahead, k.stroke(line, 1.9f * u))
+        }
+        c.restore()
+
+        fun onScreen(lat: Double, lon: Double): Pair<Float, Float>? {
+            val q = place(lat, lon) ?: return null
+            val keep = 2f * u
+            return if (q.first in box.left + keep..box.right - keep && q.second in box.top + box.height() * 0.1f + keep..l.panel.top - keep) q else null
+        }
+        for (s in m.stops) onScreen(s.lat, s.lon)?.let { (x, y) ->
+            k.bolt(c, x, y, 3f * u, if (s.passed) pal.driven else pal.accent, if (s.passed) pal.card else pal.onAccent)
+            val pct = s.pct
+            if (!s.passed && pct != null) {
+                val text = (if (s.about) "≈" else "") + "${pct.coerceIn(0.0, 100.0).roundToInt()}%"
+                if (s.next) k.pill(c, text, x, y - 6.8f * u, 3.3f, k.level(pct), pal.onAccent, null)
+                else k.pill(c, text, x, y - 6.8f * u, 3.3f, pal.card, pal.text, pal.line)
+            }
+        }
+        onScreen(m.lat[n - 1], m.lon[n - 1])?.let { (ex, ey) ->
+            c.drawCircle(ex, ey, 2.9f * u, k.fill(pal.bg))
+            c.drawCircle(ex, ey, 2.4f * u, k.fill(pal.text))
+            c.drawCircle(ex, ey, 1f * u, k.fill(pal.bg))
+        }
+        // The car, pointing up (the picture is turned the way it drives), where it is now.
+        val carPx = place(f.carLat, f.carLon) ?: place(sc.lat, sc.lon) ?: return
+        val cx = carPx.first; val cy = carPx.second
+        val r = 3.8f * u
+        c.drawCircle(cx, cy, r * 1.9f, k.fill(Kit.alpha(pal.orange, 0.22f)))
+        val arrow = Path().apply { moveTo(cx, cy - r * 1.25f); lineTo(cx + r, cy + r); lineTo(cx, cy + r * 0.45f); lineTo(cx - r, cy + r); close() }
+        c.drawPath(arrow, k.fill(0xFFFFFFFF.toInt()))
+        c.drawPath(arrow, k.stroke(pal.orange, 0.7f * u))
     }
 
     /** The line at the bottom: start → stops → end, with the car on it. */

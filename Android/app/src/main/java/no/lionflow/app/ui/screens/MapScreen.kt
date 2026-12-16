@@ -114,6 +114,8 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleLoaded by remember { mutableStateOf<Style?>(null) }
     var is3d by remember { mutableStateOf(false) }
+    // Satellite pictures under the roads and names; the same choice as in the car.
+    var satellite by remember { mutableStateOf(no.lionflow.app.car.CarMap.satellite(ctx)) }
     var filter by remember { mutableStateOf("all") }
     var selected by remember { mutableStateOf<Charger?>(null) }
     /** A charger along the planned route that was tapped on the map. */
@@ -188,9 +190,9 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val planning = p.open && p.route != null
     val routeJson = remember(p.route) { p.route?.let { lineJson(it) } }
     val visible = if (planning) emptyList() else ui.chargers.filter { filter == "all" || it.maxKw >= 50 }
-    LaunchedEffect(styleLoaded, visible, ui.myLat, ui.status?.lat, is3d, c.isDark, routeJson, p.plan, p.chargers, planning) {
+    LaunchedEffect(styleLoaded, visible, ui.myLat, ui.status?.lat, is3d, satellite, c.isDark, routeJson, p.plan, p.chargers, planning) {
         val st = styleLoaded ?: return@LaunchedEffect
-        try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null) } catch (_: Exception) { }
+        try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null, satellite) } catch (_: Exception) { }
     }
     // While the map is on show: the car's position as often as it is worth asking while the car drives (every
     // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
@@ -307,6 +309,10 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 MapButton("2D", !is3d) { is3d = false }
                 Box(Modifier.width(48.dp).height(1.dp).background(c.line))
                 MapButton("3D", is3d) { is3d = true }
+                Box(Modifier.width(48.dp).height(1.dp).background(c.line))
+                IconMapButton(if (satellite) LfIcons.Map else LfIcons.Globe, if (satellite) "Map" else "Satellite") {
+                    satellite = !satellite; no.lionflow.app.car.CarMap.setSatellite(ctx, satellite)
+                }
             }
             Column(Modifier.shadow(6.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(16.dp))) {
                 IconMapButton(LfIcons.Plus, "Zoom in") { map?.animateCamera(CameraUpdateFactory.zoomIn()) }
@@ -536,7 +542,20 @@ private fun addCarSymbols(ctx: Context, style: Style, accent: Int) {
     style.addImage("lf-car-plain", car(false))
 }
 
-private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui: UiState, accent: Color, dark: Boolean, is3d: Boolean, routeJson: String?, planner: Planner?) {
+private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui: UiState, accent: Color, dark: Boolean, is3d: Boolean, routeJson: String?, planner: Planner?, satellite: Boolean = false) {
+    // Satellite pictures: above the land and water, under the roads and names (and everything LionFlow draws).
+    val hasSat = style.getLayer("lf-sat") != null
+    if (satellite && !hasSat) {
+        if (style.getSource("lf-sat-src") == null) style.addSource(org.maplibre.android.style.sources.RasterSource("lf-sat-src",
+            org.maplibre.android.style.sources.TileSet("2.2.0", no.lionflow.app.car.CarMap.SATELLITE_TILES).apply {
+                attribution = no.lionflow.app.car.CarMap.CREDIT_SATELLITE; maxZoom = 19f
+            }, 256))
+        val layer = org.maplibre.android.style.layers.RasterLayer("lf-sat", "lf-sat-src")
+        val firstAbove = style.layers.firstOrNull { it is org.maplibre.android.style.layers.LineLayer || it is org.maplibre.android.style.layers.SymbolLayer }?.id
+        if (firstAbove != null) style.addLayerBelow(layer, firstAbove) else style.addLayer(layer)
+    } else if (!satellite && hasSat) {
+        style.removeLayer("lf-sat")
+    }
     addSymbols(ctx, style, accent.toArgb())
     // All layers once, bottom to top: route, nearby chargers, chargers along the route, stops, car and phone.
     if (style.getSource("lf-route-src") == null) {

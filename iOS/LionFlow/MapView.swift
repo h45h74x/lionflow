@@ -115,6 +115,8 @@ private struct CarMap: UIViewRepresentable {
     var onSelectPlan: (String?) -> Void = { _ in }
     /** The map stopped moving, zoomed in enough: the part on show (south, west, north, east), to load its chargers. */
     var onRegion: (Double, Double, Double, Double) -> Void = { _, _, _, _ in }
+    /** Satellite pictures with the roads and names on top, instead of the street map. */
+    var satellite = false
     let onSelect: (Charger?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -135,6 +137,8 @@ private struct CarMap: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         map.overrideUserInterfaceStyle = dark ? .dark : .light
+        let type: MKMapType = satellite ? .hybridFlyover : .standard
+        if map.mapType != type { map.mapType = type }
         map.showsUserLocation = showsUser
         // Apple's logo and legal link, the compass and the scale stay clear of the app's own buttons and card.
         let margins = UIEdgeInsets(top: 68, left: 4, bottom: covered, right: 4)
@@ -338,6 +342,8 @@ private struct MapScreen: View {
     @State private var selPlan: String?
     /** The list of saved trips, opened from its chip on the map. */
     @State private var showSaved = false
+    /** Satellite pictures on the map (remembered). */
+    @AppStorage("mapSatellite") private var satellite = false
     /** The plan's sheet on a phone: tall, or small so the map shows. */
     @State private var tall = true
 
@@ -449,7 +455,7 @@ private struct MapScreen: View {
             CarMap(car: car, carHeading: st?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus,
                    covered: p.open ? (showSheet ? sheetH : 0) : cardHeight + 20,
                    route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil },
-                   onRegion: { model.loadChargersInView($0, $1, $2, $3) }) { selected = $0 }
+                   onRegion: { model.loadChargersInView($0, $1, $2, $3) }, satellite: satellite) { selected = $0 }
                 .ignoresSafeArea(edges: .top)
             if !p.open {
                 browse(st)
@@ -484,6 +490,15 @@ private struct MapScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Satellite pictures or the street map.
+                Button(action: { satellite.toggle() }) {
+                    LfIcon(satellite ? "map.fill" : "globe.europe.africa.fill", c.text, 20).frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.card))
+                        .softShadow(c, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(LfPress())
+                .accessibilityLabel(Text(verbatim: tr(satellite ? "Map" : "Satellite")))
                 Button(action: showMe) {
                     LfIcon("location.fill", Color(hex: 0xFF3D7BE0), 20).frame(width: 48, height: 48)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.card))
