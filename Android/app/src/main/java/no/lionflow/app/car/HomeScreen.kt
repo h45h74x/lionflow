@@ -184,7 +184,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             (ui.guard.speed.value ?: 0f.takeIf { ui.guard.parked.value })?.let { v -> (v * (if (miles) 2.23694f else 3.6f)).roundToInt() },
             if (miles) "mph" else "km/h", if (miles) 80f else 130f,
         )
-        // The time (some cars show no clock while Android Auto is on screen), at the top right. Redrawn every second.
+        // The time (some cars show no clock while Android Auto is on screen), above the speed. Redrawn every second.
         val clock = if ("clock" in hidden) null else android.text.format.DateFormat.getTimeFormat(carContext).format(java.util.Date())
         return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed, photo(hidden), clock)
     }

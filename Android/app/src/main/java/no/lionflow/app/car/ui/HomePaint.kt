@@ -11,8 +11,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The start screen: the car's photo over the whole screen (if chosen), the car's name and the time at the top, the
- * battery in large type on the left, the speed on the right, and the tiles along the bottom.
+ * The start screen: the car's photo over the whole screen (if chosen), the car's name at the top, the battery in
+ * large type on the left, the time and the speed on the right, and the tiles along the bottom.
  */
 class HomeModel(
     val title: String,
@@ -26,7 +26,7 @@ class HomeModel(
     val speed: Speed? = null,
     /** The photo of the car from the phone app, as the background (null: none, or not shown). */
     val photo: android.graphics.Bitmap? = null,
-    /** The time, at the top right (null: not shown). */
+    /** The time, on the right above the speed (null: not shown). */
     val clock: String? = null,
 ) {
     /** [value] in whole km/h or mph (null: not known yet); [top] is the top of the scale (kept for other layouts). */
@@ -139,14 +139,17 @@ object HomePaint {
         // The type size of the battery and the speed: large, as much as the space allows.
         val big = (hero.height() * 0.42f).coerceIn(9f * u, 27f * u).coerceAtMost(hero.width() * 0.17f)
         val sp = m.speed
-        val speedW = if (sp != null) speedWidth(k, big) else 0f
+        val clock = m.clock
+        // The time and the speed together on the right.
+        val right = sp != null || clock != null
+        val speedW = if (right) rightWidth(k, big, sp, clock) else 0f
         // With a photo some of it stays free between the battery and the speed: tapping it opens the car's details.
-        val leftMax = hero.right - (if (sp != null) speedW + 4f * u else 0f) - (if (bd != null) 8f * u else 0f)
+        val leftMax = hero.right - (if (right) speedW + 4f * u else 0f) - (if (bd != null) 8f * u else 0f)
         val gaugeRight = drawBattery(c, k, RectF(hero.left + 0.6f * u, hero.top, leftMax, hero.bottom), m, big, shadow)
         hits += Hit(RectF(hero.left, hero.top, gaugeRight, hero.bottom), GAUGE)
-        if (sp != null) drawSpeed(c, k, RectF(hero.right - speedW, hero.top, hero.right - 0.6f * u, hero.bottom), sp, big, shadow)
+        if (right) drawRight(c, k, RectF(hero.right - speedW, hero.top, hero.right - 0.6f * u, hero.bottom), sp, clock, big, shadow)
         if (bd != null) {
-            val r = RectF(gaugeRight + 1f * u, hero.top, (if (sp != null) hero.right - speedW - 1f * u else hero.right), hero.bottom)
+            val r = RectF(gaugeRight + 1f * u, hero.top, (if (right) hero.right - speedW - 1f * u else hero.right), hero.bottom)
             if (r.width() > 4f * u) hits += Hit(r, PHOTO)
         }
     }
@@ -156,23 +159,13 @@ object HomePaint {
         return p
     }
 
-    /** The car's name with a dot in the colour of how fresh the status is, the line under it, and the time at the right. */
+    /** The car's name, and under it a dot in the colour of how fresh the status is and the status line. */
     private fun drawHeader(c: Canvas, k: Kit, m: HomeModel, shadow: Boolean) {
         val u = k.u; val pal = k.pal
         val h = k.st.header
         val cy = h.centerY()
         val x = h.left + 3.2f * u
-        var right = k.st.titleRight
-        m.clock?.let { t ->
-            // Kept well clear of the car's own buttons, which can be a little wider than reserved for them.
-            val cr = right - h.height() * 0.8f
-            val cp = shadowed(k.text(0f, pal.text, Kit.bold, Paint.Align.RIGHT).apply { textSize = min(h.height() * 0.6f, 9.5f * u) }, k, shadow)
-            val w = cp.measureText(t)
-            if (cr - x > w + 24f * u) {
-                c.drawText(t, cr, k.mid(cp, cy), cp)
-                right = cr - w - 4f * u
-            }
-        }
+        val right = k.st.titleRight
         val room = right - x
         if (room <= 6f * u) return
         val sub = m.status.takeIf { it.isNotBlank() }
@@ -188,22 +181,32 @@ object HomePaint {
         c.drawText(k.ellipsize(sub, sp, room - dot * 2 - 1.8f * u), x + dot * 2 + 1.8f * u, sy, sp)
     }
 
-    private fun speedWidth(k: Kit, big: Float): Float {
-        val p = k.text(0f, k.pal.text, Kit.bold).apply { textSize = big * 1.05f }
-        return p.measureText("188")
+    private fun rightWidth(k: Kit, big: Float, sp: HomeModel.Speed?, clock: String?): Float {
+        val p = k.text(0f, 0, Kit.bold)
+        var w = 0f
+        if (sp != null) { p.textSize = big * 1.05f; w = p.measureText("188") }
+        if (clock != null) { p.textSize = big * 0.4f; w = max(w, p.measureText(clock)) }
+        return w
     }
 
-    /** The speed in large type, right-aligned, with the unit under it. */
-    private fun drawSpeed(c: Canvas, k: Kit, r: RectF, sp: HomeModel.Speed, big: Float, shadow: Boolean) {
+    /** The time and, under it, the speed in large type with the unit; centred on each other at the right. */
+    private fun drawRight(c: Canvas, k: Kit, r: RectF, sp: HomeModel.Speed?, clock: String?, big: Float, shadow: Boolean) {
         val pal = k.pal
+        val tp = shadowed(k.text(0f, pal.text, Kit.bold, Paint.Align.CENTER).apply { textSize = big * 0.4f }, k, shadow)
         val np = shadowed(k.text(0f, pal.text, Kit.bold, Paint.Align.CENTER).apply { textSize = big * 1.05f }, k, shadow)
-        val up = shadowed(k.text(0f, pal.text, Kit.bold, Paint.Align.CENTER).apply { textSize = big * 0.3f }, k, shadow)
-        val cap = np.textSize * 0.72f
-        val block = cap + big * 0.2f + up.textSize * 0.72f
-        val top = r.centerY() - block / 2f
-        val cx = r.right - k.text(0f, 0, Kit.bold).apply { textSize = big * 1.05f }.measureText("188") / 2f
-        c.drawText(sp.value?.toString() ?: "–", cx, top + cap, np)
-        c.drawText(sp.unit, cx, top + block, up)
+        val up = shadowed(k.text(0f, Kit.alpha(pal.text, 0.8f), Kit.bold, Paint.Align.CENTER).apply { textSize = big * 0.26f }, k, shadow)
+        val clockH = if (clock != null) tp.textSize * 0.72f else 0f
+        val gapC = if (clock != null && sp != null) big * 0.34f else 0f
+        val speedH = if (sp != null) np.textSize * 0.72f + big * 0.2f + up.textSize * 0.72f else 0f
+        var y = r.centerY() - (clockH + gapC + speedH) / 2f
+        val cx = r.centerX()
+        if (clock != null) { y += clockH; c.drawText(clock, cx, y, tp); y += gapC }
+        if (sp != null) {
+            y += np.textSize * 0.72f
+            c.drawText(sp.value?.toString() ?: "–", cx, y, np)
+            y += big * 0.2f + up.textSize * 0.72f
+            c.drawText(sp.unit, cx, y, up)
+        }
     }
 
     /** The battery: the level in large type, a bar under it, the range, and what the car is doing in one row. Returns its right edge. */
@@ -270,10 +273,7 @@ object HomePaint {
                 val tp = shadowed(k.text(3.9f, col, Kit.medium), k, shadow)
                 val w = (if (i > 0) sep * 2 else 0f) + icon + 1.6f * u + tp.measureText(ln.text)
                 if (x + w > r.right) break
-                if (i > 0) {
-                    c.drawLine(x + sep, cy - 2.2f * u, x + sep, cy + 2.2f * u, k.stroke(Kit.alpha(pal.text, 0.35f), max(1f, 0.2f * u)))
-                    x += sep * 2
-                }
+                if (i > 0) x += sep * 2
                 k.icon(c, ln.icon, x + icon / 2f, cy, icon, if (ln.tone == Tone.TEXT) pal.text else col)
                 x += icon + 1.6f * u
                 c.drawText(ln.text, x, k.mid(lp, cy), tp)
