@@ -97,7 +97,7 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
     val temps = vm.reportTemps
     val tempsState = vm.reportTempsState
     val lang = L10n.locale
-    val report = remember(ui.trips, sessions, places, temps, tempsState, s.distanceUnit, s.tempUnit, s.carName, s.keepTrips, lang, st?.energyType) {
+    val report = remember(ui.trips, sessions, places, temps, tempsState, s.distanceUnit, s.tempUnit, s.fuelEconomyUnit, s.carName, s.keepTrips, lang, st?.energyType) {
         val fuel = st?.energyType == "Fuel" || st?.isMildHybrid == true ||
             (Caps.fuel(st) && ui.trips.none { (it.kwh ?: 0.0) > 0 } && ui.trips.any { (it.liters ?: 0.0) > 0 })
         val charges = sessions.map { x ->
@@ -118,7 +118,7 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
                 health = if (st?.residualKwh != null) ChargeSession.healthEstimate(no.lionflow.app.model.ChargeLog.healthSessions(newKwh), newKwh)?.first else null,
                 tempNote = tempNote,
             ),
-            Reports.Units(miles = s.distanceUnit == "mi", fahrenheit = s.tempUnit == "f", locale = lang, tr = { L10n.tr(it) }),
+            Reports.Units(miles = s.distanceUnit == "mi", fahrenheit = s.tempUnit == "f", locale = lang, fuelEconomyUnit = s.fuelEconomyUnit, tr = { L10n.tr(it) }),
         )
     }
 

@@ -1,5 +1,6 @@
 package no.lionflow.app.ui.screens
 
+import no.lionflow.app.model.FuelEconomy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -344,6 +345,7 @@ private fun UpdateCard(vm: AppViewModel, ui: UiState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val c = LocalLf.current
@@ -352,10 +354,13 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (st?.energyType == "Fuel") "Fuel" else "Battery", style = Type.body, color = c.muted)
-                Text(buildAnnotatedString {
-                    append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
-                    withStyle(SpanStyle(fontSize = 30.sp)) { append(" %") }
-                }, style = Type.big.copy(fontSize = 64.sp, fontWeight = FontWeight.Bold), color = c.text)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(buildAnnotatedString {
+                        append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
+                        withStyle(SpanStyle(fontSize = 30.sp)) { append(" %") }
+                    }, style = Type.big.copy(fontSize = 64.sp, fontWeight = FontWeight.Bold), color = c.text)
+                    AuxBatteryIndicator(st)
+                }
             }
             Column(
                 Modifier.clip(RoundedCornerShape(20.dp)).background(c.accent).padding(horizontal = 18.dp, vertical = 12.dp),
@@ -395,6 +400,17 @@ private fun realRangeLine(ui: UiState, s: AppSettings): String? {
     val use = if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", 100 / e.kwhPer100 / 1.609344)
         else String.format(java.util.Locale.US, "%.1f kWh/100 km", e.kwhPer100)
     return no.lionflow.app.ui.l10n.L10n.tr("From your driving: ≈ {0} at {1}").replace("{0}", fmtDistance(e.km, s)).replace("{1}", use)
+}
+
+/** Auxiliary battery is separate from the fuel/traction energy in the main gauge. */
+@Composable
+private fun AuxBatteryIndicator(st: no.lionflow.app.model.VehicleStatus?) {
+    val reading = st?.let { no.lionflow.app.model.Battery12.reading(it.raw) } ?: return
+    val c = LocalLf.current
+    Column(Modifier.padding(top = 4.dp)) {
+        Text("12 V", style = Type.tiny, color = c.muted)
+        androidx.compose.material3.Text(no.lionflow.app.model.Battery12.label(reading), style = Type.label, color = if (no.lionflow.app.model.Battery12.isLow(reading)) c.orangeInk else c.text)
+    }
 }
 
 @Composable
@@ -537,7 +553,7 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     listOfNotNull(
                         "${week.size} trips",
                         if (kmE > 1 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100)) else null,
-                        week.filter { it.liters != null }.let { f -> val l = f.sumOf { it.liters ?: 0.0 }; val d = f.sumOf { it.distanceKm }; if (d > 1 && l > 0) String.format(java.util.Locale.US, "%.1f l/100 km", l / d * 100) else null },
+                        week.filter { it.liters != null }.let { f -> val l = f.sumOf { it.liters ?: 0.0 }; val d = f.sumOf { it.distanceKm }; if (d > 1 && l > 0) FuelEconomy.format(l / d * 100, s.fuelEconomyUnit) else null },
                     ).joinToString(" · "),
                     style = Type.small, color = c.muted,
                 )
@@ -680,10 +696,13 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(if (ui.status?.energyType == "Fuel") "Fuel" else "Battery", style = Type.small, color = c.muted)
-                Text(buildAnnotatedString {
-                    append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
-                    withStyle(SpanStyle(color = c.muted, fontSize = 26.sp)) { append(" %") }
-                }, style = Type.big, color = c.text)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(buildAnnotatedString {
+                        append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
+                        withStyle(SpanStyle(color = c.muted, fontSize = 26.sp)) { append(" %") }
+                    }, style = Type.big, color = c.text)
+                    AuxBatteryIndicator(st)
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("≈ ${fmtDistance(st?.rangeKm, s)}", style = Type.display.copy(fontSize = 24.sp), color = c.text)

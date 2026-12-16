@@ -1,5 +1,6 @@
 package no.lionflow.app.car
 
+import no.lionflow.app.model.FuelEconomy
 import no.lionflow.app.ui.l10n.tr
 
 import android.content.Intent
@@ -422,7 +423,7 @@ class TripsScreen(ctx: CarContext) : Screen(ctx) {
         val avg = if (km > 1 && kwh > 0) kwh / km * 100 else null
         list.addItem(Row.Builder()
             .setTitle(tr("Last 7 days: ${fmtDistance(km, s)} · ${week.size} trips"))
-            .addText(tr(avg?.let { consumption(it, s) } ?: "Consumption not reported"))
+            .addText(tr(listOfNotNull(avg?.let { consumption(it, s) }, week.filter { (it.liters ?: 0.0) > 0 }.let { fuel -> val d = fuel.sumOf { it.distanceKm }; if (d > 0) FuelEconomy.format(fuel.sumOf { it.liters ?: 0.0 } / d * 100, s.fuelEconomyUnit) else null }).joinToString(" · ").ifBlank { "Consumption not reported" }))
             .setImage(carContext.icon(R.drawable.ic_car_history)).build())
 
         val day = java.text.SimpleDateFormat("EEE d MMM", no.lionflow.app.ui.l10n.L10n.locale)
@@ -433,8 +434,8 @@ class TripsScreen(ctx: CarContext) : Screen(ctx) {
             val whenTxt = start?.let { d -> (if (day.format(d) == today) "Today" else day.format(d)) + " " + time.format(d) } ?: "Trip"
             val bits = mutableListOf<String>()
             t.durationSec?.takeIf { it > 0 }?.let { sec -> val m = (sec / 60).toInt(); bits += if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" }
-            if (mildHybrid) t.avgLPer100?.let { bits += String.format(java.util.Locale.US, "%.1f l/100 km", it) }
-            else t.avgKwhPer100?.let { bits += consumption(it, s) }
+            t.avgLPer100?.let { bits += FuelEconomy.format(it, s.fuelEconomyUnit) }
+            if (!mildHybrid) t.avgKwhPer100?.let { bits += consumption(it, s) }
             t.avgSpeedKmh?.takeIf { it > 0 }?.let { v -> bits += if (s.distanceUnit == "mi") "${Math.round(v * 0.621371)} mph avg" else "${Math.round(v)} km/h avg" }
             list.addItem(Row.Builder().setTitle(tr("$whenTxt · ${fmtDistance(t.distanceKm, s)}"))
                 .addText(tr(bits.joinToString(" · ").ifBlank { "No details" })).build())

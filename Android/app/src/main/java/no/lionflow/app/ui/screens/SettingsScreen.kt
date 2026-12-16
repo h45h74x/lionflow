@@ -142,9 +142,10 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     }
                 }
             }
-            // Not for a car that is plainly electric (e-5008, ë-C3 …), unless it was set by hand.
+            // Not for a car that is plainly electric (e-5008, ë-C3 …) or plainly petrol / diesel, unless it was set by hand.
             val plainElectric = ui.vehicle?.let { v -> vm.vehicleKind(v) == "Electric" || ui.status?.let { it.energyType == "Electric" && it.fuelPct == null } == true } == true
-            if (!vm.isDemo && !(plainElectric && ui.vehicle?.let { vm.settings.mildHybridOverride(it.vin) } == null)) ui.vehicle?.let { vehicle ->
+            val plainFuel = ui.vehicle?.let { v -> v.kind(null) == "Petrol / diesel" } == true
+            if (!vm.isDemo && !((plainElectric || plainFuel) && ui.vehicle?.let { vm.settings.mildHybridOverride(it.vin) } == null)) ui.vehicle?.let { vehicle ->
                 var override by remember(vehicle.vin) { mutableStateOf(vm.settings.mildHybridOverride(vehicle.vin)) }
                 val detection = vehicle.mildHybridDetection
                 val result = when (detection) {
@@ -188,6 +189,8 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         SectionTitle("Units")
         GroupCard {
             SegRow("Distance", listOf("km" to "km", "mi" to "miles"), s.distanceUnit) { v -> set { it.copy(distanceUnit = v) } }
+            Divider()
+            SegRow("Fuel economy", listOf("l100" to "L/100 km", "mpg" to "MPG"), s.fuelEconomyUnit) { v -> set { it.copy(fuelEconomyUnit = v) } }
             Divider()
             SegRow("Charging speed", listOf("kw" to "kW", "range" to if (s.distanceUnit == "mi") "mph" else "km/h", "pct" to "%/h"), s.chargeSpeed) { v -> set { it.copy(chargeSpeed = v) } }
             Divider()

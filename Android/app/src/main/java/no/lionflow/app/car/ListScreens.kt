@@ -1,5 +1,6 @@
 package no.lionflow.app.car
 
+import no.lionflow.app.model.FuelEconomy
 import android.graphics.Canvas
 import androidx.car.app.CarContext
 import androidx.lifecycle.Lifecycle
@@ -114,7 +115,7 @@ internal class TripListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, ui) 
         val km = week.sumOf { it.distanceKm }
         val kwh = if (mildHybrid) 0.0 else week.mapNotNull { it.kwh }.sum()
         val avg = if (km > 1 && kwh > 0) kwh / km * 100 else null
-        val summary = ListModel.Summary(R.drawable.ic_car_history, tr("Last 7 days: ${fmtDistance(km, s)} · ${week.size} trips"), tr(avg?.let { carConsumption(it, s) } ?: "Consumption not reported"))
+        val summary = ListModel.Summary(R.drawable.ic_car_history, tr("Last 7 days: ${fmtDistance(km, s)} · ${week.size} trips"), tr(listOfNotNull(avg?.let { carConsumption(it, s) }, week.filter { (it.liters ?: 0.0) > 0 }.let { fuel -> val d = fuel.sumOf { it.distanceKm }; if (d > 0) FuelEconomy.format(fuel.sumOf { it.liters ?: 0.0 } / d * 100, s.fuelEconomyUnit) else null }).joinToString(" · ").ifBlank { "Consumption not reported" }))
 
         val day = java.text.SimpleDateFormat("EEE d MMM", L10n.locale)
         val time = java.text.SimpleDateFormat(TimeFmt.pattern("HH:mm"), L10n.locale)
@@ -124,8 +125,8 @@ internal class TripListScreen(ctx: CarContext, ui: CarUi) : ListScreen(ctx, ui) 
             val title = start?.let { d -> (if (day.format(d) == today) tr("Today") else day.format(d)) + " " + time.format(d) } ?: tr("Trip")
             val bits = ArrayList<String>()
             t.durationSec?.takeIf { it > 0 }?.let { bits += carDuration(it / 60.0) }
-            if (mildHybrid) t.avgLPer100?.let { bits += String.format(Locale.US, "%.1f l/100 km", it) }
-            else t.avgKwhPer100?.let { bits += carConsumption(it, s) }
+            t.avgLPer100?.let { bits += FuelEconomy.format(it, s.fuelEconomyUnit) }
+            if (!mildHybrid) t.avgKwhPer100?.let { bits += carConsumption(it, s) }
             t.avgSpeedKmh?.takeIf { it > 0 }?.let { v -> bits += tr(if (s.distanceUnit == "mi") "${Math.round(v * 0.621371)} mph avg" else "${Math.round(v)} km/h avg") }
             ListModel.Row(null, title, bits.joinToString(" · "), R.drawable.ic_car_route, end = fmtDistance(t.distanceKm, s))
         }

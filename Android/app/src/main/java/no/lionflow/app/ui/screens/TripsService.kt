@@ -1,5 +1,6 @@
 package no.lionflow.app.ui.screens
 
+import no.lionflow.app.model.FuelEconomy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
@@ -129,7 +130,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         LfCard {
             Row(Modifier.fillMaxWidth()) {
                 Stat(Modifier.weight(1f), fmtDistance(km, s).substringBefore(" "), if (s.distanceUnit == "mi") "mi driven" else "km driven")
-                if (showFuel) Stat(Modifier.weight(1f), avgL?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "l/100 km")
+                if (showFuel) Stat(Modifier.weight(1f), avgL?.let { FuelEconomy.number(it, s.fuelEconomyUnit) } ?: "—", FuelEconomy.unit(s.fuelEconomyUnit))
                 if (!showFuel || (avg != null && no.lionflow.app.ui.Caps.battery(ui.status))) Stat(Modifier.weight(1f), avg?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "kWh/100 km")
                 Stat(Modifier.weight(1f), "${list.size}", "trips")
             }
@@ -224,7 +225,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                             val battery = ui.status?.takeUnless { mildHybrid }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
                             if (used != null && battery != null && battery > 0) androidx.compose.material3.Text(
                                 String.format(Locale.US, "−%.0f %% · %s%.1f kWh", used / battery * 100, if (t.energyEstimated) "≈ " else "", used), style = Type.tiny, color = c.muted)
-                            t.avgLPer100?.let { Text(String.format(Locale.US, "%.1f l/100", it), style = Type.tiny, color = c.muted) }
+                            t.avgLPer100?.let { Text(FuelEconomy.format(it, s.fuelEconomyUnit), style = Type.tiny, color = c.muted) }
                             if (s.fuelPrice > 0) t.liters?.let { androidx.compose.material3.Text("≈ " + fuelMoney(it * s.fuelPrice, fuelCurrency), style = Type.tiny, color = c.muted) }
                         }
                     }
@@ -405,7 +406,7 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
                 tile(Modifier.weight(1f), "Average speed", speed?.let { if (s.distanceUnit == "mi") "${Math.round(it * 0.621371)} mph" else "${Math.round(it)} km/h" } ?: "—")
                 when {
                     !mildHybrid && trip?.avgKwhPer100 != null -> tile(Modifier.weight(1f), "Consumption", (if (trip.energyEstimated) "≈ " else "") + String.format(Locale.US, "%.1f kWh/100", trip.avgKwhPer100))
-                    trip?.avgLPer100 != null -> tile(Modifier.weight(1f), "Fuel", String.format(Locale.US, "%.1f l/100", trip.avgLPer100))
+                    trip?.avgLPer100 != null -> tile(Modifier.weight(1f), "Fuel", FuelEconomy.format(trip.avgLPer100, s.fuelEconomyUnit))
                     else -> tile(Modifier.weight(1f), "Consumption", "—")
                 }
             }

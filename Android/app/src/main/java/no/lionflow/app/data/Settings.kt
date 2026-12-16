@@ -11,6 +11,7 @@ data class AppSettings(
     val theme: String = "dark",          // dark | light | system
     val accent: String = "lime",         // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     val distanceUnit: String = "km",     // km | mi
+    val fuelEconomyUnit: String = "l100", // l100 | mpg (imperial gallons)
     val tempUnit: String = "c",          // c | f
     val autoRefresh: Boolean = true,
     /** Tag trips like ones the user tagged before (same distance and speed). */
@@ -117,6 +118,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         theme = p.getString("theme", "dark") ?: "dark",
         accent = p.getString("accent", "lime") ?: "lime",
         distanceUnit = p.getString("dist", "km") ?: "km",
+        fuelEconomyUnit = p.getString("fuelEconomyUnit", "l100") ?: "l100",
         tempUnit = p.getString("temp", "c") ?: "c",
         autoRefresh = p.getBoolean("auto", true),
         autoTagTrips = p.getBoolean("autoTagTrips", false),
@@ -202,6 +204,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putString("theme", s.theme)
             .putString("accent", s.accent)
             .putString("dist", s.distanceUnit)
+            .putString("fuelEconomyUnit", s.fuelEconomyUnit)
             .putString("temp", s.tempUnit)
             .putBoolean("auto", s.autoRefresh)
             .putBoolean("autoTagTrips", s.autoTagTrips)

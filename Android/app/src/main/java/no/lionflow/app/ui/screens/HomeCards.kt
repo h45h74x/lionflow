@@ -1,5 +1,6 @@
 package no.lionflow.app.ui.screens
 
+import no.lionflow.app.model.FuelEconomy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -193,7 +194,7 @@ internal fun FuelMonthCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         Row {
             androidx.compose.material3.Text(fmtDistance(km, s), style = Type.tiny, color = c.text2)
             Spacer(Modifier.weight(1f))
-            if (fuelKm > 0 && liters > 0) androidx.compose.material3.Text(String.format(Locale.US, "%.1f l/100 km", liters / fuelKm * 100), style = Type.tiny, color = c.muted)
+            if (fuelKm > 0 && liters > 0) androidx.compose.material3.Text(FuelEconomy.format(liters / fuelKm * 100, s.fuelEconomyUnit), style = Type.tiny, color = c.muted)
         }
     }
 }
@@ -260,7 +261,7 @@ private fun plainRows(st: VehicleStatus, s: AppSettings): List<Pair<String, List
         "Charging" to (if (fuelOnly) null else tr(when { st.isCharging -> "Charging"; st.chargingStatus == "Finished" -> "Charging complete"; st.plugged -> "Plugged in"; else -> "Not plugged in" })),
         "Fuel" to (st.fuelPct ?: st.batteryPct.takeIf { fuelOnly })?.let { "${it.roundToInt()} %" },
         "Fuel range" to (st.fuelRangeKm ?: st.rangeKm.takeIf { fuelOnly })?.let { fmtDistance(it, s) },
-        "Average since new" to FuelStats.lifetimeLPer100(st)?.let { "≈ ${one(it)} l/100 km" },
+        "Average since new" to FuelStats.lifetimeLPer100(st)?.let { "≈ " + FuelEconomy.format(it, s.fuelEconomyUnit) },
         "Fuel since new" to FuelStats.lifetimeLiters(st)?.let { "≈ ${it.roundToInt()} l" },
         "12 V battery" to battery12(st),
     ))
