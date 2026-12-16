@@ -18,6 +18,10 @@ enum Battery12 {
         return v.isNaN || v < 5 ? nil : v
     }
 
+    /// The reading as a level in %: as is when the car sends a level, else from the volts of a resting lead-acid
+    /// battery (11.8 V empty, 12.6 V full; more while the car runs and charges it counts as full).
+    static func percent(_ v: Double) -> Int { v > 30 ? min(100, max(0, v.roundToInt)) : min(100, max(0, ((v - 11.8) / 0.8 * 100).roundToInt)) }
+
     static func label(_ v: Double) -> String { v > 30 ? "\(v.roundToInt) %" : Fmt.fixed(v, 1) + " V" }
 
     /// Values under 5 V (or 0 %) are "no reading" on some cars, not a flat battery.

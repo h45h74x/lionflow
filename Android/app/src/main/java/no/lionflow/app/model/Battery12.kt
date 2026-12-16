@@ -29,6 +29,12 @@ object Battery12 {
         return if (v.isNaN() || v < 5) null else v
     }
 
+    /**
+     * The reading as a level in %: as is when the car sends a level, else from the volts of a resting lead-acid
+     * battery (11.8 V empty, 12.6 V full; more while the car runs and charges it counts as full).
+     */
+    fun percent(v: Double): Int = if (v > 30) v.roundToInt().coerceIn(0, 100) else (((v - 11.8) / 0.8) * 100).roundToInt().coerceIn(0, 100)
+
     fun label(v: Double): String = if (v > 30) "${v.roundToInt()} %" else String.format(Locale.US, "%.1f V", v)
 
     /** Values under 5 V (or 0 %) are "no reading" on some cars, not a flat battery. */

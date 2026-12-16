@@ -510,11 +510,34 @@ extension EnvironmentValues {
     }
 }
 
-/// The range at the consumption of the owner's own driving, e.g. "From your driving: ≈ 280 km at 17.9 kWh/100 km".
-func realRangeLine(_ ui: UiState, _ s: AppSettings) -> String? {
-    guard let st = ui.status, let e = RealRange.estimate(ui.trips, batteryPct: st.batteryPct, energyType: st.energyType, usableKwh: ChargePower.usableKwh(st)) else { return nil }
-    let use = s.distanceUnit == "mi" ? String(format: "%.1f mi/kWh", 100 / e.kwhPer100 / 1.609344) : String(format: "%.1f kWh/100 km", e.kwhPer100)
-    return tr("From your driving: ≈ {0} at {1}").replacingOccurrences(of: "{0}", with: fmtDistance(e.km, s)).replacingOccurrences(of: "{1}", with: use)
+/// The range at the consumption of the owner's own driving (see `RealRange`).
+func realRange(_ ui: UiState) -> RealRange.Estimate? {
+    guard let st = ui.status else { return nil }
+    return RealRange.estimate(ui.trips, batteryPct: st.batteryPct, energyType: st.energyType, usableKwh: ChargePower.usableKwh(st))
+}
+
+/// A range in a box: the distance large, what it is under it.
+private struct RangeBox: View {
+    let distance: String
+    let label: String
+    let fill: Color
+    let ink: Color
+    let narrow: Bool
+    var body: some View {
+        let parts = distance.components(separatedBy: " ")
+        let long = (parts.first ?? "").count >= 5
+        VStack(spacing: 0) {
+            (Text(verbatim: "≈").font(.system(size: narrow ? 16 : 20, weight: .bold))
+                + Text(verbatim: parts.first ?? "—").font(.system(size: (narrow ? 26 : 30) - (long ? 6 : 0), weight: .bold))
+                + Text(verbatim: parts.count > 1 ? " " + parts.dropFirst().joined(separator: " ") : "").font(.system(size: narrow ? 14 : 16, weight: .semibold)))
+                .foregroundColor(ink).lineLimit(1).fixedSize()
+            T(label).font(.system(size: 13, weight: .medium)).foregroundColor(ink).lineLimit(1).fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, narrow ? 14 : 18)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill))
+    }
 }
 
 private struct BatteryCard: View {
@@ -525,43 +548,37 @@ private struct BatteryCard: View {
     var body: some View {
         let st = model.ui.status
         let battery = Caps.battery(st)
-        let parts = fmtDistance(st?.rangeKm, model.prefs).components(separatedBy: " ")
-        // The level and the range stand side by side and are never cut short or squeezed: on a narrow card, and for
+        // The level and the ranges stand side by side and are never cut short or squeezed: on a narrow card, and for
         // a range with four figures, the letters are simply set smaller.
-        let long = (parts.first ?? "").count >= 5
         let levelSize: CGFloat = narrow ? 52 : 64
-        let rangeSize: CGFloat = (narrow ? 28 : 34) - (long ? 6 : 0)
         LfCard(radius: 28, padding: 22, onTap: battery ? { model.setTab(.charging) } : nil) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 0) {
                     T(st?.energyType == "Fuel" ? "Fuel" : "Battery").font(LfType.body).foregroundColor(c.muted)
-                    HStack(alignment: .center, spacing: 6) {
-                        (Text(verbatim: wholeNumber(st?.batteryPct)).font(.system(size: levelSize, weight: .bold))
-                            + Text(verbatim: " %").font(.system(size: narrow ? 24 : 30, weight: .bold)))
-                            .foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.65)
-                        if let st = st, let v = Battery12.reading(st.raw) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Plain("12 V").font(LfType.tiny).foregroundColor(c.muted)
-                                Plain(Battery12.label(v)).font(LfType.label)
-                                    .foregroundColor(Battery12.isLow(v) ? c.orangeInk : c.text)
-                            }
-                            .lineLimit(1).fixedSize()
-                            .accessibilityElement(children: .combine)
+                    (Text(verbatim: wholeNumber(st?.batteryPct)).font(.system(size: levelSize, weight: .bold))
+                        + Text(verbatim: " %").font(.system(size: narrow ? 24 : 30, weight: .bold)))
+                        .foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.65)
+                    // The 12 V battery under the level, as a percentage (worked out from the volts on most cars).
+                    if let st = st, let v = Battery12.reading(st.raw) {
+                        HStack(spacing: 6) {
+                            Plain("12 V").font(LfType.small).foregroundColor(c.muted)
+                            Plain("\(Battery12.percent(v)) %").font(LfType.label)
+                                .foregroundColor(Battery12.isLow(v) ? c.orangeInk : c.text)
                         }
+                        .lineLimit(1).fixedSize()
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(spacing: 0) {
-                    (Text(verbatim: "≈").font(.system(size: narrow ? 18 : 22, weight: .bold))
-                        + Text(verbatim: parts.first ?? "—").font(.system(size: rangeSize, weight: .bold))
-                        + Text(verbatim: parts.count > 1 ? " " + parts.dropFirst().joined(separator: " ") : "").font(.system(size: narrow ? 15 : 18, weight: .semibold)))
-                        .foregroundColor(c.onAccent).lineLimit(1).fixedSize()
-                    T(st?.rangeEstimated == true ? "Range (est.)" : "Range").font(.system(size: 13, weight: .medium)).foregroundColor(c.onAccent)
-                        .lineLimit(1).fixedSize()
+                // The car's own range, and under it the range from the owner's own driving, in the same kind of box.
+                VStack(spacing: 8) {
+                    RangeBox(distance: fmtDistance(st?.rangeKm, model.prefs), label: st?.rangeEstimated == true ? "Range (est.)" : "Range",
+                             fill: c.accent, ink: c.onAccent, narrow: narrow)
+                    if let real = realRange(model.ui) {
+                        RangeBox(distance: fmtDistance(real.km, model.prefs), label: "Your driving", fill: c.raised, ink: c.text, narrow: narrow)
+                    }
                 }
-                .padding(.horizontal, narrow ? 14 : 18)
-                .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(c.accent))
+                .fixedSize(horizontal: true, vertical: false)
             }
             ProgressBar(fraction: (st?.batteryPct ?? 0) / 100, color: c.meter).padding(.top, 6)
             // A plug-in hybrid: the petrol tank too, as the car's own display shows it.
@@ -573,9 +590,6 @@ private struct BatteryCard: View {
                         .font(LfType.label).foregroundColor(c.text)
                 }
                 .padding(.top, 6)
-            }
-            if let line = realRangeLine(model.ui, model.prefs) {
-                Plain(line).font(LfType.body).foregroundColor(c.text2).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
             }
             if battery {
                 HStack(spacing: 10) {
@@ -779,7 +793,7 @@ private struct TripsTile: View {
         LfCard(radius: 24, padding: 16, stretch: true, onTap: { model.setTab(.trips); model.loadTrips() }) {
             HStack(spacing: 8) {
                 LfIcon(LfIcons.route, c.text, 22)
-                T("Trips").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text).fitLine(0.6).frame(maxWidth: .infinity, alignment: .leading)
+                T("History").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text).fitLine(0.6).frame(maxWidth: .infinity, alignment: .leading)
                 LfIcon(LfIcons.chevron, c.muted, 18)
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -847,7 +861,7 @@ private struct TripsCard: View {
             HStack(spacing: 12) {
                 LfIcon(LfIcons.route, c.text, 26)
                 VStack(alignment: .leading, spacing: 0) {
-                    T("Trips").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
+                    T("History").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                     T("Last 7 days").font(LfType.small).foregroundColor(c.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -968,7 +982,12 @@ struct ChargingSummary: View {
                 Spacer()
             }
             ProgressBar(fraction: (st?.batteryPct ?? 0) / 100, color: c.meter)
-            if let line = realRangeLine(model.ui, s) { Plain(line).font(LfType.small).foregroundColor(c.muted) }
+            if let real = realRange(model.ui) {
+                HStack(spacing: 6) {
+                    Plain("≈ \(fmtDistance(real.km, s))").font(LfType.small.weight(.semibold)).foregroundColor(c.text)
+                    T("Your driving").font(LfType.small).foregroundColor(c.muted)
+                }
+            }
             T(chargingLine(st, s)).font(LfType.small).foregroundColor(c.text2)
             if charging, let rem = st?.remainingMinutes {
                 let done = TimeFmt.format(nowMillis() + Int64(rem) * 60_000, "HH:mm")

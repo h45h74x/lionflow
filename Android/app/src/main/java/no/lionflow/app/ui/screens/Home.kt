@@ -354,25 +354,17 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (st?.energyType == "Fuel") "Fuel" else "Battery", style = Type.body, color = c.muted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text(buildAnnotatedString {
-                        append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
-                        withStyle(SpanStyle(fontSize = 30.sp)) { append(" %") }
-                    }, style = Type.big.copy(fontSize = 64.sp, fontWeight = FontWeight.Bold), color = c.text)
-                    AuxBatteryIndicator(st)
-                }
-            }
-            Column(
-                Modifier.clip(RoundedCornerShape(20.dp)).background(c.accent).padding(horizontal = 18.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val parts = fmtDistance(st?.rangeKm, s).split(" ")
                 Text(buildAnnotatedString {
-                    withStyle(SpanStyle(fontSize = 22.sp)) { append("≈") }
-                    append(parts.firstOrNull() ?: "—")
-                    if (parts.size > 1) withStyle(SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)) { append(" " + parts.drop(1).joinToString(" ")) }
-                }, style = Type.display.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.onAccent)
-                Text(if (st?.rangeEstimated == true) "Range (est.)" else "Range", style = Type.small.copy(fontWeight = FontWeight.Medium), color = c.onAccent)
+                    append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
+                    withStyle(SpanStyle(fontSize = 30.sp)) { append(" %") }
+                }, style = Type.big.copy(fontSize = 64.sp, fontWeight = FontWeight.Bold), color = c.text)
+                AuxBatteryIndicator(st)
+            }
+            // The car's own range, and under it the range from the owner's own driving, in the same kind of box.
+            val real = realRange(ui)
+            Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RangeBox(fmtDistance(st?.rangeKm, s), if (st?.rangeEstimated == true) "Range (est.)" else "Range", c.accent, c.onAccent)
+                real?.let { RangeBox(fmtDistance(it.km, s), "Your driving", c.raised, c.text) }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -385,7 +377,6 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     style = Type.label, color = c.text)
             }
         }
-        realRangeLine(ui, s)?.let { Text(it, style = Type.body, color = c.text2, modifier = Modifier.padding(top = 4.dp)) }
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LfIcon(if (st?.isCharging == true) LfIcons.Bolt else LfIcons.Plug, if (st?.isCharging == true) c.accentInk else c.text2, 20.dp)
             Text(chargingLine(st, s), style = Type.body, color = c.text2, modifier = Modifier.weight(1f))
@@ -393,23 +384,38 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     }
 }
 
-/** The range at the consumption of the owner's own driving, e.g. "From your driving: ≈ 280 km at 17.9 kWh/100 km". */
-private fun realRangeLine(ui: UiState, s: AppSettings): String? {
+/** The range at the consumption of the owner's own driving (see [no.lionflow.app.model.RealRange]). */
+private fun realRange(ui: UiState): no.lionflow.app.model.RealRange.Estimate? {
     val st = ui.status ?: return null
-    val e = no.lionflow.app.model.RealRange.estimate(ui.trips, st.batteryPct, st.energyType, no.lionflow.app.model.ChargePower.usableKwh(st)) ?: return null
-    val use = if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", 100 / e.kwhPer100 / 1.609344)
-        else String.format(java.util.Locale.US, "%.1f kWh/100 km", e.kwhPer100)
-    return no.lionflow.app.ui.l10n.L10n.tr("From your driving: ≈ {0} at {1}").replace("{0}", fmtDistance(e.km, s)).replace("{1}", use)
+    return no.lionflow.app.model.RealRange.estimate(ui.trips, st.batteryPct, st.energyType, no.lionflow.app.model.ChargePower.usableKwh(st))
 }
 
-/** Auxiliary battery is separate from the fuel/traction energy in the main gauge. */
+/** A range in a box: the distance large, what it is under it. */
+@Composable
+private fun RangeBox(distance: String, label: String, fill: androidx.compose.ui.graphics.Color, ink: androidx.compose.ui.graphics.Color) {
+    val parts = distance.split(" ")
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(fill).padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(fontSize = 20.sp)) { append("≈") }
+            append(parts.firstOrNull() ?: "—")
+            if (parts.size > 1) withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)) { append(" " + parts.drop(1).joinToString(" ")) }
+        }, style = Type.display.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold), color = ink)
+        Text(label, style = Type.small.copy(fontWeight = FontWeight.Medium), color = ink)
+    }
+}
+
+/** The 12 V battery under the main level, as a percentage (worked out from the volts on most cars). */
 @Composable
 private fun AuxBatteryIndicator(st: no.lionflow.app.model.VehicleStatus?) {
     val reading = st?.let { no.lionflow.app.model.Battery12.reading(it.raw) } ?: return
     val c = LocalLf.current
-    Column(Modifier.padding(top = 4.dp)) {
-        Text("12 V", style = Type.tiny, color = c.muted)
-        androidx.compose.material3.Text(no.lionflow.app.model.Battery12.label(reading), style = Type.label, color = if (no.lionflow.app.model.Battery12.isLow(reading)) c.orangeInk else c.text)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("12 V", style = Type.small, color = c.muted)
+        androidx.compose.material3.Text("${no.lionflow.app.model.Battery12.percent(reading)} %", style = Type.label,
+            color = if (no.lionflow.app.model.Battery12.isLow(reading)) c.orangeInk else c.text)
     }
 }
 
@@ -482,7 +488,7 @@ private fun TripsTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: AppS
     LfCard(modifier, radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(16.dp), onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LfIcon(LfIcons.Route, c.text, 22.dp)
-            Text("Trips", style = Type.stat.copy(fontSize = 18.sp), color = c.text, modifier = Modifier.weight(1f))
+            Text("History", style = Type.stat.copy(fontSize = 18.sp), color = c.text, modifier = Modifier.weight(1f))
             LfIcon(LfIcons.Chevron, c.muted, 18.dp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -541,7 +547,7 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LfIcon(LfIcons.Route, c.text, 26.dp)
             Column(Modifier.weight(1f)) {
-                Text("Trips", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
+                Text("History", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
                 Text("Last 7 days", style = Type.small, color = c.muted)
             }
             LfIcon(LfIcons.Chevron, c.muted, 20.dp)
@@ -696,21 +702,22 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(if (ui.status?.energyType == "Fuel") "Fuel" else "Battery", style = Type.small, color = c.muted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text(buildAnnotatedString {
-                        append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
-                        withStyle(SpanStyle(color = c.muted, fontSize = 26.sp)) { append(" %") }
-                    }, style = Type.big, color = c.text)
-                    AuxBatteryIndicator(st)
-                }
+                Text(buildAnnotatedString {
+                    append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
+                    withStyle(SpanStyle(color = c.muted, fontSize = 26.sp)) { append(" %") }
+                }, style = Type.big, color = c.text)
+                AuxBatteryIndicator(st)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("≈ ${fmtDistance(st?.rangeKm, s)}", style = Type.display.copy(fontSize = 24.sp), color = c.text)
                 Text(if (ui.status?.rangeEstimated == true) "range (est.)" else "range", style = Type.small, color = c.muted)
+                realRange(ui)?.let {
+                    Text("≈ ${fmtDistance(it.km, s)}", style = Type.display.copy(fontSize = 20.sp), color = c.text, modifier = Modifier.padding(top = 6.dp))
+                    Text("Your driving", style = Type.small, color = c.muted)
+                }
             }
         }
         ProgressBar(((st?.batteryPct ?: 0.0) / 100.0).toFloat(), c.meter)
-        realRangeLine(ui, s)?.let { Text(it, style = Type.small, color = c.muted) }
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth()) {
             Text(chargingLine(st, s), style = Type.small, color = c.muted, modifier = Modifier.weight(1f))
             st?.chargingMode?.takeIf { st.isCharging }?.let { Text(if (it == "Quick") "Fast charging" else "AC charging", style = Type.small, color = c.muted) }
@@ -889,7 +896,7 @@ fun ServiceSummary(vm: AppViewModel, ui: UiState, s: AppSettings) {
 fun TripsSummary(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val c = LocalLf.current
     LfCard(onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
-        Text("Trips", style = Type.label, color = c.text)
+        Text("History", style = Type.label, color = c.text)
         val week = ui.trips.filter { (it.startMillis ?: 0) > System.currentTimeMillis() - 7 * 86_400_000L }
         Text(if (ui.trips.isEmpty()) "Open to load your drives" else "${fmtDistance(week.sumOf { it.distanceKm }, s)} this week", style = Type.stat, color = c.text)
         Spacer(Modifier.width(1.dp))
