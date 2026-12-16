@@ -1,12 +1,10 @@
 # Builds LionFlow for iPhone and iPad: tests the car logic, builds the app, takes pictures of it in the simulator,
 # and puts the unsigned app (LionFlow.ipa) where people can download it.
-# macOS machines cost a lot, so this does not run on pushes to `ios`: it runs on `main` (the Saturday release, which
-# also sends the build to TestFlight) and when started by hand. The walk-through (tour) only runs when started by hand.
 name: iOS
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, ios ]
     paths: [ "iOS/**", ".github/workflows/ios.yml", ".github/scripts/ios-*", "Android/app/src/main/assets/**" ]
   workflow_dispatch:
     inputs:
@@ -424,7 +422,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/asc" "$HOME/.appstoreconnect"
 
   tour:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.check_key != 'true' }}
+    if: ${{ github.event.inputs.check_key != 'true' }}
     runs-on: macos-26
     timeout-minutes: 95
     defaults:
