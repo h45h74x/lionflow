@@ -62,15 +62,21 @@ struct ReportsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
     let wide: Bool
+    // The span the reports cover, picked at the top.
+    @State private var period = ReportPeriod.all
+    @State private var from = Date().addingTimeInterval(-30 * 86_400)
+    @State private var to = Date()
 
     private func report() -> Reports.Report {
         let ui = model.ui
+        let span = ReportPeriod.range(period, now: nowMillis(), from: Int64(from.timeIntervalSince1970 * 1000), to: Int64(to.timeIntervalSince1970 * 1000))
+        let trips = ui.trips.filter { ReportPeriod.contains(span, $0.startMillis) }
         let s = model.prefs
         let st = ui.status
         let noKwh = !ui.trips.contains { ($0.kwh ?? 0.0) > 0 }
         let fuel = st?.energyType == "Fuel" || st?.isMildHybrid == true || (Caps.fuel(st) && noKwh && ui.trips.contains { ($0.liters ?? 0.0) > 0 })
+        let sessions = ChargeLog.sessions.filter { ReportPeriod.contains(span, $0.start) }
         let places = ChargeLog.places
-        let sessions = ChargeLog.sessions
         let charges = sessions.map { x -> Reports.Charge in
             let m = ChargeLog.match(x, places)
             return Reports.Charge(start: x.start, end: x.end, startPct: x.startPct, endPct: x.endPct, kwh: x.kwh, peakKw: x.peakKw, dc: x.mode == "Quick",
@@ -88,7 +94,7 @@ struct ReportsView: View {
         var battery: Double? = nil
         if let st = st, Caps.battery(st), !fuel { battery = ChargePower.usableKwh(st) }
         return Reports.build(
-            Reports.Input(trips: ui.trips, charges: charges, tempAt: { temps[$0 / 3_600_000] }, carName: s.carName, batteryKwh: battery, fuel: fuel,
+            Reports.Input(trips: trips, charges: charges, tempAt: { temps[$0 / 3_600_000] }, carName: s.carName, batteryKwh: battery, fuel: fuel,
                           currency: places.currency, health: st?.residualKwh != nil ? ChargeSession.healthEstimate(ChargeLog.healthSessions(newKwh), newKwh)?.0 : nil, tempNote: tempNote),
             Reports.Units(miles: s.distanceUnit == "mi", fahrenheit: s.tempUnit == "f", locale: L10n.locale, fuelEconomyUnit: s.fuelEconomyUnit, tr: { tr($0) }))
     }
@@ -99,12 +105,35 @@ struct ReportsView: View {
         if let oldest = model.ui.trips.compactMap({ $0.startMillis }).min() { model.loadReportTemps(oldest) }
     }
 
+    /// The span of time: a row of choices, and the two dates when the user picks them.
+    @ViewBuilder private var periodPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ReportPeriod.choices, id: \.0) { key, label in
+                    let on = key == period
+                    T(label).font(LfType.label).foregroundColor(on ? c.onAccent : c.text)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Capsule().fill(on ? c.accent : c.raised))
+                        .onTapGesture { period = key }
+                }
+            }
+        }
+        if period == ReportPeriod.custom {
+            HStack(spacing: 10) {
+                DatePicker(selection: $from, displayedComponents: [.date]) { T("From").foregroundColor(c.muted) }
+                DatePicker(selection: $to, displayedComponents: [.date]) { T("To").foregroundColor(c.muted) }
+            }
+            if to < from { T("The end is before the start.").font(LfType.small).foregroundColor(c.orangeInk) }
+        }
+    }
+
     var body: some View {
         let ui = model.ui
         let r = report()
         ScreenColumn(wide: wide, maxWidth: 1400, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
             if !wide { BackLink(label: "Home") { model.setTab(.home) } }
             ScreenHeader(kicker: "All your history", title: "Reports") { EmptyView() }
+            periodPicker
             if ui.tripsLoading {
                 HStack(spacing: 10) { Busy(); T("Loading trips…").font(LfType.small).foregroundColor(c.muted) }
             }
