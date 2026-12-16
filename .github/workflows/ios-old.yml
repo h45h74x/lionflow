@@ -5,14 +5,11 @@
 # answered "not available for download". iOS 16.0 is the oldest there is, so that is what this runs on (as an
 # iPhone 8 and an iPad from 2017). The pictures go to the branch "ios-previews-old-ios16-macos-26", with result.txt
 # saying how the walk-through went.
-# The old system has to be downloaded first (several GB), so this runs by hand, or when this file changes.
+# The old system has to be downloaded first (several GB), and macOS machines cost a lot, so this only runs by hand.
 name: iOS on old systems
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, ios ]
-    paths: [ ".github/workflows/ios-old.yml" ]
 
 permissions:
   contents: write
