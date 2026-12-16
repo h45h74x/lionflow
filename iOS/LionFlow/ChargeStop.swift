@@ -28,7 +28,8 @@ final class ChargeStop: ObservableObject {
     static func register() {
         let stop = UNNotificationAction(identifier: ChargeStopIds.stop, title: tr("Stop charging"), options: [.authenticationRequired])
         let category = UNNotificationCategory(identifier: ChargeStopIds.category, actions: [stop], intentIdentifiers: [], options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+        // iOS keeps only the last list it is given: camp mode's buttons go in the same one.
+        UNUserNotificationCenter.current().setNotificationCategories([category, CampMode.category()])
     }
 
     /// When the battery reaches `target` %: the car's time to 100 % scaled by how much of the climb is left (AC
@@ -162,6 +163,16 @@ final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        // Camp mode's buttons (see CampMode).
+        if response.actionIdentifier == CampIds.again || response.actionIdentifier == CampIds.end {
+            let again = response.actionIdentifier == CampIds.again
+            Task { @MainActor in
+                let model = AppHolder.shared.model
+                if again { await CampMode.shared.again(model) } else { CampMode.shared.end(model, why: nil, stopClimate: true) }
+                completionHandler()
+            }
+            return
+        }
         guard response.actionIdentifier == ChargeStopIds.stop else {
             completionHandler()
             return

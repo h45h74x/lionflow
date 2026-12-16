@@ -58,6 +58,7 @@ struct ClimateView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
+            if model.remoteReady && st?.energyType != "Fuel" { CampModeCard() }
             if model.remoteReady { PreheatSchedules() } else { RemoteSetupHint() }
             weather(ui.weather, s)
         }
@@ -260,6 +261,82 @@ private struct ScheduleEditor: View {
             parts.hour = min(max(program.hour, 0), 23)
             parts.minute = min(max(program.minute, 0), 59)
             time = Calendar.current.date(from: parts) ?? Date()
+        }
+    }
+}
+
+/// Camp mode (see CampMode): pre-heating is started again so the cabin stays warm or cool for hours. The user picks
+/// how it keeps going on the iPhone: with LionFlow open on the screen, or with a notification and a Start again button.
+private struct CampModeCard: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var platform: Platform
+    @Environment(\.lf) private var c
+    @Environment(\.confirm) private var confirm
+    @ObservedObject private var camp = CampMode.shared
+
+    var body: some View {
+        let battery = model.ui.status?.batteryPct
+        LfCard(padding: 0) {
+            ToggleRow(title: "Camp mode",
+                      subtitle: camp.on ? "On: pre-heating is started again until the battery reaches \(camp.minPct) % or the car is driven"
+                          : "Keeps the cabin warm or cool for hours while parked, for example to sleep or wait in the car",
+                      on: camp.on) { want in
+                if want {
+                    confirm("Start camp mode") { camp.start(model) }
+                } else {
+                    camp.end(model, why: nil, stopClimate: true)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                T("How LionFlow keeps it going").font(LfType.label).foregroundColor(c.text)
+                Segmented(options: [("open", "Keep LionFlow open"), ("notify", "Notification")], selected: camp.how, fill: true) { camp.setHow($0) }
+                T(camp.how == "open"
+                  ? "LionFlow starts pre-heating again by itself while it is open on the screen. The screen stays on, so keep the phone on a charger. If LionFlow is closed, a notification comes instead."
+                  : "The phone can be locked. When a round should be over, a notification comes: press and hold it and tap Start again. iOS doesn't let LionFlow do this by itself in the background.")
+                    .font(LfType.tiny).foregroundColor(c.muted)
+                if camp.how == "notify" {
+                    T("Remind me after").font(LfType.label).foregroundColor(c.text).padding(.top, 4)
+                    Segmented(options: CampPlan.roundChoices.map { (String($0), "\($0) min") }, selected: String(camp.roundMin), fill: true) { v in
+                        if let n = Int(v) { camp.setRoundMin(n) }
+                    }
+                }
+                // A drop-down menu, like the ones in Settings.
+                Menu {
+                    ForEach(CampPlan.minChoices, id: \.self) { pct in
+                        Button(action: { camp.setMinPct(pct) }) { Text(verbatim: "\(pct) %") }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        T("Stop at battery level").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                        Plain("\(camp.minPct) % ▾").font(LfType.label).foregroundColor(c.accentInk)
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .padding(.top, 4)
+                if let b = battery, b <= Double(camp.minPct) {
+                    T("The battery is already at or below this level.").font(LfType.tiny).foregroundColor(c.orangeInk)
+                }
+                if camp.on, let at = camp.nextReminder {
+                    let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
+                    T("Next notification at \(TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0))").font(LfType.tiny).foregroundColor(c.muted)
+                }
+                if camp.on && camp.how == "notify" {
+                    if camp.permission == .denied {
+                        T("Allow notifications for LionFlow in the iPhone's Settings to get the reminder").font(LfType.tiny).foregroundColor(c.orangeInk)
+                        SecondaryButton("Allow notifications") { platform.openAppSettings() }
+                    } else if camp.permission == .notDetermined {
+                        SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in camp.checkPermission() } } }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 16)
+        }
+        .onAppear {
+            camp.load()
+            camp.checkPermission()
         }
     }
 }

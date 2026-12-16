@@ -83,9 +83,11 @@ struct RootView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 model.onForeground()
+                CampMode.shared.foreground(model)
                 updates.checkIfDue()
             } else if phase == .background {
                 model.onBackground()
+                CampMode.shared.background(model)
                 AppHolder.shared.widgets.update()
                 BackgroundRefresh.schedule(model.ui.status)
             }

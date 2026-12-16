@@ -27,6 +27,8 @@ final class WidgetBridge {
         ChargeStop.shared.sync(model)
         // And the notification at the end of LionFlow's charging times (see ChargeWindowAlert).
         ChargeWindowAlert.shared.sync(model)
+        // Camp mode ends in the background too when the car is driven or the battery reaches the limit (see CampMode).
+        CampMode.shared.afterRead(model)
         let snap = Self.snapshot(model)
         if snap == last { return }
         last = snap

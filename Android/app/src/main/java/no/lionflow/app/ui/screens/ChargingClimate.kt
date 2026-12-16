@@ -344,9 +344,24 @@ private fun CampModeCard(batteryPct: Double?) {
             }
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Stop at battery level", style = Type.label, color = c.text)
-            Segmented(listOf(20, 30, 40, 50, 60, 70).map { it.toString() to "$it %" }, min.toString()) {
-                min = it.toInt(); no.lionflow.app.work.CampMode.setMinPct(app, min)
+            // A drop-down menu, like the ones in Settings.
+            var pick by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { pick = true }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Stop at battery level", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+                    Text("$min % ▾", style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
+                }
+                androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                    listOf(15, 20, 30, 40, 50, 60, 70, 80).forEach { pct ->
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("$pct %", style = Type.body, color = c.text) },
+                            onClick = { pick = false; min = pct; no.lionflow.app.work.CampMode.setMinPct(app, min) },
+                        )
+                    }
+                }
             }
             Text("LionFlow checks the car every few minutes and starts pre-heating again when it stops. The phone needs internet, and Android must let LionFlow run in the background. There can be short pauses between rounds.", style = Type.tiny, color = c.muted)
             Text("You get a notification every hour while camp mode is on.", style = Type.tiny, color = c.muted)
