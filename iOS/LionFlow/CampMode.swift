@@ -107,6 +107,7 @@ final class CampMode: ObservableObject {
         // Asked only now, when the user turns it on: the notification is the fallback in both ways.
         CarNotifier.ask { Task { @MainActor in self.checkPermission() } }
         keepScreenOn()
+        model.services.remote.addLog("camp mode: on (ends at \(minPct) %, \(how))")
         runLoop(model)
     }
 
@@ -114,6 +115,7 @@ final class CampMode: ObservableObject {
     /// the app is open, a notification when it isn't); nil when the user turned it off.
     @MainActor
     func end(_ model: AppModel, why: String?, stopClimate: Bool) {
+        if on { model.services.remote.addLog("camp mode: off (\(why ?? "turned off"))") }
         on = false
         settings.setRaw(Key.on, "0")
         loop?.cancel()
@@ -133,7 +135,10 @@ final class CampMode: ObservableObject {
         load()
         checkPermission()
         keepScreenOn()
-        if on { runLoop(model) }
+        if on {
+            model.services.remote.addLog("camp mode: app open, LionFlow starts pre-heating again by itself")
+            runLoop(model)
+        }
     }
 
     /** The app went to the background: it can't start pre-heating any more, so the notification takes over. */
@@ -142,7 +147,10 @@ final class CampMode: ObservableObject {
         loop?.cancel()
         loop = nil
         UIApplication.shared.isIdleTimerDisabled = false
-        if on && !model.isDemo { scheduleReminder() }
+        if on && !model.isDemo {
+            model.services.remote.addLog("camp mode: app in the background, the notification takes over")
+            scheduleReminder()
+        }
     }
 
     /** Keeps the screen from locking while camp mode is on, LionFlow is open and the user picked "open". */
@@ -203,7 +211,10 @@ final class CampMode: ObservableObject {
                     await model.refreshInBackground()
                 }
             }
-            if model.ui.lastRefresh == before { return false }
+            if model.ui.lastRefresh == before {
+                model.services.remote.addLog("camp mode: couldn't read the car")
+                return false
+            }
         }
         guard on, let st = model.ui.status else { return false }
         switch CampPlan.next(st, minPct: minPct, lastSend: lastSend, now: nowMillis()) {
@@ -225,7 +236,11 @@ final class CampMode: ObservableObject {
             if model.ui.commandInProgress == nil { break }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        guard on, model.ui.commandInProgress == nil else { return }
+        guard on, model.ui.commandInProgress == nil else {
+            if on { model.services.remote.addLog("camp mode: another command is still running, start skipped") }
+            return
+        }
+        let pct = model.ui.status?.batteryPct.map { String(format: "%.0f", $0) } ?? "?"
         lastSend = nowMillis()
         model.preconditioning(true)
         for _ in 0..<120 {
@@ -235,6 +250,7 @@ final class CampMode: ObservableObject {
         // A start the car took shows pre-heating as on straight away (and "already running" counts as taken).
         let took = model.ui.status?.preconditioningOn == true
         fails = took ? 0 : fails + 1
+        model.services.remote.addLog("camp mode: pre-heating again at \(pct) % → \(took ? "taken" : "not taken (\(fails) in a row)")")
         if !took && fails >= CampPlan.maxFails {
             end(model, why: "Camp mode ended: the car didn't start pre-heating three times in a row.", stopClimate: false)
         }
