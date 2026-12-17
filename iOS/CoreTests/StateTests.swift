@@ -177,6 +177,24 @@ final class StateTests: XCTestCase {
         XCTAssertNil(ChargePower.scheduledStart(none))
     }
 
+    /// Turning the scheduled start off and reading the car again only after its time (issue #66): the charge started
+    /// by the command, not by the timer, so the timer stays off.
+    func testScheduledStartTurnedOffStaysOffAfterALongGap() {
+        func hourAt(_ ms: Int64) -> Int { Calendar.current.component(.hour, from: Date(timeIntervalSince1970: Double(ms) / 1000)) }
+        func report(charging: Bool, hour: Int) -> VehicleStatus {
+            var st = status(pct: 50, charging: charging, plugged: true)
+            st.nextDelayedHour = hour
+            st.nextDelayedMinute = 0
+            return st
+        }
+        let h = hourAt(now + 2 * 3_600_000)
+        ChargePower.rememberStartMode(immediate: false)
+        XCTAssertEqual(ChargePower.scheduledStart(report(charging: false, hour: h))?.hour, h)
+        ChargePower.rememberStartMode(immediate: true)
+        now += 5 * 3_600_000
+        XCTAssertNil(ChargePower.scheduledStart(report(charging: true, hour: h)))
+    }
+
     func testBatterySizeFallsBackSensibly() {
         XCTAssertEqual(ChargePower.usableKwh(status(pct: 50)), 73.0)
         XCTAssertEqual(ChargePower.usableKwh(status(pct: 50, residual: 30, capacity: nil)), 60.0)

@@ -86,8 +86,11 @@ object ChargePower {
         if (at <= last) return
         val wasCharging = p.getBoolean(k("modeSeenCharging"), true)
         val e = p.edit().putLong(k("modeSeenAt"), at).putBoolean(k("modeSeenCharging"), st.isCharging)
+        // A start or stop LionFlow sent since the last report explains the change itself: what was sent stands
+        // (else turning the timer off and charging past its time, unseen until the next read, turned it back on).
+        val sentSince = p.getLong(k("startModeAt"), 0L) >= last
         // Fast (DC) charging doesn't wait for the timer, so it says nothing about it.
-        if (st.isCharging && !wasCharging && st.chargingMode != "Quick" && at - last < 36 * 3_600_000L) {
+        if (st.isCharging && !wasCharging && !sentSince && st.chargingMode != "Quick" && at - last < 36 * 3_600_000L) {
             val start = nextAt(last, h, m)
             e.putString(k("startMode"), if (start <= at + 5 * 60_000L) "delayed" else "immediate")
         }

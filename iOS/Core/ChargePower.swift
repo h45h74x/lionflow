@@ -116,8 +116,11 @@ enum ChargePower {
         let wasCharging = (p.string(k("modeSeenCharging")) ?? "true") == "true"
         p.set(k("modeSeenAt"), String(at))
         p.set(k("modeSeenCharging"), st.isCharging ? "true" : "false")
+        // A start or stop LionFlow sent since the last report explains the change itself: what was sent stands
+        // (else turning the timer off and charging past its time, unseen until the next read, turned it back on).
+        let sentSince = (Int64(p.string(k("startModeAt")) ?? "") ?? 0) >= last
         // Fast (DC) charging doesn't wait for the timer, so it says nothing about it.
-        if st.isCharging && !wasCharging && st.chargingMode != "Quick" && at - last < 36 * 3_600_000 {
+        if st.isCharging && !wasCharging && !sentSince && st.chargingMode != "Quick" && at - last < 36 * 3_600_000 {
             let start = nextAt(last, h, m)
             p.set(k("startMode"), start <= at + 5 * 60_000 ? "delayed" : "immediate")
         }
