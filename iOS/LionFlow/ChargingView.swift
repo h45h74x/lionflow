@@ -221,8 +221,12 @@ private struct TimeToTarget: View {
         let ui = model.ui
         let s = model.prefs
         let target = s.chargeLimitPct
-        if let st = ui.status, st.isCharging, let soc = st.batteryPct, st.remainingMinutes != nil {
-            LfCard {
+        // Charging and the car's battery %: only then is there a time to show and a notification to set.
+        let charging: VehicleStatus? = (ui.status?.isCharging == true && ui.status?.batteryPct != nil) ? ui.status : nil
+        let soc = charging?.batteryPct
+        // Always shown (also when the car isn't charging), so the limit can be set before plugging in.
+        LfCard {
+            if let st = charging, let soc = soc, st.remainingMinutes != nil {
                 if soc >= Double(target) {
                     T("Already past \(target) %").font(LfType.body).foregroundColor(c.text2)
                 } else if let at = ChargeStop.reachAt(st, target) {
@@ -232,41 +236,42 @@ private struct TimeToTarget: View {
                     T("Reaches \(target) % at \(clock)").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text)
                     T("In " + (left >= 60 ? "\(left / 60) h \(left % 60) min" : "\(left) min")).font(LfType.small).foregroundColor(c.muted)
                 }
-                HStack(spacing: 12) {
-                    T("LionFlow charge limit").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
-                    LfToggle(on: s.chargeLimitOn, label: "LionFlow charge limit") { turn($0) }
-                }
-                HStack(spacing: 0) {
-                    TargetStep(icon: "minus", label: "Less") { setTarget(target - 5) }
-                    Plain("\(target) %").font(LfType.label).foregroundColor(c.text).frame(minWidth: 56)
-                    TargetStep(icon: LfIcons.plus, label: "More") { setTarget(target + 5) }
-                    Spacer(minLength: 0)
-                }
-                if let line = note(soc, target, s.chargeLimitOn) {
-                    line.font(LfType.tiny).foregroundColor(c.muted)
-                }
-                if s.chargeLimitOn && soc < Double(target) && stop.scheduled[ui.vehicle?.vin ?? ""] == nil {
-                    if stop.permission == .denied {
-                        SecondaryButton("Allow notifications") { platform.openAppSettings() }.padding(.top, 10)
-                    } else if stop.permission == .notDetermined {
-                        SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in stop.checkPermission(); stop.sync(model) } } }.padding(.top, 10)
-                    }
+            }
+            HStack(spacing: 12) {
+                T("LionFlow charge limit").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                LfToggle(on: s.chargeLimitOn, label: "LionFlow charge limit") { turn($0) }
+            }
+            HStack(spacing: 0) {
+                TargetStep(icon: "minus", label: "Less") { setTarget(target - 5) }
+                Plain("\(target) %").font(LfType.label).foregroundColor(c.text).frame(minWidth: 56)
+                TargetStep(icon: LfIcons.plus, label: "More") { setTarget(target + 5) }
+                Spacer(minLength: 0)
+            }
+            if let line = note(soc, target, s.chargeLimitOn) {
+                line.font(LfType.tiny).foregroundColor(c.muted)
+            }
+            if s.chargeLimitOn && (soc ?? 0) < Double(target) && stop.scheduled[ui.vehicle?.vin ?? ""] == nil {
+                if stop.permission == .denied {
+                    SecondaryButton("Allow notifications") { platform.openAppSettings() }.padding(.top, 10)
+                } else if stop.permission == .notDetermined {
+                    SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in stop.checkPermission(); stop.sync(model) } } }.padding(.top, 10)
                 }
             }
-            .onAppear { stop.checkPermission() }
         }
+        .onAppear { stop.checkPermission() }
     }
 
-    /** What happens at the %: the notification is set, can't come, or LionFlow hasn't set it (yet). */
-    private func note(_ soc: Double, _ target: Int, _ on: Bool) -> Text? {
+    /** What happens at the %: the notification is set, can't come, or LionFlow hasn't set it (yet). `soc` is nil when
+     *  the car isn't charging: the notification is then set once LionFlow sees it charging. */
+    private func note(_ soc: Double?, _ target: Int, _ on: Bool) -> Text? {
         if !on { return T("Turn on for a notification with a Stop charging button when the battery gets there.") }
-        if soc >= Double(target) { return T("Stop charging yourself, or set a higher %.") }
+        if let soc = soc, soc >= Double(target) { return T("Stop charging yourself, or set a higher %.") }
         if let at = stop.scheduled[model.ui.vehicle?.vin ?? ""] {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
             return T("A notification with a Stop charging button comes at \(TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)). LionFlow reads the car again before it stops charging.")
         }
         if stop.permission == .denied { return T("Allow notifications for LionFlow in the iPhone's Settings to get the reminder") }
-        if stop.permission == .notDetermined { return nil }
+        if stop.permission == .notDetermined || soc == nil { return nil }
         return T("No notification is set for this charging session: it started while LionFlow was closed. It is set the next time LionFlow reads the car.")
     }
 }
