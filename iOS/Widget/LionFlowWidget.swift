@@ -22,7 +22,7 @@ struct CarWidget: Widget {
         .description("Battery, range and charging at a glance.")
         .supportedFamilies({
             if #available(iOS 16.0, *) {
-                return [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular]
+                return [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline]
             }
             return [.systemSmall, .systemMedium, .systemLarge]
         }())
@@ -122,6 +122,7 @@ struct CarWidgetView: View {
             switch family {
             case .accessoryCircular: accessoryCircular
             case .accessoryRectangular: accessoryRectangular
+            case .accessoryInline: accessoryInline
             case .systemSmall: small
             case .systemLarge: full(panel: true)
             default: full(panel: false)
@@ -154,6 +155,25 @@ struct CarWidgetView: View {
             Text(verbatim: snap.batteryText + " % · " + snap.rangeText + snap.rangeUnit).font(.system(size: 14)).foregroundColor(WColor.accent)
             Text(verbatim: snap.charging || snap.precond ? snap.chargeLine : snap.updatedLine(now: nowMs, short: true))
                 .font(.system(size: 11)).foregroundColor(WColor.muted).lineLimit(1)
+        }
+    }
+
+    /// One line above the clock: "🚙 76 % · ≈312 km · 4°C" (a bolt while charging); the outside temperature is
+    /// left out when the line is too long. Parts the app hasn't read ("—") are left out.
+    @available(iOS 16.0, *)
+    private var accessoryInline: some View {
+        let known = { (t: String) -> Bool in !t.isEmpty && !t.hasPrefix("—") }
+        let battery: String? = known(snap.batteryText) ? snap.batteryText + " %" : nil
+        let range: String? = known(snap.rangeText) ? snap.rangeText + snap.rangeUnit : nil
+        let outside: String? = known(snap.outsideText) ? snap.outsideText : nil
+        let line = { (parts: [String?]) -> String in
+            let p = parts.compactMap { $0 }
+            return p.isEmpty ? "LionFlow" : p.joined(separator: " · ")
+        }
+        let icon = snap.charging ? "bolt.fill" : "car.fill"
+        return ViewThatFits {
+            Label { Text(verbatim: line([battery, range, outside])) } icon: { Image(systemName: icon) }
+            Label { Text(verbatim: line([battery, range])) } icon: { Image(systemName: icon) }
         }
     }
 
