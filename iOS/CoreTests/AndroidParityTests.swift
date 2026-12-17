@@ -516,6 +516,16 @@ final class AndroidParityTests: ParityTestCase {
             same("fields(\(brand.id))", "\(brand.id)|\(brand.jsonKey)|\(brand.display)|\(brand.app)|\(brand.workshopQuery)|\(brand.eRemotePack)|\(brand.doorsPack)", wb["fields"] as? String)
         }
         Brands.current = .peugeot
+
+        // A failed command's reason with its code is shown whole in the app's language (seen in Danish with a Citroën).
+        if case .failed(let reason) = RemoteControl.mapCode("502", nil, "duplicate.message.key") {
+            Brands.current = .citroen
+            L10n.setPreference("da")
+            XCTAssertEqual(L10n.tr(reason), "Bilen er stadig i gang med en tidligere anmodning, som venter hos Citroën, til bilen vågner. Vent et par minutter, før du prøver igen (kode 502 · Citroën siger: duplicate.message.key)")
+            Brands.current = .peugeot
+        } else {
+            XCTFail("code 502 is a failure")
+        }
         for r in try XCTUnwrap(w["fromCar"] as? [[Any]]) {
             let input = r[0] as? String
             same("fromCar(\(input ?? "nil"))", Brand.fromCar(input)?.id, r[1] as? String)
