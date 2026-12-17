@@ -61,6 +61,8 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) } // re-read permissions after each request
     var pick by remember { mutableStateOf(false) }
+    // Google Play's prominent disclosure: shown in the app before Android asks for location (including all the time).
+    var disclose by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun set(block: (AppSettings) -> AppSettings) = vm.settings.update(block)
 
     val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
@@ -78,6 +80,10 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         launcher.launch(perms.toTypedArray())
+    }
+
+    fun withDisclosure(then: () -> Unit) {
+        if (RouteService.hasLocation(ctx) && RouteService.hasBackgroundLocation(ctx)) then() else disclose = then
     }
 
     tick.let { } // read so permission state recomposes
@@ -108,8 +114,8 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
         Box(Modifier.fillMaxWidth().bringIntoViewRequester(bring).onSizeChanged { rowSize = it }
             .drawBehind { drawRect(c.accent.copy(alpha = 0.45f * flash.value)) }) {
             ToggleRow("Record routes", "Uses your phone's GPS while it's connected to the car over Bluetooth. Routes stay on this phone.", s.routeTracking) { on ->
-                set { it.copy(routeTracking = on) }
-                if (on) askAll() else RouteService.stop(ctx)
+                if (on) withDisclosure { set { it.copy(routeTracking = true) }; askAll() }
+                else { set { it.copy(routeTracking = false) }; RouteService.stop(ctx) }
             }
         }
         if (s.routeTracking) {
@@ -126,15 +132,33 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
                 Divider()
                 Text("Needs permission: ${missing.joinToString(", ") { no.lionflow.app.ui.l10n.L10n.tr(it) }} — tap to fix", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
                     modifier = Modifier.fillMaxWidth().clickable {
-                        if (loc && !bg && Build.VERSION.SDK_INT >= 30) {
-                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        } else askAll()
+                        withDisclosure {
+                            if (loc && !bg && Build.VERSION.SDK_INT >= 30) {
+                                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } else askAll()
+                        }
                     }.padding(horizontal = 16.dp, vertical = 12.dp))
             }
             Divider()
             Text("Delete all recorded routes", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
                 modifier = Modifier.fillMaxWidth().clickable { no.lionflow.app.route.Routes.deleteAll(ctx); vm.reloadRoutes() }.padding(horizontal = 16.dp, vertical = 12.dp))
         }
+    }
+
+    disclose?.let { then ->
+        AlertDialog(
+            onDismissRequest = { disclose = null }, containerColor = c.card,
+            title = { Text("Location in the background", color = c.text) },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                    Text("LionFlow collects location data to record your driving routes, even when the app is closed or not in use, while your phone is connected to your car over Bluetooth.", style = Type.small, color = c.text)
+                    Text("The routes are stored only on this phone. They are not sent to LionFlow or anyone else, and you can delete them at any time.", style = Type.small, color = c.muted)
+                    Text("On the next screens, allow location and choose \"Allow all the time\".", style = Type.small, color = c.muted)
+                }
+            },
+            confirmButton = { TextButton(onClick = { disclose = null; then() }) { Text("Continue", color = c.accentInk) } },
+            dismissButton = { TextButton(onClick = { disclose = null }) { Text("Not now", color = c.muted) } },
+        )
     }
 
     if (pick) BluetoothPicker(s.routeBtAddr, onDismiss = { pick = false }) { addr, name ->
