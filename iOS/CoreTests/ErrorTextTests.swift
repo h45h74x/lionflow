@@ -2,7 +2,8 @@ import XCTest
 @testable import LionFlowCore
 
 /// A refused command reads "Pre-heating: <reason> (code 400 · Peugeot says: …)". Every part must be translated
-/// whole: without a "{0}: {1}" template the "{0} or {1}" template caught it and gave "Your car eller subscription".
+/// whole: without the "{0}: {1} (code {2} · {3})" template the "{0} or {1}" template caught it and gave
+/// "Your car eller subscription". (A general "{0}: {1}" template would break other texts, see AndroidParityTests.)
 final class ErrorTextTests: XCTestCase {
     func testARefusedCommandIsTranslatedWhole() throws {
         let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
