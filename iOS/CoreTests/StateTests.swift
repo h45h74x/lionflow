@@ -305,6 +305,39 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(ChargeLog.sessions[0].endPct, 100)
     }
 
+    func testAChargeOnATimerThatWasNeverSeenRunningIsStillLogged() {
+        // Plugged in at 63 %, waiting for the night timer. The phone only sees it again finished at 80 %.
+        _ = ChargePower.record(status(pct: 63, plugged: true, residual: 46.0, lat: 63.4305, lon: 10.3951))
+        XCTAssertNil(ChargeLog.active)
+        now += 80 * 60_000
+        _ = ChargePower.record(status(pct: 64, plugged: true, residual: 46.7, lat: 63.4305, lon: 10.3951))
+        XCTAssertTrue(ChargeLog.sessions.isEmpty)
+        now += 11 * 3_600_000
+        var done = status(pct: 80, plugged: true, residual: 58.4, lat: 63.4305, lon: 10.3951)
+        done.chargingStatus = "Finished"
+        _ = ChargePower.record(done)
+        XCTAssertNil(ChargeLog.active)
+        XCTAssertEqual(ChargeLog.sessions.count, 1)
+        let s = ChargeLog.sessions[0]
+        XCTAssertEqual(s.startPct, 63)
+        XCTAssertEqual(s.endPct, 80)
+        XCTAssertEqual(s.kwh, 58.4 - 46.0, accuracy: 1e-9)
+        XCTAssertEqual(s.end - s.start, 80 * 60_000 + 11 * 3_600_000)
+        // The same finished report again, and unplugging at the same level, add nothing.
+        now += 5 * 60_000
+        _ = ChargePower.record(done)
+        now += 60 * 60_000
+        _ = ChargePower.record(status(pct: 80, residual: 58.4))
+        XCTAssertEqual(ChargeLog.sessions.count, 1)
+
+        // Seen only near the end, still charging: the session starts where it was plugged in.
+        now += 3_600_000
+        _ = ChargePower.record(status(pct: 58, plugged: true, residual: 42.3))
+        now += 10 * 3_600_000
+        _ = ChargePower.record(status(pct: 82, charging: true, residual: 59.9))
+        XCTAssertEqual(ChargeLog.active?.startPct, 58)
+    }
+
     func testDemoModeHasItsOwnLog() {
         _ = ChargePower.record(status(pct: 30, range: 120, charging: true, residual: 21.9))
         now += 3_600_000

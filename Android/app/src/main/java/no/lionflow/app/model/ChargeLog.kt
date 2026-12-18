@@ -229,6 +229,12 @@ object ChargeLog {
                     .put("lat", st.lat ?: JSONObject.NULL).put("lon", st.lon ?: JSONObject.NULL)
                     .put("mode", st.chargingMode ?: JSONObject.NULL).put("peak", kw ?: JSONObject.NULL)
                     .put("usable", ChargePower.usableKwh(st))
+                // Plugged in earlier at a lower level and the charge already ran unseen (a timer): start from there.
+                val m = pluggedMark(st, t)
+                if (m != null && pct >= m.optDouble("startPct") + 1) {
+                    a.put("start", m.getLong("start")).put("startPct", m.getDouble("startPct"))
+                        .put("startKwh", if (m.isNull("startKwh")) JSONObject.NULL else m.optDouble("startKwh"))
+                }
             } else {
                 if (a.isNull("lat") && st.lat != null) a.put("lat", st.lat).put("lon", st.lon)
                 if (kw != null && (a.isNull("peak") || kw > a.optDouble("peak"))) a.put("peak", kw)
@@ -236,7 +242,7 @@ object ChargeLog {
                 a.put("usable", ChargePower.usableKwh(st)) // corrected battery size applies to a session already running
             }
             if (t >= a.optLong("lastT", 0L)) a.put("lastT", t).put("lastPct", pct).put("lastKwh", st.residualKwh ?: JSONObject.NULL)
-            p.edit().putString(k("active"), a.toString()).apply()
+            p.edit().putString(k("active"), a.toString()).remove(k("plugged")).apply()
             _active.value = activeToSession(a)
         } else if (a != null) {
             // A "Failure" report while still plugged in is often a short hiccup: the car goes on charging and the
@@ -246,7 +252,47 @@ object ChargeLog {
             // Charging stopped. If this report shows a higher level (finished while we weren't looking), use it.
             val higher = pct > a.optDouble("lastPct") && t > a.getLong("lastT")
             finish(a, if (higher) pct else null, if (higher) t else null, if (higher) st.residualKwh else null)
+            p.edit().remove(k("plugged")).apply()
+            if (st.plugged && st.chargingStatus != "Finished") markPlugged(p, st, pct, t)
+        } else {
+            // Not charging and no session open. A car charging on a timer (at night) is often only seen plugged in
+            // and waiting, then finished (or unplugged) at a higher level the next morning: that charge is logged
+            // from the plugged-in report to this one.
+            val m = pluggedMark(st, t)
+            if (m != null && pct >= m.optDouble("startPct") + 1 && (!st.plugged || st.chargingStatus == "Finished")) {
+                val s = JSONObject().put("start", m.getLong("start")).put("startPct", m.getDouble("startPct"))
+                    .put("startKwh", if (m.isNull("startKwh")) JSONObject.NULL else m.optDouble("startKwh"))
+                    .put("lat", if (m.isNull("lat")) (st.lat ?: JSONObject.NULL) else m.optDouble("lat"))
+                    .put("lon", if (m.isNull("lon")) (st.lon ?: JSONObject.NULL) else m.optDouble("lon"))
+                    .put("mode", JSONObject.NULL).put("peak", JSONObject.NULL)
+                    .put("usable", ChargePower.usableKwh(st))
+                    .put("lastT", t).put("lastPct", pct).put("lastKwh", st.residualKwh ?: JSONObject.NULL)
+                p.edit().remove(k("plugged")).apply()
+                finish(s, null, null)
+            } else if (!st.plugged) {
+                p.edit().remove(k("plugged")).apply()
+            } else if (m == null || pct < m.optDouble("startPct")) {
+                markPlugged(p, st, pct, t)
+            }
         }
+    }
+
+    /** Remembers a report of the car plugged in but not charging, the start of a charge LionFlow may not see run. */
+    private fun markPlugged(p: SharedPreferences, st: VehicleStatus, pct: Double, t: Long) {
+        val m = JSONObject().put("start", t).put("startPct", pct).put("startKwh", st.residualKwh ?: JSONObject.NULL)
+            .put("lat", st.lat ?: JSONObject.NULL).put("lon", st.lon ?: JSONObject.NULL)
+        p.edit().putString(k("plugged"), m.toString()).apply()
+    }
+
+    /** The plugged-in report remembered, when it is from the last day and from where the car is now. */
+    private fun pluggedMark(st: VehicleStatus, t: Long): JSONObject? {
+        val m = try { prefs?.getString(k("plugged"), null)?.let { JSONObject(it) } } catch (_: Exception) { null } ?: return null
+        val age = t - m.optLong("start")
+        if (age <= 0 || age > 24 * 3_600_000L) return null
+        val la = st.lat; val lo = st.lon
+        if (la != null && lo != null && !m.isNull("lat") && !m.isNull("lon") &&
+            distanceM(la, lo, m.optDouble("lat"), m.optDouble("lon")) > 200) return null
+        return m
     }
 
     private fun finish(a: JSONObject, endPct: Double?, endT: Long?, endKwh: Double? = null) {

@@ -265,12 +265,19 @@ enum ChargeLog {
                 cur.put("start", t)
                 cur.put("startPct", pct)
                 cur.put("startKwh", orNull(st.residualKwh))
+                // Plugged in earlier at a lower level and the charge already ran unseen (a timer): start from there.
+                if let m = pluggedMark(st, t), pct >= m.optDouble("startPct") + 1 {
+                    cur.put("start", m.optLong("start"))
+                    cur.put("startPct", m.optDouble("startPct"))
+                    cur.put("startKwh", m.isNull("startKwh") ? JSONValue.null : JSONValue.double(m.optDouble("startKwh")))
+                }
                 cur.put("lat", orNull(st.lat))
                 cur.put("lon", orNull(st.lon))
                 cur.put("mode", st.chargingMode.map { JSONValue.string($0) } ?? JSONValue.null)
                 cur.put("peak", orNull(kw))
                 cur.put("usable", ChargePower.usableKwh(st))
             }
+            p.set(k("plugged"), nil)
             if t >= cur.optLong("lastT", 0) {
                 cur.put("lastT", t)
                 cur.put("lastPct", pct)
@@ -287,7 +294,55 @@ enum ChargeLog {
             // Charging stopped. If this report shows a higher level (finished while we weren't looking), use it.
             let higher = pct > open.optDouble("lastPct") && t > open.optLong("lastT")
             finish(open, higher ? pct : nil, higher ? t : nil, higher ? st.residualKwh : nil)
+            p.set(k("plugged"), nil)
+            if st.plugged && st.chargingStatus != "Finished" { markPlugged(p, st, pct, t) }
+        } else {
+            // Not charging and no session open. A car charging on a timer (at night) is often only seen plugged in
+            // and waiting, then finished (or unplugged) at a higher level the next morning: that charge is logged
+            // from the plugged-in report to this one.
+            let m = pluggedMark(st, t)
+            if let m = m, pct >= m.optDouble("startPct") + 1, !st.plugged || st.chargingStatus == "Finished" {
+                let a = JSONObject()
+                a.put("start", m.optLong("start"))
+                a.put("startPct", m.optDouble("startPct"))
+                a.put("startKwh", m.isNull("startKwh") ? JSONValue.null : JSONValue.double(m.optDouble("startKwh")))
+                a.put("lat", m.isNull("lat") ? orNull(st.lat) : JSONValue.double(m.optDouble("lat")))
+                a.put("lon", m.isNull("lon") ? orNull(st.lon) : JSONValue.double(m.optDouble("lon")))
+                a.put("mode", JSONValue.null)
+                a.put("peak", JSONValue.null)
+                a.put("usable", ChargePower.usableKwh(st))
+                a.put("lastT", t)
+                a.put("lastPct", pct)
+                a.put("lastKwh", orNull(st.residualKwh))
+                p.set(k("plugged"), nil)
+                finish(a, nil, nil, nil)
+            } else if !st.plugged {
+                p.set(k("plugged"), nil)
+            } else if m.map({ pct < $0.optDouble("startPct") }) ?? true {
+                markPlugged(p, st, pct, t)
+            }
         }
+    }
+
+    /** Remembers a report of the car plugged in but not charging, the start of a charge LionFlow may not see run. */
+    private static func markPlugged(_ p: KeyValueStore, _ st: VehicleStatus, _ pct: Double, _ t: Int64) {
+        let m = JSONObject()
+        m.put("start", t)
+        m.put("startPct", pct)
+        m.put("startKwh", orNull(st.residualKwh))
+        m.put("lat", orNull(st.lat))
+        m.put("lon", orNull(st.lon))
+        p.set(k("plugged"), m.toString())
+    }
+
+    /** The plugged-in report remembered, when it is from the last day and from where the car is now. */
+    private static func pluggedMark(_ st: VehicleStatus, _ t: Int64) -> JSONObject? {
+        guard let text = prefs?.string(k("plugged")), let m = try? JSONObject(text) else { return nil }
+        let age = t - m.optLong("start")
+        if age <= 0 || age > 24 * 3_600_000 { return nil }
+        if let la = st.lat, let lo = st.lon, !m.isNull("lat"), !m.isNull("lon"),
+           distanceM(la, lo, m.optDouble("lat"), m.optDouble("lon")) > 200 { return nil }
+        return m
     }
 
     private static func orNull(_ d: Double?) -> JSONValue { d.map { JSONValue.double($0) } ?? JSONValue.null }
