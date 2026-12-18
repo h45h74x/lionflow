@@ -442,6 +442,15 @@ private struct BatteryOptions: View {
             }
             OptionRow(label: "Never below", value: "\(p.minPct) %", onMinus: { p.setMin(p.minPct - 5) }, onPlus: { p.setMin(p.minPct + 5) })
             OptionRow(label: "Charge to", value: "\(p.targetPct) %", onMinus: { p.setTarget(p.targetPct - 5) }, onPlus: { p.setTarget(p.targetPct + 5) })
+            // The car's top charging speed: worked out from its fast charges, or set by hand (e.g. "my car does 100 kW").
+            OptionRow(label: "Top charging speed",
+                      value: p.userKw > 0 ? "\(p.userKw) kW" : p.carKw > 0 ? tr("Auto ({0} kW)").replacingOccurrences(of: "{0}", with: "\(p.carKw.roundToInt)") : tr("Auto"),
+                      onMinus: { p.stepKw(false) }, onPlus: { p.stepKw(true) })
+            if p.userKw > 0 {
+                T("Work it out from my fast charges").font(.system(size: 13, weight: .semibold)).foregroundColor(c.accentInk)
+                    .padding(.horizontal, 14).padding(.bottom, 8)
+                    .tap { p.setKw(0) }
+            }
         }
         .padding(.vertical, 4)
         .sheet(isPresented: $pickTime) {
@@ -609,6 +618,13 @@ struct PlanResult: View {
                         tr("Plan again when opened") + ": " + tr("Keeps the places. Opening it plans again from the car's position and battery % at that time."))
                 }
         }
+        if plan.ok, let google = p.googleMapsUrl() {
+            // Navigation with the charging stops (and the places on the way) as stops. Apple Maps takes one stop at a time.
+            SecondaryButton("Navigate in Google Maps") { platform.openUrl(google) }
+            if let apple = p.appleMapsUrl() {
+                SecondaryButton(apple.firstStop ? "Navigate to the first stop in Apple Maps" : "Navigate in Apple Maps") { platform.openUrl(apple.url) }
+            }
+        }
         if p.changed { PlanLink(text: "Undo my changes to the stops") { p.resetStops() } }
     }
 
@@ -617,7 +633,8 @@ struct PlanResult: View {
             T(p.model.trips > 0 ? "Battery use is worked out from your \(p.model.trips) longest trips (\(Fmt.fixed(p.model.at(90.0), 1)) kWh/100 km at 90 km/h)."
                 : "Battery use is a typical figure until LionFlow has your trips.")
             ForEach(conditionLines(), id: \.self) { T($0) }
-            T(p.fitCount > 0 ? "Charging time matches your last \(p.fitCount) fast charges (top speed about \(p.carKw.roundToInt) kW)."
+            T(p.userKw > 0 ? "Charging time uses the top speed you set (\(p.userKw) kW)."
+                : p.fitCount > 0 ? "Charging time matches your last \(p.fitCount) fast charges (top speed about \(p.carKw.roundToInt) kW)."
                 : "Charging time is a typical figure until LionFlow has seen your fast charges.")
             if plan.stops.contains(where: { $0.cost != nil }) { T("Prices are the usual drop-in prices (checked \(p.pricesAsOf)), not live prices.") }
         }

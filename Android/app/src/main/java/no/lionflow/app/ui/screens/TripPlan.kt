@@ -405,6 +405,13 @@ private fun BatteryOptions(p: Planner) {
         )
         OptionRow("Never below", "${p.minPct} %", { p.setMin(p.minPct - 5) }, { p.setMin(p.minPct + 5) })
         OptionRow("Charge to", "${p.targetPct} %", { p.setTarget(p.targetPct - 5) }, { p.setTarget(p.targetPct + 5) })
+        // The car's top charging speed: worked out from its fast charges, or set by hand (e.g. "my car does 100 kW").
+        OptionRow("Top charging speed", if (p.userKw > 0) "${p.userKw} kW" else if (p.carKw > 0) L10n.tr("Auto ({0} kW)").replace("{0}", p.carKw.roundToInt().toString()) else L10n.tr("Auto"),
+            { p.stepKw(false) }, { p.stepKw(true) })
+        if (p.userKw > 0) Text(
+            "Work it out from my fast charges", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+            modifier = Modifier.clickable(role = Role.Button) { p.setKw(0) }.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+        )
     }
 }
 
@@ -563,6 +570,10 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
                 dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = false }) { Text("Cancel", color = c.muted) } },
             )
         }
+        if (plan.ok) p.googleMapsUrl()?.let { url ->
+            // Navigation with the charging stops (and the places on the way) as stops, in Google Maps.
+            no.lionflow.app.ui.components.SecondaryButton("Navigate in Google Maps", Modifier.fillMaxWidth()) { platform.openUrl(url) }
+        }
         if (p.changed) Text("Undo my changes to the stops", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk, modifier = Modifier.clickable { p.resetStops() })
 
         Text(
@@ -584,7 +595,8 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
             for (l in lines) Text(L10n.tr(l), style = Type.tiny, color = c.muted)
         }
         Text(
-            if (p.fitCount > 0) "Charging time matches your last ${p.fitCount} fast charges (top speed about ${p.carKw.roundToInt()} kW)."
+            if (p.userKw > 0) "Charging time uses the top speed you set (${p.userKw} kW)."
+            else if (p.fitCount > 0) "Charging time matches your last ${p.fitCount} fast charges (top speed about ${p.carKw.roundToInt()} kW)."
             else "Charging time is a typical figure until LionFlow has seen your fast charges.",
             style = Type.tiny, color = c.muted,
         )

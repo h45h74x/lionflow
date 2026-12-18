@@ -121,6 +121,9 @@ class Planner(
         private set
     var fitCount by mutableStateOf(0)
         private set
+    /** The car's top charging speed in kW as set by the user; 0 = worked out from its fast charges (or a typical figure). */
+    var userKw by mutableStateOf(app.settings.raw("planKw").toIntOrNull()?.takeIf { it in 20..350 } ?: 0)
+        private set
     /** The charger lookup, started as soon as a long route is known so it runs while the first plan is worked out. */
     private var prefetch: kotlinx.coroutines.Deferred<Result<List<RawCharger>>>? = null
     private var prefetchFor: RouteData? = null
@@ -268,8 +271,8 @@ class Planner(
             .filter { (it.mode?.contains("Quick", true) == true || (it.avgKw ?: 0.0) >= 40.0) && it.endPct - it.startPct >= 8 && it.hours * 60 >= 8 && it.kwh > 0 }
             .sortedByDescending { it.start }.take(8).map { Triple(it.startPct, it.endPct, it.hours * 60) }
         val fitted = ChargeCurve.fitMaxKw(fitSamples, kwh)
-        val maxKw = fitted ?: if (kwh >= 68) 110.0 else 80.0
-        carKw = maxKw; fitCount = if (fitted != null) fitSamples.size else 0
+        val maxKw = if (userKw > 0) userKw.toDouble() else fitted ?: if (kwh >= 68) 110.0 else 80.0
+        carKw = maxKw; fitCount = if (userKw == 0 && fitted != null) fitSamples.size else 0
         return Options(startNow().toDouble(), minPct, targetPct, kwh, maxKw) to m
     }
 
@@ -694,6 +697,33 @@ class Planner(
     fun setStart(pct: Int?) { startPct = pct?.coerceIn(1, 100); staleAlts(); recompute() }
     fun setMin(pct: Int) { minPct = pct.coerceIn(5, 50); app.settings.setRaw("planMin", minPct.toString()); staleAlts(); recompute() }
     fun setTarget(pct: Int) { targetPct = pct.coerceIn(50, 100); app.settings.setRaw("planTarget", targetPct.toString()); staleAlts(); recompute() }
+    /** The car's top charging speed for the plan; 0 = work it out again from the car's own fast charges. */
+    fun setKw(kw: Int) { userKw = if (kw <= 0) 0 else kw.coerceIn(20, 350); app.settings.setRaw("planKw", userKw.toString()); staleAlts(); recompute() }
+    /** One step (10 kW) up or down from the top speed in use now. */
+    fun stepKw(up: Boolean) {
+        val now = if (userKw > 0) userKw else ((if (carKw > 0) carKw else 80.0) / 10).roundToInt() * 10
+        setKw(now + if (up) 10 else -10)
+    }
+
+    /**
+     * The planned trip as a Google Maps link: the charging stops and the places on the way as stops, in the order
+     * they come along the route (Google takes up to 9). Without a start chosen by hand, Google starts where the phone is.
+     */
+    fun googleMapsUrl(): String? {
+        val r = route ?: return null
+        val pl = plan ?: return null
+        val dest = planTo ?: return null
+        fun ll(lat: Double, lon: Double) = String.format(java.util.Locale.US, "%.6f,%.6f", lat, lon)
+        val points = pl.stops.map { it.charger.idx to ll(it.charger.lat, it.charger.lon) } +
+            planVias.map { Geo.project(r, it.lat, it.lon).first to ll(it.lat, it.lon) }
+        val way = points.sortedBy { it.first }.map { it.second }.take(9)
+        val from = planFrom?.takeIf { it.name != "Car's position" && it.name != "My position" }
+        val u = StringBuilder("https://www.google.com/maps/dir/?api=1&travelmode=driving")
+        if (from != null) u.append("&origin=").append(ll(from.lat, from.lon))
+        u.append("&destination=").append(ll(dest.lat, dest.lon))
+        if (way.isNotEmpty()) u.append("&waypoints=").append(java.net.URLEncoder.encode(way.joinToString("|"), "UTF-8"))
+        return u.toString()
+    }
 
     private fun put(e: StopEdit) {
         val old = edits.firstOrNull { it.chargerId == e.chargerId }

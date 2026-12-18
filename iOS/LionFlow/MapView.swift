@@ -733,6 +733,8 @@ private struct MapScreen: View {
         }
         HStack(spacing: 10) {
             PrimaryButton("Navigate", icon: "location.fill") { platform.openUrl("https://maps.apple.com/?daddr=\(place)&dirflg=d") }
+            // Google Maps opens in its app when it is installed, else in the browser.
+            SecondaryButton("Google Maps") { platform.openUrl("https://www.google.com/maps/dir/?api=1&destination=\(place)&travelmode=driving") }
         }
     }
 

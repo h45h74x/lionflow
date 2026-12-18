@@ -85,6 +85,8 @@ final class Planner: ObservableObject {
     /** The car's top charging power used for the plan, and how many of its own fast charges that was fitted to (0 = a typical figure). */
     @Published private(set) var carKw = 0.0
     @Published private(set) var fitCount = 0
+    /** The car's top charging speed in kW as set by the user; 0 = worked out from its fast charges (or a typical figure). */
+    @Published private(set) var userKw = 0
     /** The charger lookup, started as soon as a long route is known so it runs while the first plan is worked out. */
     private var prefetch: Task<[RawCharger], Error>? = nil
     private var prefetchFor: RouteData? = nil
@@ -104,6 +106,7 @@ final class Planner: ObservableObject {
         prices = Prices(pricesJson)
         minPct = min(max(Int(settings.raw("planMin")) ?? 20, 5), 50)
         targetPct = min(max(Int(settings.raw("planTarget")) ?? 80, 50), 100)
+        if let kw = Int(settings.raw("planKw")), kw >= 20, kw <= 350 { userKw = kw }
         saved = loadPlaces("planSaved")
         recent = loadPlaces("planRecent")
     }
@@ -272,9 +275,9 @@ final class Planner: ObservableObject {
         }
         let fitSamples = stableSorted(quick) { $0.start > $1.start }.prefix(8).map { ($0.startPct, $0.endPct, $0.hours * 60) }
         let fitted = ChargeCurve.fitMaxKw(Array(fitSamples), kwh)
-        let maxKw = fitted ?? (kwh >= 68 ? 110.0 : 80.0)
+        let maxKw = userKw > 0 ? Double(userKw) : fitted ?? (kwh >= 68 ? 110.0 : 80.0)
         if carKw != maxKw { carKw = maxKw }
-        let count = fitted != nil ? fitSamples.count : 0
+        let count = userKw == 0 && fitted != nil ? fitSamples.count : 0
         if fitCount != count { fitCount = count }
         return (PlanOptions(startPct: Double(startNow()), minPct: minPct, targetPct: targetPct, batteryKwh: kwh, carMaxKw: maxKw), m)
     }
@@ -738,6 +741,45 @@ final class Planner: ObservableObject {
     func setStart(_ pct: Int?) { startPct = pct.map { min(max($0, 1), 100) }; staleAlts(); recompute() }
     func setMin(_ pct: Int) { minPct = min(max(pct, 5), 50); settings.setRaw("planMin", String(minPct)); staleAlts(); recompute() }
     func setTarget(_ pct: Int) { targetPct = min(max(pct, 50), 100); settings.setRaw("planTarget", String(targetPct)); staleAlts(); recompute() }
+    /** The car's top charging speed for the plan; 0 = work it out again from the car's own fast charges. */
+    func setKw(_ kw: Int) { userKw = kw <= 0 ? 0 : min(max(kw, 20), 350); settings.setRaw("planKw", String(userKw)); staleAlts(); recompute() }
+    /** One step (10 kW) up or down from the top speed in use now. */
+    func stepKw(_ up: Bool) {
+        let now = userKw > 0 ? userKw : ((carKw > 0 ? carKw : 80.0) / 10).roundToInt * 10
+        setKw(now + (up ? 10 : -10))
+    }
+
+    /** The charging stops and the places on the way, in the order they come along the route. */
+    private func waypoints() -> [(Double, Double)] {
+        guard let r = route, let pl = plan else { return [] }
+        var points: [(idx: Int, lat: Double, lon: Double)] = pl.stops.map { (idx: $0.charger.idx, lat: $0.charger.lat, lon: $0.charger.lon) }
+        for v in planVias { points.append((idx: Geo.project(r, v.lat, v.lon).idx, lat: v.lat, lon: v.lon)) }
+        return stableSorted(points) { $0.idx < $1.idx }.map { ($0.lat, $0.lon) }
+    }
+
+    private static func ll(_ lat: Double, _ lon: Double) -> String { "\(Fmt.fixed(lat, 6)),\(Fmt.fixed(lon, 6))" }
+
+    /**
+     * The planned trip as a Google Maps link: the charging stops and the places on the way as stops, in the order
+     * they come along the route (Google takes up to 9). Without a start chosen by hand, Google starts where the phone is.
+     */
+    func googleMapsUrl() -> String? {
+        guard route != nil, plan != nil, let dest = planTo else { return nil }
+        let way = waypoints().prefix(9).map { Planner.ll($0.0, $0.1) }
+        var u = "https://www.google.com/maps/dir/?api=1&travelmode=driving"
+        if let f = planFrom, f.name != "Car's position", f.name != "My position" { u += "&origin=" + Planner.ll(f.lat, f.lon) }
+        u += "&destination=" + Planner.ll(dest.lat, dest.lon)
+        if !way.isEmpty { u += "&waypoints=" + (way.joined(separator: "|").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") }
+        return u
+    }
+
+    /** Apple Maps takes one destination: the first stop on the way (a charger or a place), else the destination. */
+    func appleMapsUrl() -> (url: String, firstStop: Bool)? {
+        guard route != nil, plan != nil, let dest = planTo else { return nil }
+        let first = waypoints().first
+        let to = first ?? (dest.lat, dest.lon)
+        return ("https://maps.apple.com/?daddr=" + Planner.ll(to.0, to.1) + "&dirflg=d", first != nil)
+    }
 
     private func put(_ e: StopEdit) {
         let old = edits.first { $0.chargerId == e.chargerId }
