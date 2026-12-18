@@ -508,7 +508,9 @@ final class TourTests: XCTestCase {
             see("Refresh LionFlow soon")
             snap("app-notes-after-later")
         }
+        // The signature and the update are on the About page of Settings' menu.
         demo("Settings", "-sample-updates")
+        XCTAssertTrue(tap("About LionFlow"), "Settings has no \"About LionFlow\" in its menu")
         if reach("App signature", scrolls: 20) != nil {
             see("Valid until")
             see("9.9.9999 is ready")
