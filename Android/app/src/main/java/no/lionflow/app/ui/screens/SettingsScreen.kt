@@ -90,318 +90,332 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     }
     fun set(block: (AppSettings) -> AppSettings) = vm.settings.update(block)
 
-    ScreenColumn(wide = false) {
-        BackLink("Home") { vm.setTab(Tab.Home) }
-        Text("Settings", style = Type.title, color = c.text)
+    // The menu first, with one row per kind of setting; each opens a page of its own (back goes to the menu).
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    androidx.activity.compose.BackHandler(enabled = page.isNotEmpty()) { page = "" }
+    val pages = settingsPages(showChargingSettings)
 
-        GroupCard {
-            val system = s.theme == "system"
-            ToggleRow("Dark mode", if (system) "Follows the phone right now" else null, c.isDark) { v -> set { it.copy(theme = if (v) "dark" else "light") } }
-            ToggleRow("Follow the phone's setting", "Switches between light and dark with the phone", system) { v ->
-                set { it.copy(theme = if (v) "system" else if (c.isDark) "dark" else "light") }
+    androidx.compose.runtime.key(page) { ScreenColumn(wide = false) {
+        if (page.isEmpty()) {
+            BackLink("Home") { vm.setTab(Tab.Home) }
+            Text("Settings", style = Type.title, color = c.text)
+            GroupCard {
+                pages.forEachIndexed { i, p -> LinkRow(p.title, p.subtitle, p.icon, last = i == pages.lastIndex) { page = p.id } }
             }
-            // The accent colour: a slider through the colour wheel, light colours only.
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Accent colour", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
-                    if (s.accent != "lime") Text("Lime", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
-                        modifier = Modifier.clickable { set { it.copy(accent = "lime") } }.padding(horizontal = 8.dp, vertical = 4.dp))
-                    Box(Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.accent)
-                        .border(1.dp, c.line2, androidx.compose.foundation.shape.CircleShape))
-                }
-                AccentSlider(no.lionflow.app.model.AccentColor.hueOf(s.accent)) { h -> set { it.copy(accent = no.lionflow.app.model.AccentColor.setting(h)) } }
-            }
-        }
-
-        SectionTitle("Profile")
-        GroupCard {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(Modifier.size(56.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
-                    Text(s.carName.firstOrNull()?.uppercase() ?: "L", style = Type.display.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), color = c.onAccent)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(s.carName, style = Type.label.copy(fontSize = 17.sp), color = c.text)
-                    Text("MyPeugeot account" + (ui.vehicle?.vin?.let { " · VIN …${it.takeLast(6)}" } ?: ""), style = Type.small, color = c.muted)
-                }
-                Text("Edit", style = Type.label.copy(fontSize = 14.sp), color = c.accentInk, modifier = Modifier.clickable { editName = true }.padding(8.dp))
-            }
-            val garage = vm.garage()
-            if (garage.sumOf { it.cars.size } > 1 || garage.size > 1) {
-                Divider()
-                Text("My cars", style = Type.small, color = c.muted, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
-                garage.forEach { acc ->
-                    acc.cars.forEach { v ->
-                        val sel = acc.active && v.vin == ui.vehicle?.vin
-                        Row(Modifier.fillMaxWidth().clickable { vm.switchTo(acc.id, v.vin) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(vm.garageName(acc, v), style = Type.body.copy(fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal), color = c.text)
-                                Text(acc.brand.display + " · " + vm.vehicleKind(v) + " · VIN …" + v.vin.takeLast(6), style = Type.tiny, color = c.muted)
-                            }
-                            if (sel) Text("Selected", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
-                        }
-                    }
-                }
-            }
-            // Not for a car that is plainly electric (e-5008, ë-C3 …) or plainly petrol / diesel, unless it was set by hand.
-            val plainElectric = ui.vehicle?.let { v -> vm.vehicleKind(v) == "Electric" || ui.status?.let { it.energyType == "Electric" && it.fuelPct == null } == true } == true
-            val plainFuel = ui.vehicle?.let { v -> v.kind(null) == "Petrol / diesel" } == true
-            if (!vm.isDemo && !((plainElectric || plainFuel) && ui.vehicle?.let { vm.settings.mildHybridOverride(it.vin) } == null)) ui.vehicle?.let { vehicle ->
-                var override by remember(vehicle.vin) { mutableStateOf(vm.settings.mildHybridOverride(vehicle.vin)) }
-                val detection = vehicle.mildHybridDetection
-                val result = when (detection) {
-                    MildHybridDetection.VehicleMetadata -> "Automatic · Recognized from vehicle metadata"
-                    MildHybridDetection.ModelName -> "Automatic · Recognized from model name"
-                    MildHybridDetection.OtherPowertrain -> "Automatic · Different powertrain"
-                    MildHybridDetection.InsufficientMetadata -> "Automatic · Not sure yet (a plug-in hybrid: choose Off)"
-                }
-                Divider()
-                DropdownRow("48 V mild hybrid", result,
-                    listOf(0 to "Automatic", 1 to "On", 2 to "Off (plug-in hybrid)"),
-                    when (override) { null -> 0; true -> 1; false -> 2 },
-                ) { mode ->
-                    override = if (mode == 0) null else mode == 1
-                    vm.setMildHybridOverride(override)
-                }
-            }
-            Divider()
-            Text("Add another car or account", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
-                modifier = Modifier.fillMaxWidth().clickable { vm.addAccount() }.padding(horizontal = 16.dp, vertical = 12.dp))
-            Text("Another brand (for example Citroën next to Peugeot) needs its own sign-in. Your other accounts stay signed in.", style = Type.tiny, color = c.muted,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
-            Divider()
-            Text(if (ui.reloadingVehicles) "Reloading cars…" else "Reload cars from MyPeugeot",
-                style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
-                modifier = Modifier.fillMaxWidth().clickable(enabled = !ui.reloadingVehicles) { vm.reloadVehicles() }
-                    .padding(horizontal = 16.dp, vertical = 12.dp))
-        }
-
-        SectionTitle("Home screens")
-        GroupCard {
-            LinkRow("Phone", "Choose the cards on Home and their order", LfIcons.Home) { editHome = "phone" }
-            LinkRow("Watch", "Choose what the watch shows", LfIcons.Gear) { editHome = "watch" }
-            LinkRow("Android Auto", "Choose the tiles and lines on the start screen in the car", LfIcons.Car) { editHome = "car" }
-            ToggleRow("Note when the car is being driven", "At the top of Home", s.bannerDriving) { v -> set { it.copy(bannerDriving = v) } }
-            ToggleRow("Note when privacy mode is on", "It blocks remote commands and can hide where the car is", s.bannerPrivacy) { v -> set { it.copy(bannerPrivacy = v) } }
-            ToggleRow("Note when fog lights are left on", "While the car is parked", s.bannerFog, showDivider = false) { v -> set { it.copy(bannerFog = v) } }
-        }
-        editHome?.let { target -> HomeEditor(vm, ui, s, target) { editHome = null } }
-
-        SectionTitle("Units")
-        GroupCard {
-            SegRow("Distance", listOf("km" to "km", "mi" to "miles"), s.distanceUnit) { v -> set { it.copy(distanceUnit = v) } }
-            Divider()
-            SegRow("Fuel economy", listOf("l100" to "L/100 km", "mpg" to "MPG"), s.fuelEconomyUnit) { v -> set { it.copy(fuelEconomyUnit = v) } }
-            Divider()
-            SegRow("Charging speed", listOf("kw" to "kW", "range" to if (s.distanceUnit == "mi") "mph" else "km/h", "pct" to "%/h"), s.chargeSpeed) { v -> set { it.copy(chargeSpeed = v) } }
-            Divider()
-            SegRow("Temperature", listOf("c" to "°C", "f" to "°F"), s.tempUnit) { v -> set { it.copy(tempUnit = v) } }
-            Divider()
-            SegRow("Clock", listOf("24" to "24 h", "12" to "12 h", "system" to "System"), s.timeFormat) { v ->
-                set { it.copy(timeFormat = v) }
-                no.lionflow.app.ui.l10n.TimeFmt.setPreference(ctx, v)
-            }
-            Divider()
-            val places by no.lionflow.app.model.ChargeLog.places.collectAsState()
-            val currencies = (no.lionflow.app.model.ChargeLog.CURRENCIES + places.currency).distinct()
-            DropdownRow("Currency", "For charging and fuel prices", currencies.mapIndexed { i, cur -> i to cur }, currencies.indexOf(places.currency)) { i ->
-                no.lionflow.app.model.ChargeLog.savePlaces(no.lionflow.app.model.ChargeLog.places.value.copy(currency = currencies[i]))
-            }
-            if (showChargingSettings) {
-                Divider()
-                // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
-                val reported = ui.status?.capacityKwh?.takeIf { ui.status?.energyType == "Electric" && it in 10.0..42.0 }
-                LinkRow("Battery size", when {
-                    s.batteryKwh > 0 -> "${kwhText(s.batteryKwh)} kWh usable · used to work out charging kW"
-                    reported != null -> no.lionflow.app.ui.l10n.L10n.tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replace("{0}", "%.1f".format(no.lionflow.app.ui.l10n.L10n.locale, reported))
-                    else -> "Automatic (from the car) · used to work out charging kW and energy"
-                }, LfIcons.Bolt, last = true) { editBattery = true }
-            }
-        }
-
-        SectionTitle("Notifications")
-        GroupCard {
-            if (showChargingSettings) {
-                ToggleRow("Charging complete", "When charging finishes", s.notifyChargeDone) { v -> set { it.copy(notifyChargeDone = v) } }
-                ToggleRow("Charging stopped", "If charging is interrupted", s.notifyChargeStopped) { v -> set { it.copy(notifyChargeStopped = v) } }
-            }
-            ToggleRow("Pre-heating finished", "When pre-heating has run", s.notifyPreheat) { v -> set { it.copy(notifyPreheat = v) } }
-            ToggleRow("Car left unlocked", "After about 10 minutes parked and unlocked", s.notifyUnlocked) { v -> set { it.copy(notifyUnlocked = v) } }
-            if (showChargingSettings) {
-                ToggleRow("Low battery", "Below 20 %", s.notifyLowBattery) { v -> set { it.copy(notifyLowBattery = v) } }
-            }
-            ToggleRow("Service reminders", "Before the next service is due", s.notifyService, showDivider = false) { v -> set { it.copy(notifyService = v) } }
-        }
-        Text("Checked in the background about every 30 minutes.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(start = 4.dp))
-
-        SectionTitle("Security")
-        GroupCard {
-            ToggleRow("Unlock with fingerprint", "Instead of typing your security code", s.bioUnlock) { v -> set { it.copy(bioUnlock = v) } }
-            ToggleRow("Confirm remote actions", "Lock, unlock, climate and charging need confirmation", s.remoteConfirm) { v -> set { it.copy(remoteConfirm = v) } }
-            ToggleRow("Fingerprint only", "Skip the code — your fingerprint confirms remote actions", s.remoteBioOnly, showDivider = true) { v -> set { it.copy(remoteBioOnly = v) } }
-            LinkRow(if (vm.remoteReady) "Remote control is set up" else "Set up remote control", if (vm.remoteReady) "Set up again with a new SMS code" else "SMS code + MyPeugeot security code", LfIcons.Shield) {
-                vm.openRemoteSetup()
-            }
-            LinkRow("Command & error log", "Exact answers and errors from Peugeot", LfIcons.Route, last = true) { showLog = true }
-        }
-        SubscriptionNotice()
-
-        SectionTitle("Driving data")
-        GroupCard {
-            LinkRow("All car data", "Every value the car reports, and the raw data", LfIcons.Car) { showCarData = true }
-            LinkRow("Back up app data", "Settings, saved trips, tags and logs in one file, to move to a new install", LfIcons.Download) {
-                try { platform.share(no.lionflow.app.model.Backup.export(ctx), "application/zip") } catch (_: Exception) { vm.toastText("Couldn't make the backup") }
-            }
-            LinkRow("Restore from backup", "Puts everything back from a LionFlow backup file", LfIcons.Upload) {
-                restorer.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-            }
-            LinkRow("Export driving data", "Trips as a CSV file", LfIcons.Download) {
-                if (ui.trips.isEmpty()) vm.loadTrips()
-                platform.share(vm.exportTripsCsv(), "text/csv")
-            }
-            LinkRow("Import driving data", "From LionFlow, or the official app's CSV or .myp export", LfIcons.Upload) {
-                importer.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*"))
-            }
-            ToggleRow("Keep trip history on this phone",
-                "Peugeot keeps only about the last 2 months of trips. When on, every trip LionFlow downloads is also saved on this phone, with consumption and all details, so older periods stay available (a few MB a year, included in the backup). When off, you only see what Peugeot still has. Trips already gone from Peugeot can't be brought back.",
-                s.keepTrips) { v -> set { it.copy(keepTrips = v) }; if (v) vm.loadTrips() }
-            if (!s.keepTrips) {
-                val saved = remember(confirmClearTrips) { no.lionflow.app.data.TripHistory.count(ctx) }
-                if (saved > 0) LinkRow("Delete saved trip history", "$saved trips saved on this phone", LfIcons.Close) { confirmClearTrips = true }
-            }
-            ToggleRow("Tag similar trips automatically", "A trip with about the same distance and average speed as one you tagged gets the same tag", s.autoTagTrips) { v -> vm.setAutoTag(v) }
-            if (s.autoTagTrips) { Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { AutoRouteOption(vm, s) }; Divider() }
-            ToggleRow("Auto-refresh when open", "When the app opens or is in use — at most every 5 min", s.autoRefresh) { v -> set { it.copy(autoRefresh = v) } }
-            ToggleRow("Wake car when app opens", "Commands go through faster. Uses a little of the 12 V battery; at most every 10 min. When this is off, the car is only woken when you tap refresh", s.wakeOnOpen) { v -> set { it.copy(wakeOnOpen = v) } }
-            val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext as no.lionflow.app.LionFlowApp
-            DropdownRow("Wake car automatically", "While the app is closed, widget included. Each wake uses a little of the 12 V battery and shows a small notice. The widget's refresh button always wakes it.",
-                listOf(0 to "Never", 1 to "Every hour", 3 to "Every 3 hours", 6 to "Every 6 hours", 12 to "Every 12 hours", 24 to "Once a day"), s.bgWakeHours) { v ->
-                set { it.copy(bgWakeHours = v) }; no.lionflow.app.work.Waker.schedule(appCtx)
-            }
-        }
-
-        if (showCarData) CarDataSheet(vm, ui, s) { showCarData = false }
-
-        RouteTrackingSettings(vm, s)
-
-        SectionTitle("Chargers on the map")
-        GroupCard {
-            if (no.lionflow.app.BuildConfig.NOBIL_KEY.isNotEmpty()) {
-                SegRow("Source", listOf("osm" to "OpenStreetMap", "nobil" to "NOBIL"), s.chargerSource) { v -> set { it.copy(chargerSource = v) }; vm.loadChargers() }
-                Divider()
-            }
-            if (s.chargerSource == "nobil" && no.lionflow.app.BuildConfig.NOBIL_KEY.isNotEmpty()) {
-                Text("The official charging-station register for Norway, Sweden, Denmark, Finland and Iceland — accurate power and connector data.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(16.dp))
-            } else {
-                Text("Free and worldwide, no key needed. Data from OpenStreetMap volunteers — usually complete, power is sometimes missing.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(16.dp))
-            }
-        }
-
-        SectionTitle("Integrations")
-        GroupCard {
-            val door1 = no.lionflow.app.door.GarageDoor
-            val door2 = no.lionflow.app.door.GarageDoor.second
-            val garageCfg by door1.config.collectAsState()
-            val garage2Cfg by door2.config.collectAsState()
-            // A second door or gate can be added once there is a garage door.
-            val second = garageCfg != null || garage2Cfg != null
-            val name1 = garageCfg?.name?.takeIf { it.isNotBlank() }
-            LinkRow(name1 ?: "Garage door", garageCfg.let { garageSummary(door1) }, LfIcons.Garage, last = !second, translate = name1 == null) { editGarage = 1 }
-            if (second) {
-                val name2 = garage2Cfg?.let { door2.title() }
-                LinkRow(name2 ?: "Add a second door or gate", garageSummary(door2), LfIcons.Garage, last = true, translate = name2 == null) { editGarage = 2 }
-            }
-        }
-        if (editGarage != 0) GarageSetup(vm, s, if (editGarage == 2) no.lionflow.app.door.GarageDoor.second else no.lionflow.app.door.GarageDoor) { editGarage = 0 }
-        if (editCarButtons) CarButtonsEditor(vm, ui, s) { editCarButtons = false }
-
-        SectionTitle("Android Auto")
-        GroupCard {
-            LinkRow("Buttons at the top right", "Which round buttons the start screen in the car has, and their order", LfIcons.Car) { editCarButtons = true }
-            ToggleRow("Line up the video picture with the car's sound", "YouTube and NRK in the car. Android Auto plays sound a little late. This holds the picture back by about 0.4 seconds so they match. Turn it off if playback looks choppy", s.carVideoSync) { v -> set { it.copy(carVideoSync = v) } }
-            if (vm.fromPlay) ToggleRow("Phone app hidden while driving", "While Android Auto is connected, the phone shows only a note to use the car's screen. Turn it off to use the app on the phone too, e.g. as a passenger or in another car", s.carHidesPhone) { v -> set { it.copy(carHidesPhone = v) } }
-            ToggleRow("Plain lists in the car", "For cars whose screen can't be touched (a dial or a touchpad instead). Android Auto's own tiles and lists are shown in place of the screens LionFlow draws. Takes effect the next time the car connects", s.carPlain, showDivider = false) { v -> set { it.copy(carPlain = v) } }
-        }
-        Text(
-            if (vm.fromPlay) "Installed from Google Play, so LionFlow shows up in Android Auto's app launcher."
-            else "Android Auto only shows LionFlow when it's installed from Google Play (internal test link).",
-            style = Type.tiny, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-        )
-
-        SectionTitle("Appearance")
-        GroupCard {
-            LinkRow("Language", no.lionflow.app.ui.l10n.L10n.OPTIONS.firstOrNull { it.first == s.language }?.second ?: "System default", LfIcons.Globe, last = true) { pickLanguage = true }
-        }
-        if (pickLanguage) {
-            AlertDialog(
-                onDismissRequest = { pickLanguage = false }, containerColor = c.card,
-                title = { Text("Language", color = c.text) },
-                text = {
-                    Column {
-                        no.lionflow.app.ui.l10n.L10n.OPTIONS.forEach { (code, name) ->
-                            Row(Modifier.fillMaxWidth().clickable {
-                                set { it.copy(language = code) }
-                                no.lionflow.app.ui.l10n.L10n.setPreference(code)
-                                pickLanguage = false
-                            }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                // Native names are shown as-is so you can always find your language.
-                                androidx.compose.material3.Text(if (code == "system") no.lionflow.app.ui.l10n.L10n.tr("System default") else name,
-                                    style = Type.body.copy(fontWeight = if (code == s.language) FontWeight.SemiBold else FontWeight.Normal),
-                                    color = if (code == s.language) c.accentInk else c.text, modifier = Modifier.weight(1f))
-                                if (code == s.language) Text("✓", color = c.accentInk)
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { pickLanguage = false }) { Text("Close", color = c.muted) } },
+            if (vm.isDemo) SecondaryButton("Exit demo", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { vm.exitDemo() }
+            else SecondaryButton("Sign out", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { confirmSignOut = true }
+            Text(
+                "LionFlow ${BuildConfig.VERSION_NAME} · Unofficial: not affiliated with Stellantis, Peugeot, Citroën, DS Automobiles, Opel or Vauxhall.\nMap and chargers © OpenStreetMap contributors, OpenFreeMap · Weather MET Norway · Chargers NOBIL (optional)",
+                style = Type.tiny, color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
             )
-        }
-
-        SectionTitle("App updates")
-        GroupCard {
-            LinkRow("What's new", "Everything added and fixed, version by version", LfIcons.Bolt) { vm.loadReleases(); showChanges = true }
-            LinkRow("Send feedback", "Ideas, problems or bugs, straight to the developer", LfIcons.Mail, last = true) { showFeedback = true }
-        }
-        if (showChanges) androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showChanges = false }, containerColor = c.card,
-            title = { Text("What's new", color = c.text) },
-            text = {
-                if (vm.releases.isEmpty()) Text("Loading…", style = Type.small, color = c.muted)
-                else ChangeList(vm.releases, Modifier.heightIn(max = 480.dp))
-            },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { showChanges = false }) { Text("Close", color = c.muted) } },
-        )
-        if (vm.fromPlay) {
-            GroupCard {
-                LinkRow("Updates come from Google Play", "You have ${BuildConfig.VERSION_NAME}. Installed from Play, so Android Auto trusts it", LfIcons.Download) { }
-            }
         } else {
-            GroupCard {
-                LinkRow(
-                    if (ui.update != null) "Install ${ui.update?.tag}" else "Check for updates",
-                    ui.updateStatus ?: "You have ${BuildConfig.VERSION_NAME}",
-                    LfIcons.Download,
-                ) { if (ui.update != null) { if (ui.needsInstallPermission) platform.openInstallPermission() else vm.installUpdate() } else vm.checkForUpdate(force = true) }
-                ToggleRow("Check for updates when the app opens", "Shows a popup when a new version is ready. Only versions signed with LionFlow's key are installed", s.autoUpdate, showDivider = false) { v -> set { it.copy(autoUpdate = v) } }
-            }
-        }
+            BackLink("Settings") { page = "" }
+            Text(pages.firstOrNull { it.id == page }?.title ?: "Settings", style = Type.title, color = c.text)
+            when (page) {
+                "car" -> {
+                    GroupCard {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Box(Modifier.size(56.dp).clip(CircleShape).background(c.accent), contentAlignment = Alignment.Center) {
+                                Text(s.carName.firstOrNull()?.uppercase() ?: "L", style = Type.display.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold), color = c.onAccent)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(s.carName, style = Type.label.copy(fontSize = 17.sp), color = c.text)
+                                Text("MyPeugeot account" + (ui.vehicle?.vin?.let { " · VIN …${it.takeLast(6)}" } ?: ""), style = Type.small, color = c.muted)
+                            }
+                            Text("Edit", style = Type.label.copy(fontSize = 14.sp), color = c.accentInk, modifier = Modifier.clickable { editName = true }.padding(8.dp))
+                        }
+                        val garage = vm.garage()
+                        if (garage.sumOf { it.cars.size } > 1 || garage.size > 1) {
+                            Divider()
+                            Text("My cars", style = Type.small, color = c.muted, modifier = Modifier.padding(start = 16.dp, top = 10.dp))
+                            garage.forEach { acc ->
+                                acc.cars.forEach { v ->
+                                    val sel = acc.active && v.vin == ui.vehicle?.vin
+                                    Row(Modifier.fillMaxWidth().clickable { vm.switchTo(acc.id, v.vin) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(vm.garageName(acc, v), style = Type.body.copy(fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal), color = c.text)
+                                            Text(acc.brand.display + " · " + vm.vehicleKind(v) + " · VIN …" + v.vin.takeLast(6), style = Type.tiny, color = c.muted)
+                                        }
+                                        if (sel) Text("Selected", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
+                                    }
+                                }
+                            }
+                        }
+                        // Not for a car that is plainly electric (e-5008, ë-C3 …) or plainly petrol / diesel, unless it was set by hand.
+                        val plainElectric = ui.vehicle?.let { v -> vm.vehicleKind(v) == "Electric" || ui.status?.let { it.energyType == "Electric" && it.fuelPct == null } == true } == true
+                        val plainFuel = ui.vehicle?.let { v -> v.kind(null) == "Petrol / diesel" } == true
+                        if (!vm.isDemo && !((plainElectric || plainFuel) && ui.vehicle?.let { vm.settings.mildHybridOverride(it.vin) } == null)) ui.vehicle?.let { vehicle ->
+                            var override by remember(vehicle.vin) { mutableStateOf(vm.settings.mildHybridOverride(vehicle.vin)) }
+                            val detection = vehicle.mildHybridDetection
+                            val result = when (detection) {
+                                MildHybridDetection.VehicleMetadata -> "Automatic · Recognized from vehicle metadata"
+                                MildHybridDetection.ModelName -> "Automatic · Recognized from model name"
+                                MildHybridDetection.OtherPowertrain -> "Automatic · Different powertrain"
+                                MildHybridDetection.InsufficientMetadata -> "Automatic · Not sure yet (a plug-in hybrid: choose Off)"
+                            }
+                            Divider()
+                            DropdownRow("48 V mild hybrid", result,
+                                listOf(0 to "Automatic", 1 to "On", 2 to "Off (plug-in hybrid)"),
+                                when (override) { null -> 0; true -> 1; false -> 2 },
+                            ) { mode ->
+                                override = if (mode == 0) null else mode == 1
+                                vm.setMildHybridOverride(override)
+                            }
+                        }
+                        Divider()
+                        Text("Add another car or account", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                            modifier = Modifier.fillMaxWidth().clickable { vm.addAccount() }.padding(horizontal = 16.dp, vertical = 12.dp))
+                        Text("Another brand (for example Citroën next to Peugeot) needs its own sign-in. Your other accounts stay signed in.", style = Type.tiny, color = c.muted,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
+                        Divider()
+                        Text(if (ui.reloadingVehicles) "Reloading cars…" else "Reload cars from MyPeugeot",
+                            style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !ui.reloadingVehicles) { vm.reloadVehicles() }
+                                .padding(horizontal = 16.dp, vertical = 12.dp))
+                    }
+                }
+                "look" -> {
+                    GroupCard {
+                        val system = s.theme == "system"
+                        ToggleRow("Dark mode", if (system) "Follows the phone right now" else null, c.isDark) { v -> set { it.copy(theme = if (v) "dark" else "light") } }
+                        ToggleRow("Follow the phone's setting", "Switches between light and dark with the phone", system) { v ->
+                            set { it.copy(theme = if (v) "system" else if (c.isDark) "dark" else "light") }
+                        }
+                        // The accent colour: a slider through the colour wheel, light colours only.
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Accent colour", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+                                if (s.accent != "lime") Text("Lime", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                                    modifier = Modifier.clickable { set { it.copy(accent = "lime") } }.padding(horizontal = 8.dp, vertical = 4.dp))
+                                Box(Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.accent)
+                                    .border(1.dp, c.line2, androidx.compose.foundation.shape.CircleShape))
+                            }
+                            AccentSlider(no.lionflow.app.model.AccentColor.hueOf(s.accent)) { h -> set { it.copy(accent = no.lionflow.app.model.AccentColor.setting(h)) } }
+                        }
+                    }
 
-        SectionTitle("Support LionFlow")
-        GroupCard {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("LionFlow is free, has no ads and never will. It's made in my spare time. If it makes your Peugeot a bit nicer to live with, a small donation helps keep it going. Thank you! ☕", style = Type.small, color = c.text2)
-                no.lionflow.app.ui.components.PrimaryButton("Buy me a coffee on Ko-fi", Modifier.fillMaxWidth()) {
-                    platform.openUrl("https://ko-fi.com/thocubeat")
+                    GroupCard {
+                        LinkRow("Language", no.lionflow.app.ui.l10n.L10n.OPTIONS.firstOrNull { it.first == s.language }?.second ?: "System default", LfIcons.Globe, last = true) { pickLanguage = true }
+                    }
+                    if (pickLanguage) {
+                        AlertDialog(
+                            onDismissRequest = { pickLanguage = false }, containerColor = c.card,
+                            title = { Text("Language", color = c.text) },
+                            text = {
+                                Column {
+                                    no.lionflow.app.ui.l10n.L10n.OPTIONS.forEach { (code, name) ->
+                                        Row(Modifier.fillMaxWidth().clickable {
+                                            set { it.copy(language = code) }
+                                            no.lionflow.app.ui.l10n.L10n.setPreference(code)
+                                            pickLanguage = false
+                                        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            // Native names are shown as-is so you can always find your language.
+                                            androidx.compose.material3.Text(if (code == "system") no.lionflow.app.ui.l10n.L10n.tr("System default") else name,
+                                                style = Type.body.copy(fontWeight = if (code == s.language) FontWeight.SemiBold else FontWeight.Normal),
+                                                color = if (code == s.language) c.accentInk else c.text, modifier = Modifier.weight(1f))
+                                            if (code == s.language) Text("✓", color = c.accentInk)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = { TextButton(onClick = { pickLanguage = false }) { Text("Close", color = c.muted) } },
+                        )
+                    }
+                }
+                "home" -> {
+                    GroupCard {
+                        LinkRow("Phone", "Choose the cards on Home and their order", LfIcons.Home) { editHome = "phone" }
+                        LinkRow("Watch", "Choose what the watch shows", LfIcons.Gear) { editHome = "watch" }
+                        LinkRow("Android Auto", "Choose the tiles and lines on the start screen in the car", LfIcons.Car) { editHome = "car" }
+                        ToggleRow("Note when the car is being driven", "At the top of Home", s.bannerDriving) { v -> set { it.copy(bannerDriving = v) } }
+                        ToggleRow("Note when privacy mode is on", "It blocks remote commands and can hide where the car is", s.bannerPrivacy) { v -> set { it.copy(bannerPrivacy = v) } }
+                        ToggleRow("Note when fog lights are left on", "While the car is parked", s.bannerFog, showDivider = false) { v -> set { it.copy(bannerFog = v) } }
+                    }
+                    editHome?.let { target -> HomeEditor(vm, ui, s, target) { editHome = null } }
+                }
+                "units" -> {
+                    GroupCard {
+                        SegRow("Distance", listOf("km" to "km", "mi" to "miles"), s.distanceUnit) { v -> set { it.copy(distanceUnit = v) } }
+                        Divider()
+                        SegRow("Fuel economy", listOf("l100" to "L/100 km", "mpg" to "MPG"), s.fuelEconomyUnit) { v -> set { it.copy(fuelEconomyUnit = v) } }
+                        Divider()
+                        SegRow("Charging speed", listOf("kw" to "kW", "range" to if (s.distanceUnit == "mi") "mph" else "km/h", "pct" to "%/h"), s.chargeSpeed) { v -> set { it.copy(chargeSpeed = v) } }
+                        Divider()
+                        SegRow("Temperature", listOf("c" to "°C", "f" to "°F"), s.tempUnit) { v -> set { it.copy(tempUnit = v) } }
+                        Divider()
+                        SegRow("Clock", listOf("24" to "24 h", "12" to "12 h", "system" to "System"), s.timeFormat) { v ->
+                            set { it.copy(timeFormat = v) }
+                            no.lionflow.app.ui.l10n.TimeFmt.setPreference(ctx, v)
+                        }
+                        Divider()
+                        val places by no.lionflow.app.model.ChargeLog.places.collectAsState()
+                        val currencies = (no.lionflow.app.model.ChargeLog.CURRENCIES + places.currency).distinct()
+                        DropdownRow("Currency", "For charging and fuel prices", currencies.mapIndexed { i, cur -> i to cur }, currencies.indexOf(places.currency)) { i ->
+                            no.lionflow.app.model.ChargeLog.savePlaces(no.lionflow.app.model.ChargeLog.places.value.copy(currency = currencies[i]))
+                        }
+                        if (showChargingSettings) {
+                            Divider()
+                            // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
+                            val reported = ui.status?.capacityKwh?.takeIf { ui.status?.energyType == "Electric" && it in 10.0..42.0 }
+                            LinkRow("Battery size", when {
+                                s.batteryKwh > 0 -> "${kwhText(s.batteryKwh)} kWh usable · used to work out charging kW"
+                                reported != null -> no.lionflow.app.ui.l10n.L10n.tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replace("{0}", "%.1f".format(no.lionflow.app.ui.l10n.L10n.locale, reported))
+                                else -> "Automatic (from the car) · used to work out charging kW and energy"
+                            }, LfIcons.Bolt, last = true) { editBattery = true }
+                        }
+                    }
+                }
+                "notify" -> {
+                    GroupCard {
+                        if (showChargingSettings) {
+                            ToggleRow("Charging complete", "When charging finishes", s.notifyChargeDone) { v -> set { it.copy(notifyChargeDone = v) } }
+                            ToggleRow("Charging stopped", "If charging is interrupted", s.notifyChargeStopped) { v -> set { it.copy(notifyChargeStopped = v) } }
+                        }
+                        ToggleRow("Pre-heating finished", "When pre-heating has run", s.notifyPreheat) { v -> set { it.copy(notifyPreheat = v) } }
+                        ToggleRow("Car left unlocked", "After about 10 minutes parked and unlocked", s.notifyUnlocked) { v -> set { it.copy(notifyUnlocked = v) } }
+                        if (showChargingSettings) {
+                            ToggleRow("Low battery", "Below 20 %", s.notifyLowBattery) { v -> set { it.copy(notifyLowBattery = v) } }
+                        }
+                        ToggleRow("Service reminders", "Before the next service is due", s.notifyService, showDivider = false) { v -> set { it.copy(notifyService = v) } }
+                    }
+                    Text("Checked in the background about every 30 minutes.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(start = 4.dp))
+                }
+                "security" -> {
+                    GroupCard {
+                        ToggleRow("Unlock with fingerprint", "Instead of typing your security code", s.bioUnlock) { v -> set { it.copy(bioUnlock = v) } }
+                        ToggleRow("Confirm remote actions", "Lock, unlock, climate and charging need confirmation", s.remoteConfirm) { v -> set { it.copy(remoteConfirm = v) } }
+                        ToggleRow("Fingerprint only", "Skip the code — your fingerprint confirms remote actions", s.remoteBioOnly, showDivider = true) { v -> set { it.copy(remoteBioOnly = v) } }
+                        LinkRow(if (vm.remoteReady) "Remote control is set up" else "Set up remote control", if (vm.remoteReady) "Set up again with a new SMS code" else "SMS code + MyPeugeot security code", LfIcons.Shield) {
+                            vm.openRemoteSetup()
+                        }
+                        LinkRow("Command & error log", "Exact answers and errors from Peugeot", LfIcons.Route, last = true) { showLog = true }
+                    }
+                    SubscriptionNotice()
+                }
+                "data" -> {
+                    GroupCard {
+                        LinkRow("All car data", "Every value the car reports, and the raw data", LfIcons.Car) { showCarData = true }
+                        LinkRow("Back up app data", "Settings, saved trips, tags and logs in one file, to move to a new install", LfIcons.Download) {
+                            try { platform.share(no.lionflow.app.model.Backup.export(ctx), "application/zip") } catch (_: Exception) { vm.toastText("Couldn't make the backup") }
+                        }
+                        LinkRow("Restore from backup", "Puts everything back from a LionFlow backup file", LfIcons.Upload) {
+                            restorer.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        }
+                        LinkRow("Export driving data", "Trips as a CSV file", LfIcons.Download) {
+                            if (ui.trips.isEmpty()) vm.loadTrips()
+                            platform.share(vm.exportTripsCsv(), "text/csv")
+                        }
+                        LinkRow("Import driving data", "From LionFlow, or the official app's CSV or .myp export", LfIcons.Upload) {
+                            importer.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*"))
+                        }
+                        ToggleRow("Keep trip history on this phone",
+                            "Peugeot keeps only about the last 2 months of trips. When on, every trip LionFlow downloads is also saved on this phone, with consumption and all details, so older periods stay available (a few MB a year, included in the backup). When off, you only see what Peugeot still has. Trips already gone from Peugeot can't be brought back.",
+                            s.keepTrips) { v -> set { it.copy(keepTrips = v) }; if (v) vm.loadTrips() }
+                        if (!s.keepTrips) {
+                            val saved = remember(confirmClearTrips) { no.lionflow.app.data.TripHistory.count(ctx) }
+                            if (saved > 0) LinkRow("Delete saved trip history", "$saved trips saved on this phone", LfIcons.Close) { confirmClearTrips = true }
+                        }
+                        ToggleRow("Tag similar trips automatically", "A trip with about the same distance and average speed as one you tagged gets the same tag", s.autoTagTrips) { v -> vm.setAutoTag(v) }
+                        if (s.autoTagTrips) { Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { AutoRouteOption(vm, s) }; Divider() }
+                        ToggleRow("Auto-refresh when open", "When the app opens or is in use — at most every 5 min", s.autoRefresh) { v -> set { it.copy(autoRefresh = v) } }
+                        ToggleRow("Wake car when app opens", "Commands go through faster. Uses a little of the 12 V battery; at most every 10 min. When this is off, the car is only woken when you tap refresh", s.wakeOnOpen) { v -> set { it.copy(wakeOnOpen = v) } }
+                        val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext as no.lionflow.app.LionFlowApp
+                        DropdownRow("Wake car automatically", "While the app is closed, widget included. Each wake uses a little of the 12 V battery and shows a small notice. The widget's refresh button always wakes it.",
+                            listOf(0 to "Never", 1 to "Every hour", 3 to "Every 3 hours", 6 to "Every 6 hours", 12 to "Every 12 hours", 24 to "Once a day"), s.bgWakeHours) { v ->
+                            set { it.copy(bgWakeHours = v) }; no.lionflow.app.work.Waker.schedule(appCtx)
+                        }
+                    }
+
+                    if (showCarData) CarDataSheet(vm, ui, s) { showCarData = false }
+
+                    RouteTrackingSettings(vm, s)
+
+                    SectionTitle("Chargers on the map")
+                    GroupCard {
+                        if (no.lionflow.app.BuildConfig.NOBIL_KEY.isNotEmpty()) {
+                            SegRow("Source", listOf("osm" to "OpenStreetMap", "nobil" to "NOBIL"), s.chargerSource) { v -> set { it.copy(chargerSource = v) }; vm.loadChargers() }
+                            Divider()
+                        }
+                        if (s.chargerSource == "nobil" && no.lionflow.app.BuildConfig.NOBIL_KEY.isNotEmpty()) {
+                            Text("The official charging-station register for Norway, Sweden, Denmark, Finland and Iceland — accurate power and connector data.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(16.dp))
+                        } else {
+                            Text("Free and worldwide, no key needed. Data from OpenStreetMap volunteers — usually complete, power is sometimes missing.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(16.dp))
+                        }
+                    }
+                }
+                "doors" -> {
+                    GroupCard {
+                        val door1 = no.lionflow.app.door.GarageDoor
+                        val door2 = no.lionflow.app.door.GarageDoor.second
+                        val garageCfg by door1.config.collectAsState()
+                        val garage2Cfg by door2.config.collectAsState()
+                        // A second door or gate can be added once there is a garage door.
+                        val second = garageCfg != null || garage2Cfg != null
+                        val name1 = garageCfg?.name?.takeIf { it.isNotBlank() }
+                        LinkRow(name1 ?: "Garage door", garageCfg.let { garageSummary(door1) }, LfIcons.Garage, last = !second, translate = name1 == null) { editGarage = 1 }
+                        if (second) {
+                            val name2 = garage2Cfg?.let { door2.title() }
+                            LinkRow(name2 ?: "Add a second door or gate", garageSummary(door2), LfIcons.Garage, last = true, translate = name2 == null) { editGarage = 2 }
+                        }
+                    }
+                    if (editGarage != 0) GarageSetup(vm, s, if (editGarage == 2) no.lionflow.app.door.GarageDoor.second else no.lionflow.app.door.GarageDoor) { editGarage = 0 }
+                    if (editCarButtons) CarButtonsEditor(vm, ui, s) { editCarButtons = false }
+                }
+                "auto" -> {
+                    GroupCard {
+                        LinkRow("Buttons at the top right", "Which round buttons the start screen in the car has, and their order", LfIcons.Car) { editCarButtons = true }
+                        ToggleRow("Line up the video picture with the car's sound", "YouTube and NRK in the car. Android Auto plays sound a little late. This holds the picture back by about 0.4 seconds so they match. Turn it off if playback looks choppy", s.carVideoSync) { v -> set { it.copy(carVideoSync = v) } }
+                        if (vm.fromPlay) ToggleRow("Phone app hidden while driving", "While Android Auto is connected, the phone shows only a note to use the car's screen. Turn it off to use the app on the phone too, e.g. as a passenger or in another car", s.carHidesPhone) { v -> set { it.copy(carHidesPhone = v) } }
+                        ToggleRow("Plain lists in the car", "For cars whose screen can't be touched (a dial or a touchpad instead). Android Auto's own tiles and lists are shown in place of the screens LionFlow draws. Takes effect the next time the car connects", s.carPlain, showDivider = false) { v -> set { it.copy(carPlain = v) } }
+                    }
+                    Text(
+                        if (vm.fromPlay) "Installed from Google Play, so LionFlow shows up in Android Auto's app launcher."
+                        else "Android Auto only shows LionFlow when it's installed from Google Play (internal test link).",
+                        style = Type.tiny, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                    )
+                }
+                "about" -> {
+                    GroupCard {
+                        LinkRow("What's new", "Everything added and fixed, version by version", LfIcons.Bolt) { vm.loadReleases(); showChanges = true }
+                        LinkRow("Send feedback", "Ideas, problems or bugs, straight to the developer", LfIcons.Mail, last = true) { showFeedback = true }
+                    }
+                    if (showChanges) androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showChanges = false }, containerColor = c.card,
+                        title = { Text("What's new", color = c.text) },
+                        text = {
+                            if (vm.releases.isEmpty()) Text("Loading…", style = Type.small, color = c.muted)
+                            else ChangeList(vm.releases, Modifier.heightIn(max = 480.dp))
+                        },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = { showChanges = false }) { Text("Close", color = c.muted) } },
+                    )
+                    if (vm.fromPlay) {
+                        GroupCard {
+                            LinkRow("Updates come from Google Play", "You have ${BuildConfig.VERSION_NAME}. Installed from Play, so Android Auto trusts it", LfIcons.Download) { }
+                        }
+                    } else {
+                        GroupCard {
+                            LinkRow(
+                                if (ui.update != null) "Install ${ui.update?.tag}" else "Check for updates",
+                                ui.updateStatus ?: "You have ${BuildConfig.VERSION_NAME}",
+                                LfIcons.Download,
+                            ) { if (ui.update != null) { if (ui.needsInstallPermission) platform.openInstallPermission() else vm.installUpdate() } else vm.checkForUpdate(force = true) }
+                            ToggleRow("Check for updates when the app opens", "Shows a popup when a new version is ready. Only versions signed with LionFlow's key are installed", s.autoUpdate, showDivider = false) { v -> set { it.copy(autoUpdate = v) } }
+                        }
+                    }
+
+                    SectionTitle("Support LionFlow")
+                    GroupCard {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("LionFlow is free, has no ads and never will. It's made in my spare time. If it makes your Peugeot a bit nicer to live with, a small donation helps keep it going. Thank you! ☕", style = Type.small, color = c.text2)
+                            no.lionflow.app.ui.components.PrimaryButton("Buy me a coffee on Ko-fi", Modifier.fillMaxWidth()) {
+                                platform.openUrl("https://ko-fi.com/thocubeat")
+                            }
+                        }
+                    }
                 }
             }
         }
-
-        if (vm.isDemo) SecondaryButton("Exit demo", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { vm.exitDemo() }
-        else SecondaryButton("Sign out", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { confirmSignOut = true }
-        Text(
-            "LionFlow ${BuildConfig.VERSION_NAME} · Unofficial: not affiliated with Stellantis, Peugeot, Citroën, DS Automobiles, Opel or Vauxhall.\nMap and chargers © OpenStreetMap contributors, OpenFreeMap · Weather MET Norway · Chargers NOBIL (optional)",
-            style = Type.tiny, color = c.muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    } }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
@@ -499,6 +513,22 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         )
     }
 }
+
+/** One row of the Settings menu, and the page it opens. */
+private class SettingsPage(val id: String, val title: String, val subtitle: String, val icon: ImageVector)
+
+private fun settingsPages(charging: Boolean): List<SettingsPage> = listOf(
+    SettingsPage("car", "Car & account", "Name, your cars and accounts", LfIcons.Car),
+    SettingsPage("look", "Appearance", "Dark mode, accent colour and language", LfIcons.Sun),
+    SettingsPage("home", "Home screens", "The cards on Home, the watch and Android Auto", LfIcons.Home),
+    SettingsPage("units", "Units", if (charging) "Distance, temperature, clock, currency and battery size" else "Distance, temperature, clock and currency", LfIcons.Gear),
+    SettingsPage("notify", "Notifications", "Charging, pre-heating, doors, battery and service", LfIcons.Bolt),
+    SettingsPage("security", "Security & remote control", "Fingerprint, confirmations, remote control and the log", LfIcons.Shield),
+    SettingsPage("data", "Driving data", "Backup, import and export, trip history, waking the car and route tracking", LfIcons.Route),
+    SettingsPage("doors", "Integrations", "Garage doors and gates", LfIcons.Garage),
+    SettingsPage("auto", "Android Auto", "Buttons in the car, video and plain lists", LfIcons.Car),
+    SettingsPage("about", "About LionFlow", "What's new, updates, feedback and support", LfIcons.Bulb),
+)
 
 @Composable
 private fun DropdownRow(title: String, subtitle: String, options: List<Pair<Int, String>>, selected: Int, onSelect: (Int) -> Unit) {

@@ -32,6 +32,12 @@ final class TourTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.5)
     }
 
+    /** Settings, on one of the pages its menu opens. */
+    private func settings(_ page: String) {
+        demo("Settings")
+        XCTAssertTrue(tap(page), "Settings has no \"\(page)\" in its menu")
+    }
+
     /** A picture of the screen, kept with the test and written to the folder the workflow asked for. */
     private func snap(_ name: String) {
         Self.count += 1
@@ -151,7 +157,7 @@ final class TourTests: XCTestCase {
     /// Settings > "Auto-refresh when open". While it is on, the sample car is read again every few seconds, so
     /// nothing on the screen can tell whether a pull did it.
     private func autoRefresh(_ on: Bool) {
-        demo("Settings")
+        settings("Driving data")
         guard let toggle = reach("Auto-refresh when open", scrolls: 20) else { return }
         if (toggle.value as? String) != (on ? "On" : "Off") {
             toggle.tap()
@@ -254,7 +260,7 @@ final class TourTests: XCTestCase {
             alive("opening \(tab) from More")
             snap("via-more-" + tab)
         }
-        see("Dark mode")
+        see("Appearance")
         bar("Home")
         see("Demo car")
     }
@@ -305,19 +311,19 @@ final class TourTests: XCTestCase {
         if tap("tap to change") { page("service-interval", swipes: 0) }
         demo("Service")
         if tap("Add") { page("service-history", swipes: 0) }
-        demo("Settings")
+        settings("Car & account")
         if tap("Edit", scrolls: 3) { page("settings-name", swipes: 0) }
-        demo("Settings")
+        settings("Home screens")
         if tap("Choose the cards") { page("settings-home-editor", swipes: 1) }
-        demo("Settings")
+        settings("Units")
         if tap("Battery size") { page("settings-battery", swipes: 0) }
-        demo("Settings")
+        settings("Security & remote control")
         if tap("Command & error log") { page("settings-log", swipes: 0) }
-        demo("Settings")
+        settings("Driving data")
         if tap("All car data") { page("settings-car-data", swipes: 1) }
-        demo("Settings")
+        settings("About LionFlow")
         if tap("Send feedback") { page("settings-feedback", swipes: 0) }
-        demo("Settings")
+        settings("Appearance")
         if tap("Language") { page("settings-language", swipes: 0) }
     }
 

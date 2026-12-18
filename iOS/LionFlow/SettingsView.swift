@@ -137,21 +137,56 @@ struct SettingsView: View {
     /** The currency for prices (kept with the charging places). */
     @State private var currency = ChargeLog.places.currency
 
+    /// The menu first, with one row per kind of setting; each opens a page of its own ("Settings" at the top goes back).
+    @State private var page: String?
+
+    private struct SettingsPage { let id, title, subtitle, icon: String }
+
+    private var pages: [SettingsPage] {
+        [
+            SettingsPage(id: "car", title: "Car & account", subtitle: "Name, your cars and accounts", icon: LfIcons.car),
+            SettingsPage(id: "look", title: "Appearance", subtitle: "Dark mode, accent colour and language", icon: "paintpalette.fill"),
+            SettingsPage(id: "home", title: "Home screens", subtitle: platform.watchPossible ? "The cards on Home and the watch" : "The cards on Home", icon: LfIcons.home),
+            SettingsPage(id: "units", title: "Units", subtitle: Caps.battery(model.ui.status) ? "Distance, temperature, clock, currency and battery size" : "Distance, temperature, clock and currency", icon: LfIcons.gear),
+            SettingsPage(id: "notify", title: "Notifications", subtitle: "Charging, pre-heating, doors, battery and service", icon: LfIcons.bolt),
+            SettingsPage(id: "security", title: "Security & remote control", subtitle: "Confirmations, remote control, Siri and the log", icon: LfIcons.shield),
+            SettingsPage(id: "data", title: "Driving data", subtitle: "Backup, import and export, trip history and refreshing", icon: LfIcons.route),
+            SettingsPage(id: "doors", title: "Integrations", subtitle: "Garage doors and gates", icon: garageIcon),
+            SettingsPage(id: "about", title: "About LionFlow", subtitle: "New versions, feedback and support", icon: LfIcons.info),
+        ]
+    }
+
     var body: some View {
         ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
-            if !wide { BackLink(label: "Home") { model.setTab(.home) } }
-            T("Settings").font(LfType.title).foregroundColor(c.text)
-            look
-            profile
-            homeScreens
-            integrations
-            units
-            security
-            notifications
-            data
-            about
-            ending
+            if let id = page, let info = pages.first(where: { $0.id == id }) {
+                BackLink(label: "Settings") { page = nil }
+                T(info.title).font(LfType.title).foregroundColor(c.text)
+                switch id {
+                case "car": profile
+                case "look":
+                    look
+                    language
+                case "home": homeScreens
+                case "units": units
+                case "notify": notifications
+                case "security": security
+                case "data": data
+                case "doors": integrations
+                default: about
+                }
+            } else {
+                if !wide { BackLink(label: "Home") { model.setTab(.home) } }
+                T("Settings").font(LfType.title).foregroundColor(c.text)
+                GroupCard {
+                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
+                        LinkRow(title: p.title, subtitle: p.subtitle, icon: p.icon, last: i == pages.count - 1) { page = p.id }
+                    }
+                }
+                ending
+            }
         }
+        // Each page starts at its top.
+        .id(page ?? "menu")
         .sheet(item: $sheet) { which in
             sheetContent(which).environmentObject(model).environmentObject(platform).environment(\.lf, c)
         }
@@ -249,7 +284,6 @@ struct SettingsView: View {
         let ui = model.ui
         let s = model.prefs
         let garage = model.garage()
-        SectionTitle("Profile")
         GroupCard {
             HStack(spacing: 14) {
                 Plain(s.carName.first.map { String($0).uppercased() } ?? "L").font(.system(size: 24, weight: .bold)).foregroundColor(c.onAccent)
@@ -329,7 +363,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var homeScreens: some View {
         let s = model.prefs
-        SectionTitle("Home screens")
         GroupCard {
             LinkRow(title: "Phone", subtitle: "Choose the cards on Home and their order", icon: LfIcons.home) { sheet = .homePhone }
             if platform.watchPossible {
@@ -344,7 +377,6 @@ struct SettingsView: View {
     @ObservedObject private var garageObserver = GarageObserver.shared
 
     @ViewBuilder private var integrations: some View {
-        SectionTitle("Integrations")
         GroupCard {
             let door1 = GarageDoor.shared, door2 = GarageDoor.second
             // A second door or gate can be added once there is a garage door.
@@ -361,7 +393,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var units: some View {
         let s = model.prefs
-        SectionTitle("Units")
         GroupCard {
             SegRow(title: "Distance", options: [("km", "km"), ("mi", "miles")], selected: s.distanceUnit) { v in model.update { $0.distanceUnit = v } }
             LfDivider()
@@ -396,7 +427,6 @@ struct SettingsView: View {
     @ViewBuilder private var security: some View {
         let s = model.prefs
         let bio = platform.biometricName
-        SectionTitle("Security")
         GroupCard {
             ToggleRow(title: "Unlock with \(bio)", subtitle: "Instead of typing your security code", on: s.bioUnlock) { v in model.update { $0.bioUnlock = v } }
             ToggleRow(title: "Confirm remote actions", subtitle: "Lock, unlock, climate and charging need confirmation", on: s.remoteConfirm) { v in model.update { $0.remoteConfirm = v } }
@@ -413,7 +443,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var notifications: some View {
         let s = model.prefs
-        SectionTitle("Notifications")
         GroupCard {
             LinkRow(title: "Allow notifications", subtitle: "Alerts come when iOS lets LionFlow read the car in the background, often about once an hour, sometimes later.", icon: LfIcons.info) {
                 CarNotifier.ask()
@@ -441,7 +470,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var data: some View {
         let s = model.prefs
-        SectionTitle("Driving data")
         GroupCard {
             LinkRow(title: "All car data", subtitle: "Every value the car reports, and the raw data", icon: LfIcons.car) { sheet = .carData }
             LinkRow(title: "Export driving data", subtitle: "Trips as a CSV file", icon: LfIcons.share) {
@@ -508,14 +536,15 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var about: some View {
+    @ViewBuilder private var language: some View {
         let s = model.prefs
-        SectionTitle("Appearance")
         GroupCard {
             LinkRow(title: "Language", subtitle: s.language == "system" ? tr("System default") : (L10n.options.first { $0.0 == s.language }?.1 ?? tr("System default")),
                     icon: "globe", last: true, translateSubtitle: false) { sheet = .language }
         }
-        SectionTitle("App")
+    }
+
+    @ViewBuilder private var about: some View {
         GroupCard {
             newVersions
             if let until = updates.signedUntilText {
