@@ -48,6 +48,10 @@ class LionFlowCarService : CarAppService() {
     }
 
     override fun onCreateSession(): Session = MainSession()
+
+    /** The driver's display behind the steering wheel gets a session of its own, in cars that offer it (#48). */
+    override fun onCreateSession(sessionInfo: androidx.car.app.SessionInfo): Session =
+        if (sessionInfo.displayType == androidx.car.app.SessionInfo.DISPLAY_TYPE_CLUSTER) ClusterSession() else MainSession()
 }
 
 // Icons are sent to the car as bitmaps, not as resource ids: Android Auto caches icons by resource number, and after an
