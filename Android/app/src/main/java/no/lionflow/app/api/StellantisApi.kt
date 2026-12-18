@@ -249,29 +249,50 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
      * was started for, even if another car or account was picked while the request was out.
      */
     private suspend fun refreshOauth(prof: String = secure.profile) {
-        val refresh = secure.get(K_REFRESH, prof) ?: throw AuthExpiredException("no refresh token stored")
+        val refresh = secure.get(K_REFRESH, prof) ?: run {
+            // Stored but not readable just now (the phone's key store can fail for a moment, e.g. right after an
+            // update or under memory pressure): an error to try again later, never a reason to sign out.
+            if (secure.unreadable(K_REFRESH, prof)) throw java.io.IOException("The stored sign-in couldn't be read just now")
+            throw AuthExpiredException("no refresh token stored")
+        }
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(refresh)}"
         try {
-            tokenRequest(url, prof)
+            tokenRequest(url, prof, oneShot = true)
         } catch (e: ApiException) {
-            if (e.code == 401 || (e.code == 400 && tokenIsDead(e))) throw AuthExpiredException("renewing the sign-in → ${e.code} · ${e.message.orEmpty().take(300)}")
+            if (tokenIsDead(e)) {
+                // A newer refresh token may have been saved while this one was out: try that one before giving up.
+                val now = secure.get(K_REFRESH, prof)
+                if (now != null && now != refresh) {
+                    tokenRequest("${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(now)}", prof, oneShot = true)
+                    return
+                }
+                throw AuthExpiredException("renewing the sign-in → ${e.code} · ${e.message.orEmpty().take(300)}")
+            }
             throw e
         }
     }
 
     /**
-     * Only Peugeot saying the token itself is no good ("invalid_grant") signs you out. Any other 400 (a bad request,
-     * the wrong client, an error page from a busy server) is kept as an error: the next try may well work.
+     * Only Peugeot saying the token itself is no good ("invalid_grant", or a 401 that isn't about the app's own
+     * client id) signs you out. Any other answer (a bad request, "invalid_client", an error page from a busy server)
+     * is kept as an error: the next try may well work.
      */
-    private fun tokenIsDead(e: ApiException): Boolean = e.message.orEmpty().lowercase().contains("invalid_grant")
+    private fun tokenIsDead(e: ApiException): Boolean {
+        val m = e.message.orEmpty().lowercase()
+        if (m.contains("invalid_grant")) return true
+        return e.code == 401 && !m.contains("invalid_client")
+    }
 
-    private suspend fun tokenRequest(url: String, prof: String = secure.profile) {
+    private suspend fun tokenRequest(url: String, prof: String = secure.profile, oneShot: Boolean = false) {
         val req = Request.Builder().url(url)
             .post(ByteArray(0).toRequestBody(null))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .header("Authorization", "Basic ${cfg.basicToken}")
             .build()
-        val j = Http.json(req) as? JSONObject ?: throw ApiException(0, "Empty token response")
+        // A renewal is sent once only: the network library would otherwise send it again by itself after a dropped
+        // connection, with the refresh token the server may already have swapped for a new one, and that second
+        // answer ("invalid_grant") signed people out every few hours (#68).
+        val j = Http.json(req, if (oneShot) Http.noRetryClient else Http.client) as? JSONObject ?: throw ApiException(0, "Empty token response")
         val access = j.str("access_token") ?: throw ApiException(0, "No access token in response")
         val expiresIn = j.optLong("expires_in", 3600L)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

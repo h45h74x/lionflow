@@ -72,12 +72,23 @@ final class StellantisApi: @unchecked Sendable {
     /// token is saved in the Keychain before anything else is done with the answer, and it goes to the account the
     /// renewal was started for, even if another car or account was picked while the request was out.
     private func refreshOauth(_ prof: String) async throws {
-        guard let refresh = secure.get(Self.kRefresh, prof) else { throw AuthExpiredException(detail: "no refresh token stored") }
-        let url = "\(cfg.oauthUrl)/am/oauth2/access_token?grant_type=refresh_token&refresh_token=\(urlEncode(refresh))"
+        guard let refresh = secure.get(Self.kRefresh, prof) else {
+            // Stored but not readable just now (the Keychain can refuse for a moment, e.g. before the first unlock
+            // after a restart): an error to try again later, never a reason to sign out (#68).
+            if secure.unreadable(Self.kRefresh, prof) { throw ApiException(0, "The stored sign-in couldn't be read just now") }
+            throw AuthExpiredException(detail: "no refresh token stored")
+        }
+        let base = "\(cfg.oauthUrl)/am/oauth2/access_token?grant_type=refresh_token&refresh_token="
         do {
-            try await tokenRequest(url, prof)
+            try await tokenRequest(base + urlEncode(refresh), prof)
         } catch let e as ApiException {
-            if e.code == 401 || (e.code == 400 && tokenIsDead(e)) {
+            if tokenIsDead(e) {
+                // A newer refresh token may have been saved meanwhile (by Siri, a widget or the watch, which run on
+                // their own): try that one before giving up.
+                if let now = secure.get(Self.kRefresh, prof), now != refresh {
+                    try await tokenRequest(base + urlEncode(now), prof)
+                    return
+                }
                 throw AuthExpiredException(detail: "renewing the sign-in → \(e.code) · \(e.message.prefix(300))")
             }
             throw e
@@ -85,10 +96,15 @@ final class StellantisApi: @unchecked Sendable {
     }
 
     /**
-     * Only Peugeot saying the token itself is no good ("invalid_grant") signs you out. Any other 400 (a bad request,
-     * the wrong client, an error page from a busy server) is kept as an error: the next try may well work.
+     * Only Peugeot saying the token itself is no good ("invalid_grant", or a 401 that isn't about the app's own
+     * client id) signs you out. Any other answer (a bad request, "invalid_client", an error page from a busy server)
+     * is kept as an error: the next try may well work.
      */
-    private func tokenIsDead(_ e: ApiException) -> Bool { e.message.lowercased().contains("invalid_grant") }
+    private func tokenIsDead(_ e: ApiException) -> Bool {
+        let m = e.message.lowercased()
+        if m.contains("invalid_grant") { return true }
+        return e.code == 401 && !m.contains("invalid_client")
+    }
 
     private func tokenRequest(_ url: String, _ prof: String) async throws {
         let req = try Http.request(url, method: "POST", headers: [
