@@ -157,7 +157,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
+        ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refresh() }) {
             if page == "all" {
                 BackLink(label: "Settings") { page = nil }
                 T("All settings").font(LfType.title).foregroundColor(c.text)

@@ -988,14 +988,19 @@ final class AppModel: ObservableObject {
 
     /// The refresh button: reads the carmaker's server now, and (with remote control set up) asks the car itself
     /// for a fresh report, then reads again when it has answered. This is the manual way to wake the car; "Wake
-    /// car when app opens" in Settings does the same by itself.
+    /// car when app opens" in Settings does the same by itself. Pulling down to refresh and the widget only read the
+    /// server. Not while the 12 V battery is low.
     func refreshNow() {
         refresh()
         if isDemo || !remote.isSetUp || ui.status?.moving == true { return }
+        if remote.low12V() != nil {
+            toast("The 12 V battery is low, so LionFlow didn't wake the car. Showing the latest available car data.")
+            return
+        }
         let profile = api.profile
         let vin = ui.vehicle?.vin
         Task {
-            _ = await self.remote.preWake(minIntervalMs: 60_000, force: true, onUnsupported: { @Sendable in
+            _ = await self.remote.preWake(minIntervalMs: 60_000, force: true, spare12V: true, onUnsupported: { @Sendable in
                 Task { @MainActor in
                     if profile == self.api.profile && vin == self.ui.vehicle?.vin {
                         self.toast("This car does not support the wake-up command. Showing the latest available car data.")

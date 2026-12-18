@@ -95,7 +95,7 @@ struct HomeView: View {
             // The width a card has for what is in it: the column, less the page's and the card's own margins.
             let column = wide ? (min(geo.size.width, 980) - 54) / 2 : geo.size.width - 40
             ZStack(alignment: .top) {
-                LfScroll(refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }, passAt: 8, onPassed: { pastPicture = $0 },
+                LfScroll(refreshing: model.ui.refreshing, onRefresh: { model.refresh() }, passAt: 8, onPassed: { pastPicture = $0 },
                          topInset: c.isDark ? geo.safeAreaInsets.top : 0) {
                     VStack(spacing: 0) {
                         Hero(topInset: c.isDark ? geo.safeAreaInsets.top : 0)

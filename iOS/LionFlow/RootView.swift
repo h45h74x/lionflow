@@ -92,9 +92,9 @@ struct RootView: View {
                 BackgroundRefresh.schedule(model.ui.status)
             }
         }
-        // The widget: tapping it opens the app, its ↻ button opens it and reads the car.
+        // The widget: tapping it opens the app, its ↻ button opens it and reads the server (it never wakes the car).
         .onOpenURL { url in
-            if url.scheme == "lionflow" && url.host == "refresh" && model.ui.phase == .ready { model.refreshNow() }
+            if url.scheme == "lionflow" && url.host == "refresh" && model.ui.phase == .ready { model.refresh() }  // the widget never wakes the car
         }
     }
 }

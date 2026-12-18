@@ -709,17 +709,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * The refresh button: reads the carmaker's server now, and (with remote control set up) asks the car itself for
      * a fresh report, then reads again when it has answered. This is the manual way to wake the car; "Wake car when
-     * app opens" in Settings does the same by itself.
+     * app opens" in Settings does the same by itself. Pulling down to refresh and the widget only read the server.
+     * Not while the 12 V battery is low.
      */
     fun refreshNow() {
         refresh()
         if (isDemo || !remote.isSetUp || _ui.value.status?.moving == true) return
+        if (remote.low12V() != null) {
+            toast("The 12 V battery is low, so LionFlow didn't wake the car. Showing the latest available car data.")
+            return
+        }
         val profile = api.profile
         val vin = _ui.value.vehicle?.vin
         viewModelScope.launch {
             remote.preWake(
                 minIntervalMs = 60_000,
                 force = true,
+                spare12V = true,
                 onUnsupported = {
                     if (profile == api.profile && vin == _ui.value.vehicle?.vin) {
                         toast("This car does not support the wake-up command. Showing the latest available car data.")
