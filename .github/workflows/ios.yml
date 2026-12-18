@@ -4,7 +4,7 @@ name: iOS
 
 on:
   push:
-    branches: [ main, ios ]
+    branches: [ main, next ]
     paths: [ "iOS/**", ".github/workflows/ios.yml", ".github/scripts/ios-*", "Android/app/src/main/assets/**" ]
   workflow_dispatch:
     inputs:
