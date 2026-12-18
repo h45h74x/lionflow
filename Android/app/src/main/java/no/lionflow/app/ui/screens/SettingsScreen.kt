@@ -102,6 +102,9 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             GroupCard {
                 pages.forEachIndexed { i, p -> LinkRow(p.title, p.subtitle, p.icon, last = i == pages.lastIndex) { page = p.id } }
             }
+            GroupCard {
+                LinkRow("Show all settings", "Everything on one page", LfIcons.Menu, last = true) { page = "all" }
+            }
             if (vm.isDemo) SecondaryButton("Exit demo", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { vm.exitDemo() }
             else SecondaryButton("Sign out", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { confirmSignOut = true }
             Text(
@@ -110,8 +113,11 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             )
         } else {
             BackLink("Settings") { page = "" }
-            Text(pages.firstOrNull { it.id == page }?.title ?: "Settings", style = Type.title, color = c.text)
-            when (page) {
+            Text(if (page == "all") "All settings" else pages.firstOrNull { it.id == page }?.title ?: "Settings", style = Type.title, color = c.text)
+            // "Show all settings": every page after the other, each under its name.
+            for (shown in if (page == "all") pages else pages.filter { it.id == page }) androidx.compose.runtime.key(shown.id) {
+            if (page == "all") SectionTitle(shown.title)
+            when (shown.id) {
                 "car" -> {
                     GroupCard {
                         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -413,6 +419,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         }
                     }
                 }
+            }
             }
         }
     } }

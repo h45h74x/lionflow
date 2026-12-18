@@ -158,22 +158,18 @@ struct SettingsView: View {
 
     var body: some View {
         ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refreshNow() }) {
-            if let id = page, let info = pages.first(where: { $0.id == id }) {
+            if page == "all" {
+                BackLink(label: "Settings") { page = nil }
+                T("All settings").font(LfType.title).foregroundColor(c.text)
+                // Every page after the other, each under its name.
+                ForEach(pages.map { $0.id }, id: \.self) { id in
+                    SectionTitle(pages.first { $0.id == id }?.title ?? "")
+                    pageContent(id)
+                }
+            } else if let id = page, let info = pages.first(where: { $0.id == id }) {
                 BackLink(label: "Settings") { page = nil }
                 T(info.title).font(LfType.title).foregroundColor(c.text)
-                switch id {
-                case "car": profile
-                case "look":
-                    look
-                    language
-                case "home": homeScreens
-                case "units": units
-                case "notify": notifications
-                case "security": security
-                case "data": data
-                case "doors": integrations
-                default: about
-                }
+                pageContent(id)
             } else {
                 if !wide { BackLink(label: "Home") { model.setTab(.home) } }
                 T("Settings").font(LfType.title).foregroundColor(c.text)
@@ -181,6 +177,9 @@ struct SettingsView: View {
                     ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
                         LinkRow(title: p.title, subtitle: p.subtitle, icon: p.icon, last: i == pages.count - 1) { page = p.id }
                     }
+                }
+                GroupCard {
+                    LinkRow(title: "Show all settings", subtitle: "Everything on one page", icon: "list.bullet", last: true) { page = "all" }
                 }
                 ending
             }
@@ -208,6 +207,22 @@ struct SettingsView: View {
             if importKind == .backup { checkBackup(data) } else { model.importTripsCsv(TripImport.decode(data)) }
         }
         .onAppear { updates.checkIfDue(soon: true) }
+    }
+
+    @ViewBuilder private func pageContent(_ id: String) -> some View {
+        switch id {
+        case "car": profile
+        case "look":
+            look
+            language
+        case "home": homeScreens
+        case "units": units
+        case "notify": notifications
+        case "security": security
+        case "data": data
+        case "doors": integrations
+        default: about
+        }
     }
 
     /** Reads the whole backup first: a foreign or damaged file is turned down here and nothing changes. */
