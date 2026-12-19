@@ -280,6 +280,20 @@ private struct Hero: View {
         .sheet(isPresented: $picking) { PhotoPicker { data in model.savePhoto(data) }.ignoresSafeArea() }
     }
 
+    /** A dot that shows how recent the car's last report is: green within the hour, orange within the day, red after that. */
+    @ViewBuilder
+    private func linkDot(_ ui: UiState, _ st: VehicleStatus?) -> some View {
+        if !model.isDemo, let level = CarLink.level(updatedAt: st?.updatedAtMillis, now: ui.now, moving: st?.moving == true,
+                                                     unreachable: ui.carUnreachable, statusMissing: ui.statusMissing) {
+            Circle()
+                .fill(level == .fresh ? c.accent : level == .old ? c.orange : c.danger)
+                .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 1))
+                .frame(width: 9, height: 9)
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: tr(CarLink.label(level))))
+        }
+    }
+
     /** Brand, car name, last update and the refresh button. */
     private func top(_ ui: UiState, _ st: VehicleStatus?) -> some View {
         HStack(alignment: .top) {
@@ -293,8 +307,11 @@ private struct Hero: View {
                     Plain(model.prefs.carName).font(.system(size: 40, weight: .heavy)).tracking(-1).foregroundColor(onPhoto)
                         .fitLine(0.6).photoShadow()
                 }
-                T(ui.refreshing ? "Waking car…" : "Updated \(minutesAgo(st?.updatedAtMillis ?? ui.lastRefresh, ui.now))")
-                    .font(.system(size: 13, weight: .medium)).foregroundColor(onPhoto).photoShadow()
+                HStack(spacing: 6) {
+                    linkDot(ui, st)
+                    T(ui.refreshing ? "Waking car…" : "Updated \(minutesAgo(st?.updatedAtMillis ?? ui.lastRefresh, ui.now))")
+                        .font(.system(size: 13, weight: .medium)).foregroundColor(onPhoto).photoShadow()
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: {

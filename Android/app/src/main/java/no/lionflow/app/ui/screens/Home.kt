@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import no.lionflow.app.ui.l10n.Text
+import no.lionflow.app.ui.l10n.tr
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -214,10 +215,13 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         style = Type.display.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold, shadow = PhotoShadow), color = OnPhoto)
                 }
                 CarSwitcher(vm, ui) { Text(s.carName, style = Type.title.copy(fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, shadow = PhotoShadow), color = OnPhoto, maxLines = 1) }
-                Text(
-                    if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}",
-                    style = Type.small.copy(fontWeight = FontWeight.Medium, shadow = PhotoShadow), color = OnPhoto,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinkDot(vm, ui)
+                    Text(
+                        if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}",
+                        style = Type.small.copy(fontWeight = FontWeight.Medium, shadow = PhotoShadow), color = OnPhoto,
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.rotate(angle)) { GlassButton(LfIcons.Refresh, "Refresh car data now") { spins++; vm.refreshNow() } }
@@ -261,6 +265,22 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
             }
         }
     }
+}
+
+/** A dot that shows how recent the car's last report is: green within the hour, orange within the day, red after that. */
+@Composable
+private fun LinkDot(vm: AppViewModel, ui: UiState) {
+    if (vm.isDemo) return
+    val st = ui.status
+    val level = no.lionflow.app.model.CarLink.level(st?.updatedAtMillis, ui.now, st?.moving == true, ui.carUnreachable, ui.statusMissing) ?: return
+    val c = LocalLf.current
+    val color = when (level) {
+        no.lionflow.app.model.CarLink.Level.Fresh -> c.accent
+        no.lionflow.app.model.CarLink.Level.Old -> c.orange
+        no.lionflow.app.model.CarLink.Level.Lost -> c.danger
+    }
+    Box(Modifier.size(9.dp).clip(CircleShape).background(color).border(1.dp, Color(0x40000000), CircleShape)
+        .semantics { contentDescription = tr(no.lionflow.app.model.CarLink.label(level)) })
 }
 
 @Composable
@@ -654,10 +674,13 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
                     style = Type.display.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), color = c.text)
             }
             CarSwitcher(vm, ui) { Text(s.carName, style = Type.title, color = c.text) }
-            Text(
-                if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}" + if (s.autoRefresh) " · auto when open" else "",
-                style = Type.tiny, color = c.muted,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinkDot(vm, ui)
+                Text(
+                    if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}" + if (s.autoRefresh) " · auto when open" else "",
+                    style = Type.tiny, color = c.muted,
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.rotate(angle)) { CircleIconButton(LfIcons.Refresh, "Refresh car data now") { spins++; vm.refreshNow() } }
