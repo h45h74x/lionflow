@@ -742,6 +742,7 @@ final class AppModel: ObservableObject {
         Demo.choose(services.demo, kind)
         Demo.reset()
         settings.demoPrevName = settings.value.carName
+        settings.demoPrevBrand = settings.value.brand
         update {
             $0.carName = "Demo car"
             if let b = brand { $0.brand = b }
@@ -773,7 +774,14 @@ final class AppModel: ObservableObject {
         Demo.setOn(services.demo, false)
         ChargeLog.exitDemo()
         let prev = settings.demoPrevName
-        update { $0.carName = prev.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "My " + Brands.current.display : prev }
+        // The demo may have shown another brand: go back to the account's own, or its server is asked as the wrong brand.
+        let saved = settings.demoPrevBrand
+        let brand = saved.isEmpty ? settings.value.brand : saved
+        settings.demoPrevBrand = ""
+        update {
+            $0.brand = brand
+            $0.carName = prev.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "My " + Brand.of(brand).display : prev
+        }
         resyncFromStore()
     }
 

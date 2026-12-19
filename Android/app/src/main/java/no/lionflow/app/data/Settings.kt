@@ -280,6 +280,10 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
     var demoPrevName: String
         get() = p.getString("demoPrevName", "") ?: ""
         set(v) { p.edit().putString("demoPrevName", v).apply() }
+    /** The brand the app had before the demo, which may show another brand: put back when the demo ends. */
+    var demoPrevBrand: String
+        get() = p.getString("demoPrevBrand", "") ?: ""
+        set(v) { p.edit().putString("demoPrevBrand", v).apply() }
 
     var lastRefresh: Long
         get() = p.getLong("lastRefresh", 0L)

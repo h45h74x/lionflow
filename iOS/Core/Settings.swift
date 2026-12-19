@@ -174,6 +174,8 @@ final class SettingsStore {
 
     /** The user's own car name, kept while demo mode shows the sample car. */
     var demoPrevName: String { get { string("demoPrevName") } set { p.set(newValue, forKey: "demoPrevName") } }
+    /** The brand the app had before the demo, which may show another brand: put back when the demo ends. */
+    var demoPrevBrand: String { get { string("demoPrevBrand") } set { p.set(newValue, forKey: "demoPrevBrand") } }
     var lastRefresh: Int64 { get { long("lastRefresh") } set { setLong("lastRefresh", newValue) } }
 
     /** One photo per car. */

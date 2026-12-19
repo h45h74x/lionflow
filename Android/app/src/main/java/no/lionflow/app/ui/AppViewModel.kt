@@ -524,6 +524,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         no.lionflow.app.demo.Demo.choose(app, kind)
         no.lionflow.app.demo.Demo.reset()
         settings.demoPrevName = settings.value.carName
+        settings.demoPrevBrand = settings.value.brand
         settings.update { it.copy(carName = "Demo car", brand = brand ?: it.brand) }
         showDemo()
     }
@@ -544,7 +545,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         no.lionflow.app.demo.Demo.setOn(app, false)
         no.lionflow.app.model.ChargeLog.exitDemo()
-        settings.update { it.copy(carName = settings.demoPrevName.ifBlank { "My " + no.lionflow.app.model.Brands.current.display }) }
+        // The demo may have shown another brand: go back to the account's own, or its server is asked as the wrong brand.
+        val brand = settings.demoPrevBrand.ifBlank { settings.value.brand }
+        settings.demoPrevBrand = ""
+        settings.update { it.copy(brand = brand, carName = settings.demoPrevName.ifBlank { "My " + no.lionflow.app.model.Brand.of(brand).display }) }
         ticker?.cancel()
         _ui.value = UiState(photoPath = curPhoto(), serviceHistory = loadHistory())
         decideStartPhase()

@@ -106,6 +106,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.ui.phase, .signedOut)
         XCTAssertFalse(m.isDemo)
         XCTAssertEqual(m.prefs.carName, "Lynet")
+        XCTAssertEqual(m.prefs.brand, "peugeot", "the demo's brand is not kept for the account")
         XCTAssertNil(m.ui.status)
         XCTAssertTrue(m.ui.trips.isEmpty)
         XCTAssertTrue(ChargeLog.sessions.isEmpty)
