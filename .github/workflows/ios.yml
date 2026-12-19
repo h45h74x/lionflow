@@ -206,7 +206,7 @@ jobs:
       # Where people download it: one page that always has the newest build. It is a pre-release with a tag of its
       # own, so the Android app's updater and the "latest version" link never see it.
       - name: Publish LionFlow.ipa
-        if: ${{ success() && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
