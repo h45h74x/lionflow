@@ -181,6 +181,15 @@ struct SettingsView: View {
                 GroupCard {
                     LinkRow(title: "Show all settings", subtitle: "Everything on one page", icon: "list.bullet", last: true) { page = "all" }
                 }
+                if !updates.fromApple {
+                    // Not in App Store and TestFlight builds: no payment links there (App Review guideline 3.1.1).
+                    GroupCard {
+                        LinkRow(title: "Support my work", subtitle: "LionFlow is free and has no ads. A small donation on Ko-fi helps keep it going",
+                                icon: "heart.fill", last: true) {
+                            platform.openUrl("https://ko-fi.com/thocubeat")
+                        }
+                    }
+                }
                 ending
             }
         }
@@ -584,7 +593,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 T("LionFlow is free, has no ads and never will. It's made in my spare time. If it makes your Peugeot a bit nicer to live with, a small donation helps keep it going. Thank you! ☕")
                     .font(LfType.small).foregroundColor(c.text2)
-                PrimaryButton("Buy me a coffee on Ko-fi") { platform.openUrl("https://ko-fi.com/thocubeat") }
+                PrimaryButton("Support my work") { platform.openUrl("https://ko-fi.com/thocubeat") }
             }
             .padding(16)
         }

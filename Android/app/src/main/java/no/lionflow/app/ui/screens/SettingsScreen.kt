@@ -105,6 +105,11 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             GroupCard {
                 LinkRow("Show all settings", "Everything on one page", LfIcons.Menu, last = true) { page = "all" }
             }
+            GroupCard {
+                LinkRow("Support my work", "LionFlow is free and has no ads. A small donation on Ko-fi helps keep it going", LfIcons.Heart, last = true) {
+                    platform.openUrl("https://ko-fi.com/thocubeat")
+                }
+            }
             if (vm.isDemo) SecondaryButton("Exit demo", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { vm.exitDemo() }
             else SecondaryButton("Sign out", Modifier.fillMaxWidth().padding(top = 14.dp), textColor = c.danger) { confirmSignOut = true }
             Text(
@@ -413,7 +418,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     GroupCard {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("LionFlow is free, has no ads and never will. It's made in my spare time. If it makes your Peugeot a bit nicer to live with, a small donation helps keep it going. Thank you! ☕", style = Type.small, color = c.text2)
-                            no.lionflow.app.ui.components.PrimaryButton("Buy me a coffee on Ko-fi", Modifier.fillMaxWidth()) {
+                            no.lionflow.app.ui.components.PrimaryButton("Support my work", Modifier.fillMaxWidth()) {
                                 platform.openUrl("https://ko-fi.com/thocubeat")
                             }
                         }
