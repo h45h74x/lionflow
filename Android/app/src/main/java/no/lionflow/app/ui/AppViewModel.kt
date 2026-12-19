@@ -145,7 +145,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         sb.append("Remote control set up: $remoteReady\n")
         sb.append("Charge limit ${if (s.chargeLimitOn) "${s.chargeLimitPct} %" else "off"} · smart schedule ${s.smartMode.ifEmpty { "off" }} · route tracking ${s.routeTracking}\n")
-        sb.append("Trips: ${_ui.value.trips.size} shown, server none-found ${tripsNone}, logged from the car ${no.lionflow.app.model.CarTrips.list().size}\n\n")
+        sb.append("Trips: ${_ui.value.trips.size} shown, server none-found ${tripsNone}, logged from the car ${no.lionflow.app.model.CarTrips.list().size}\n")
+        _ui.value.routes.let { r -> sb.append("Recorded routes: ${r.size}, not one drive ${r.count { !no.lionflow.app.route.Routes.plausible(it) }}, longest ${(r.maxOfOrNull { it.endMillis - it.startMillis } ?: 0L) / 60_000} min\n\n") }
         sb.append(commandLog())
         return scrub(sb.toString())
     }

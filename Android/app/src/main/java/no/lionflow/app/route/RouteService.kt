@@ -135,7 +135,13 @@ class RouteService : Service(), LocationListener {
         val pts = Routes.points(f)
         val km = Routes.distanceKm(pts)
         if (pts.size >= 3 && km >= 0.3) {
-            f.renameTo(File(Routes.dir(this), "${pts.first().third}-${pts.last().third}-${String.format(java.util.Locale.US, "%.2f", km)}.csv"))
+            // The name holds the GPS times of the first and last point. When those are off (some phones give a GPS
+            // time years behind), use the phone's own clock instead, so the route is still matched to its trip.
+            val now = System.currentTimeMillis()
+            var a = pts.first().third
+            var b = pts.last().third
+            if (a < startMillis - 10 * 60_000 || a > now + 10 * 60_000 || b < a || b > now + 10 * 60_000) { a = startMillis; b = now }
+            f.renameTo(File(Routes.dir(this), "$a-$b-${String.format(java.util.Locale.US, "%.2f", km)}.csv"))
         } else f.delete()
     }
 
