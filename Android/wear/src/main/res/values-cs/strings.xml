@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LionFlow</string>
+    <string name="battery">Baterie</string>
+    <string name="fuel">Palivo</string>
+    <string name="range">Dojezd</string>
+    <string name="today">Dnes</string>
+    <string name="yesterday">Včera</string>
+    <string name="unlock">Odemknout</string>
+    <string name="lock">Zamknout</string>
+    <string name="flash">Bliknout světly</string>
+    <string name="preheat">Předklimatizace</string>
+    <string name="find_car">Auto je na místě:</string>
+    <string name="refresh">Obnovit</string>
+    <string name="loading">Načítání stavu auta…</string>
+    <string name="no_phone">Otevřete LionFlow v telefonu. Hodinky z něj získávají data.</string>
+    <string name="confirm_unlock">Odemknout auto?</string>
+    <string name="confirm_lock">Zamknout auto?</string>
+    <string name="confirm_flash">Bliknout světly?</string>
+    <string name="confirm_preheat">Spustit předklimatizaci?</string>
+    <string name="yes">Ano</string>
+    <string name="no">Ne</string>
+    <string name="sending">Odesílání do auta…</string>
+    <string name="updated" formatted="false">Aktualizováno %s</string>
+    <string name="switch_car">Přepnout auto</string>
+    <string name="garage_door">Garážová vrata</string>
+    <string name="open_close">Otevřít / zavřít</string>
+    <string name="open">Otevřít</string>
+    <string name="close">Zavřít</string>
+    <string name="cancel">Zrušit</string>
+</resources>
