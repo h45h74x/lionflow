@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LionFlow</string>
+    <string name="battery">Baterija</string>
+    <string name="fuel">Gorivo</string>
+    <string name="range">Doseg</string>
+    <string name="today">Danes</string>
+    <string name="yesterday">Včeraj</string>
+    <string name="unlock">Odkleni</string>
+    <string name="lock">Zakleni</string>
+    <string name="flash">Utripni z lučmi</string>
+    <string name="preheat">Predgrevanje</string>
+    <string name="find_car">Avto je na lokaciji:</string>
+    <string name="refresh">Osveži</string>
+    <string name="loading">Pridobivanje stanja avta…</string>
+    <string name="no_phone">Odprite LionFlow v telefonu. Ura od tam dobi podatke.</string>
+    <string name="confirm_unlock">Odklenem avto?</string>
+    <string name="confirm_lock">Zaklenem avto?</string>
+    <string name="confirm_flash">Utripnem z lučmi?</string>
+    <string name="confirm_preheat">Zaženem predgrevanje?</string>
+    <string name="yes">Da</string>
+    <string name="no">Ne</string>
+    <string name="sending">Pošiljanje v avto…</string>
+    <string name="updated" formatted="false">Posodobljeno %s</string>
+    <string name="switch_car">Zamenjaj avto</string>
+    <string name="garage_door">Garažna vrata</string>
+    <string name="open_close">Odpri / zapri</string>
+    <string name="open">Odpri</string>
+    <string name="close">Zapri</string>
+    <string name="cancel">Prekliči</string>
+</resources>

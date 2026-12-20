@@ -26,13 +26,13 @@ final class CzechTests: XCTestCase {
         XCTAssertEqual(tr("Lock"), "Lås")
     }
 
-    func testEveryLineHasAllThirteenLanguages() throws {
+    func testEveryLineHasAllFourteenLanguages() throws {
         for text in try files() {
             let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-            XCTAssertEqual(lines.first.map(String.init)?.hasSuffix("\thu\tcs"), true)
+            XCTAssertEqual(lines.first.map(String.init)?.hasSuffix("\tcs\tsl"), true)
             for line in lines {
                 let cols = line.split(separator: "\t", omittingEmptySubsequences: false)
-                XCTAssertEqual(cols.count, 13, String(line.prefix(60)))
+                XCTAssertEqual(cols.count, 14, String(line.prefix(60)))
                 XCTAssertFalse(cols.last?.isEmpty ?? true, String(line.prefix(60)))
             }
         }
