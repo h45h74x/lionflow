@@ -146,6 +146,52 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         }
     }
 
+    // A stop on the way on a planned route: put a finger on its pin and drag it to another place.
+    // [0] = which stop (-1 = none), [1] [2] = where the finger went down.
+    val viaDrag = remember { FloatArray(3).also { it[0] = -1f } }
+    fun dragVia(m: MapLibreMap, e: android.view.MotionEvent): Boolean {
+        val k = viaDrag[0].toInt()
+        if (k < 0 && e.actionMasked != android.view.MotionEvent.ACTION_DOWN) return false
+        val st = m.style ?: return false
+        fun show(ll: LatLng?) {
+            var src = st.getSourceAs<GeoJsonSource>("lf-drag-src")
+            if (src == null) {
+                src = GeoJsonSource("lf-drag-src")
+                st.addSource(src)
+                st.addLayer(SymbolLayer("lf-drag", "lf-drag-src").withProperties(
+                    PropertyFactory.iconImage("lf-via"), PropertyFactory.iconSize(1.5f),
+                    PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true)))
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(if (ll == null) emptyList() else listOf(Feature.fromGeometry(Point.fromLngLat(ll.longitude, ll.latitude)))))
+        }
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                if (!p.open || p.route == null) return false
+                val n = p.planVias.size - (if (p.planRound) 1 else 0)
+                var best = -1
+                var bestD = 28f * ctx.resources.displayMetrics.density
+                for (i in 0 until n) {
+                    val v = p.planVias[i]
+                    val s = m.projection.toScreenLocation(LatLng(v.lat, v.lon))
+                    val d = kotlin.math.hypot(s.x - e.x, s.y - e.y)
+                    if (d <= bestD) { bestD = d; best = i }
+                }
+                if (best < 0) return false
+                viaDrag[0] = best.toFloat(); viaDrag[1] = e.x; viaDrag[2] = e.y
+                return true
+            }
+            android.view.MotionEvent.ACTION_MOVE -> show(m.projection.fromScreenLocation(PointF(e.x, e.y)))
+            android.view.MotionEvent.ACTION_UP -> {
+                viaDrag[0] = -1f
+                show(null)
+                val moved = kotlin.math.hypot(e.x - viaDrag[1], e.y - viaDrag[2]) > 12f * ctx.resources.displayMetrics.density
+                if (moved) { val at = m.projection.fromScreenLocation(PointF(e.x, e.y)); p.dragStop(k, at.latitude, at.longitude) }
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> { viaDrag[0] = -1f; show(null) }
+        }
+        return true
+    }
+
     // Load map + style (re-load when theme changes)
     LaunchedEffect(styleUrl) {
         mapView.getMapAsync { m ->
@@ -163,6 +209,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         vm.loadChargersInView(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast)
                     }
                 }
+                mapView.setOnTouchListener { _, e -> try { dragVia(m, e) } catch (_: Exception) { viaDrag[0] = -1f; false } }
                 m.addOnMapClickListener { pt ->
                     val at: PointF = m.projection.toScreenLocation(pt)
                     val planHit = try { m.queryRenderedFeatures(at, "lf-plan-stops", "lf-plan-chargers").firstOrNull()?.getStringProperty("id") } catch (_: Exception) { null }

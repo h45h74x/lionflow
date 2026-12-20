@@ -753,6 +753,24 @@ class Planner(
 
     fun addVia() { if (vias.size < 3) { vias = vias + null; stays = stays.take(vias.size - 1).let { it + List(vias.size - it.size) { 0 } } } }
     fun setVia(i: Int, place: Place?) { if (i in vias.indices) vias = vias.toMutableList().also { it[i] = place } }
+
+    /**
+     * A stop on the way that was dragged to another place on the map ([k] counts [planVias], not the destination of a
+     * round trip): the stop moves there, gets the address of that place, and the route is found again.
+     */
+    fun dragStop(k: Int, lat: Double, lon: Double) {
+        val shown = vias.indices.filter { vias[it] != null }
+        if (k !in shown.indices || k >= planVias.size - (if (planRound) 1 else 0)) return
+        val i = shown[k]
+        val old = vias[i] ?: return
+        scope.launch {
+            val found = try { PlanApi.reverse(lat, lon) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val place = found?.copy(lat = lat, lon = lon) ?: Place(String.format(java.util.Locale.US, "%.5f, %.5f", lat, lon), "", lat, lon, old.country)
+            if (vias.getOrNull(i) !== old) return@launch
+            setVia(i, place)
+            go()
+        }
+    }
     fun removeVia(i: Int) {
         if (i !in vias.indices) return
         vias = vias.filterIndexed { j, _ -> j != i }

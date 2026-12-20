@@ -72,6 +72,10 @@ struct PlanForm: View {
     @State private var field = -1
     @State private var query = ""
     @FocusState private var typing: Bool
+    /// A stop being dragged by its handle to change the order: its place in the list (-1 = none) and how far it went.
+    @State private var dragging = -1
+    @State private var dragY: CGFloat = 0
+    @State private var rowH: CGFloat = 48
 
     private func open(_ which: Int) {
         field = which
@@ -130,20 +134,67 @@ struct PlanForm: View {
             if p.from != nil && field < 0 {
                 PlanLink(text: carHere ? "Start from the car's position now" : "Start from my position now") { p.startAtCar() }
             }
-            ForEach(Array(p.vias.enumerated()), id: \.offset) { i, v in
-                let down: (() -> Void)? = field < 0 && v != nil && p.to != nil ? { p.moveStop(i, i + 1) } : nil
-                AddressRow(icon: LfIcons.pin, tint: c.muted, hint: "Via", value: v?.name, active: field == i + 2, query: $query, typing: $typing,
-                           onQuery: { p.search($0) }, onOpen: { open(i + 2) }, onClose: { if v == nil { p.removeVia(i) }; done() },
-                           onRemove: { p.removeVia(i); done() },
-                           onDown: down)
+            // Stops on the way and the destination: drag one by its handle to change the order.
+            let count = p.vias.count + 1
+            let canDrag = field < 0 && p.to != nil && !p.vias.isEmpty
+            ForEach(0..<count, id: \.self) { pos in
+                HStack(spacing: 0) {
+                    if canDrag {
+                        LfIcon("line.3.horizontal", c.muted, 16)
+                            .frame(width: 30, height: 44)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 2)
+                                .onChanged { g in dragging = pos; dragY = g.translation.height }
+                                .onEnded { _ in
+                                    let to = dragTarget(count); let from = dragging
+                                    dragging = -1; dragY = 0
+                                    if from >= 0, to >= 0, to != from { p.moveStop(from, to) }
+                                })
+                            .accessibilityLabel(Text(verbatim: tr("Drag to change the order")))
+                    }
+                    stopRow(pos)
+                }
+                .background(GeometryReader { g in Color.clear.onAppear { rowH = g.size.height } })
+                .offset(y: pos == dragging ? dragY : dragShift(pos, count))
+                .scaleEffect(pos == dragging ? 1.02 : 1)
+                .shadow(color: Color.black.opacity(pos == dragging ? 0.25 : 0), radius: 10, y: 4)
+                .zIndex(pos == dragging ? 1 : 0)
             }
-            AddressRow(icon: LfIcons.pin, tint: c.accentInk, hint: "Where to?", value: p.to?.name, active: field == 1, query: $query, typing: $typing,
-                       onQuery: { p.search($0) }, onOpen: { open(1) }, onClose: { if p.to != nil { done() } else { query = ""; p.clearSearch(); typing = false } })
+            if canDrag { T("Hold and drag a stop to change the order").font(LfType.tiny).foregroundColor(c.muted).padding(.horizontal, 4) }
             if field < 0 && p.vias.count < 3 {
                 PlanLink(text: "Add a stop on the way") { p.addVia(); open(p.vias.count + 1) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// One row of the stops: a stop on the way, or (the last one) the destination.
+    @ViewBuilder private func stopRow(_ pos: Int) -> some View {
+        if pos < p.vias.count {
+            let i = pos
+            let v = p.vias[i]
+            AddressRow(icon: LfIcons.pin, tint: c.muted, hint: "Via", value: v?.name, active: field == i + 2, query: $query, typing: $typing,
+                       onQuery: { p.search($0) }, onOpen: { open(i + 2) }, onClose: { if v == nil { p.removeVia(i) }; done() },
+                       onRemove: { p.removeVia(i); done() })
+        } else {
+            AddressRow(icon: LfIcons.pin, tint: c.accentInk, hint: "Where to?", value: p.to?.name, active: field == 1, query: $query, typing: $typing,
+                       onQuery: { p.search($0) }, onOpen: { open(1) }, onClose: { if p.to != nil { done() } else { query = ""; p.clearSearch(); typing = false } })
+        }
+    }
+
+    /// Where the stop being dragged would land.
+    private func dragTarget(_ count: Int) -> Int {
+        if dragging < 0 { return -1 }
+        return min(max(dragging + Int((dragY / (rowH + 6)).rounded()), 0), count - 1)
+    }
+
+    /// While a stop is dragged, the other rows make room for it.
+    private func dragShift(_ pos: Int, _ count: Int) -> CGFloat {
+        if dragging < 0 || pos == dragging { return 0 }
+        let t = dragTarget(count)
+        if pos > dragging && pos <= t { return -(rowH + 6) }
+        if pos >= t && pos < dragging { return rowH + 6 }
+        return 0
     }
 
     private func suggestions(_ carHere: Bool) -> some View {
@@ -512,6 +563,7 @@ struct PlanResult: View {
         if let plan = p.plan {
             VStack(alignment: .leading, spacing: 12) {
                 summary(plan)
+                if p.planVias.count > (p.planRound ? 1 : 0) { T("Drag a stop on the way on the map to move it").font(LfType.tiny).foregroundColor(c.muted) }
                 if p.alts.count > 1 { AltChooser(p: p) }
                 if !p.ferryInfo.isEmpty { FerryRows(p: p) }
                 if !plan.ok { cannot(plan) }

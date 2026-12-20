@@ -815,6 +815,22 @@ final class Planner: ObservableObject {
         stays = s
     }
     func setVia(_ i: Int, _ place: Place?) { if vias.indices.contains(i) { vias[i] = place } }
+
+    /// A stop on the way that was dragged to another place on the map (`k` counts `planVias`, not the destination of
+    /// a round trip): the stop moves there, gets the address of that place, and the route is found again.
+    func dragStop(_ k: Int, _ lat: Double, _ lon: Double) {
+        let shown = vias.indices.filter { vias[$0] != nil }
+        if !shown.indices.contains(k) || k >= planVias.count - (planRound ? 1 : 0) { return }
+        let i = shown[k]
+        guard let old = vias[i] else { return }
+        Task { [weak self] in
+            let name = (try? await Geocoder.reverse(lat, lon)) ?? nil
+            guard let self = self, i < self.vias.count, self.vias[i] == old else { return }
+            let label = name ?? String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), lat, lon)
+            self.setVia(i, Place(name: label, detail: "", lat: lat, lon: lon, country: old.country))
+            self.go()
+        }
+    }
     func removeVia(_ i: Int) {
         if !vias.indices.contains(i) { return }
         vias.remove(at: i)

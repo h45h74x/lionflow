@@ -90,7 +90,8 @@ private struct PlanPinData: Equatable {
 
 private final class PlanPin: NSObject, MKAnnotation {
     let data: PlanPinData
-    let coordinate: CLLocationCoordinate2D
+    /** Settable: a stop on the way can be dragged on the map. */
+    @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String? { data.title }
     init(_ d: PlanPinData) {
         data = d
@@ -113,6 +114,8 @@ private struct CarMap: UIViewRepresentable {
     var pins: [PlanPinData] = []
     var fit = UIEdgeInsets(top: 110, left: 40, bottom: 40, right: 40)
     var onSelectPlan: (String?) -> Void = { _ in }
+    /** A stop on the way (its number in the plan's stops on the way) was dragged to this position. */
+    var onDragVia: (Int, Double, Double) -> Void = { _, _, _ in }
     /** The map stopped moving, zoomed in enough: the part on show (south, west, north, east), to load its chargers. */
     var onRegion: (Double, Double, Double, Double) -> Void = { _, _, _, _ in }
     /** Satellite pictures with the roads and names on top, instead of the street map. */
@@ -238,6 +241,7 @@ private struct CarMap: UIViewRepresentable {
                 view?.glyphTintColor = Coordinator.ink
                 view?.displayPriority = .required
                 view?.zPriority = .defaultUnselected
+                view?.isDraggable = pin.data.kind == .via
                 switch pin.data.kind {
                 case .start:
                     view?.markerTintColor = Coordinator.amber
@@ -295,6 +299,14 @@ private struct CarMap: UIViewRepresentable {
             if parent.route == nil, width > 0, r.span.longitudeDelta > 0, r.span.longitudeDelta <= 360 * width / (512 * 1024) {
                 parent.onRegion(r.center.latitude - r.span.latitudeDelta / 2, r.center.longitude - r.span.longitudeDelta / 2,
                                 r.center.latitude + r.span.latitudeDelta / 2, r.center.longitude + r.span.longitudeDelta / 2)
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView, didChange newState: MKAnnotationView.DragState, fromOldState oldState: MKAnnotationView.DragState) {
+            guard let pin = view.annotation as? PlanPin, pin.data.kind == .via else { return }
+            if newState == .ending || newState == .canceling {
+                view.dragState = .none
+                if newState == .ending { parent.onDragVia(pin.data.number, pin.coordinate.latitude, pin.coordinate.longitude) }
             }
         }
 
@@ -454,7 +466,7 @@ private struct MapScreen: View {
         return ZStack(alignment: .topLeading) {
             CarMap(car: car, carHeading: st?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus,
                    covered: p.open ? (showSheet ? sheetH : 0) : cardHeight + 20,
-                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil },
+                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil }, onDragVia: { p.dragStop($0, $1, $2) },
                    onRegion: { model.loadChargersInView($0, $1, $2, $3) }, satellite: satellite) { selected = $0 }
                 .ignoresSafeArea(edges: .top)
             if !p.open {
