@@ -42,3 +42,17 @@ jobs:
         with:
           name: LionFlow-debug
           path: Android/app/build/outputs/apk/debug/*.apk
+
+  # Every change on `next` that compiles goes straight to Google Play internal testing (only Thomas tests there).
+  # Everyone else gets the week's changes together in the Saturday release.
+  internal:
+    needs: check
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/next' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start an internal-testing build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref next -f play=true -f internal_only=true
