@@ -176,6 +176,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return sb.append("\n").toString()
     }
 
+    /** The car's own fuel figures for the newest trips, word for word: for finding out which units a car sends them in. */
+    private fun fuelFigures(trips: List<JSONObject>, max: Int = 4): String =
+        trips.mapNotNull { t -> t.optJSONArray("energyConsumptions")?.objects()?.firstOrNull { it.optString("type") == "Fuel" }?.let { t to it } }
+            .sortedByDescending { it.first.optString("startedAt") }
+            .take(max)
+            .joinToString(" | ") { (t, f) -> "${t.optString("startedAt", "?").take(16)} ${t.opt("distance")} km consumption=${f.opt("consumption")} avg=${f.opt("avgConsumption")}" }
+
     /** Trip tags (kept on the phone). */
     val tags = no.lionflow.app.model.TripTags({ settings.tripTagsJson }, { settings.tripTagsJson = it })
 
@@ -1481,6 +1488,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val raw = if (settings.value.keepTrips) no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, res.trips) else res.trips
                 if (raw.size > res.trips.size) remote.addLog("trips: ${raw.size - res.trips.size} more from the history saved on this phone")
                 val parsed = api.parseTrips(vehicle, raw)
+                val fuel = fuelFigures(raw)
+                if (fuel.isNotEmpty()) remote.addLog("trips: fuel figures from the car, newest first: $fuel")
                 val battery = _ui.value.status?.takeIf { it.energyType != "Fuel" }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
                 val scale = no.lionflow.app.model.ChargePower.tripEnergyScale(_ui.value.status)
                 if (scale != 1.0) remote.addLog("trips: the car's energy figures scaled by ${String.format(Locale.US, "%.2f", scale)} to the battery size in Settings")

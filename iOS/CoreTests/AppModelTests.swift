@@ -335,6 +335,17 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel.oneCell("a,b\r\nc\"d"), "a b  c d")
     }
 
+    @MainActor func testFuelFiguresListTheNewestTripsWordForWord() throws {
+        let trips = [
+            try JSONObject(#"{"id":"a","startedAt":"2026-12-17T14:33:00Z","distance":27,"energyConsumptions":[{"type":"Fuel","consumption":6.4}]}"#),
+            try JSONObject(#"{"id":"b","startedAt":"2026-12-19T13:34:00Z","distance":26.5,"energyConsumptions":[{"type":"Fuel","consumption":4.3,"avgConsumption":165}]}"#),
+            try JSONObject(#"{"id":"c","startedAt":"2026-12-20T09:00:00Z","distance":12,"energyConsumptions":[{"type":"Electric","consumption":2150}]}"#),
+        ]
+        XCTAssertEqual(AppModel.fuelFigures(trips),
+                       "2026-12-19T13:34 26.5 km consumption=4.3 avg=165 | 2026-12-17T14:33 27 km consumption=6.4 avg=null")
+        XCTAssertEqual(AppModel.fuelFigures([trips[2]]), "")
+    }
+
     @MainActor func testSettingsReachTheScreensAndStay() async {
         let s = makeServices()
         let m = makeModel(s)

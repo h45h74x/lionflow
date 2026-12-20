@@ -295,6 +295,17 @@ final class AppModel: ObservableObject {
         return sb + "\n"
     }
 
+    /** The car's own fuel figures for the newest trips, word for word: for finding out which units a car sends them in. */
+    static func fuelFigures(_ trips: [JSONObject], max: Int = 4) -> String {
+        func fuelOf(_ t: JSONObject) -> JSONObject? { t.optJSONArray("energyConsumptions")?.objects().first { $0.optString("type") == "Fuel" } }
+        func any(_ o: JSONObject, _ k: String) -> String { o.opt(k)?.javaString ?? "null" }
+        let newest = trips.filter { fuelOf($0) != nil }.sorted { ($0.str("startedAt") ?? "") > ($1.str("startedAt") ?? "") }.prefix(max)
+        return newest.compactMap { t -> String? in
+            guard let f = fuelOf(t) else { return nil }
+            return "\(String((t.str("startedAt") ?? "?").prefix(16))) \(any(t, "distance")) km consumption=\(any(f, "consumption")) avg=\(any(f, "avgConsumption"))"
+        }.joined(separator: " | ")
+    }
+
     // MARK: Trip tags
 
     func tagTrip(_ t: Trip, _ tagId: String?) {
@@ -1752,6 +1763,8 @@ final class AppModel: ObservableObject {
                 let raw = self.prefs.keepTrips ? TripHistory.merge(self.services.filesDir, v.vin, res.trips) : res.trips
                 if raw.count > res.trips.count { self.remote.addLog("trips: \(raw.count - res.trips.count) more from the history saved on this phone") }
                 let parsed = self.api.parseTrips(vehicle, raw)
+                let fuel = AppModel.fuelFigures(raw)
+                if !fuel.isEmpty { self.remote.addLog("trips: fuel figures from the car, newest first: " + fuel) }
                 let battery = self.ui.status.flatMap { $0.energyType == "Fuel" ? nil : ChargePower.usableKwh($0) }
                 let scale = ChargePower.tripEnergyScale(self.ui.status)
                 if scale != 1.0 { self.remote.addLog("trips: the car's energy figures scaled by \(String(format: "%.2f", scale)) to the battery size in Settings") }
