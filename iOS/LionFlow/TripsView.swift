@@ -578,13 +578,13 @@ struct FuelPriceEditor: View {
                 T("Fuel price").font(LfType.stat).foregroundColor(c.text).padding(.bottom, 4)
                 T("What a litre costs you. It is used for the fuel cost of trips, months and fill-ups. The currency is chosen in Settings, under Units.")
                     .font(LfType.small).foregroundColor(c.muted)
-                LfField(label: "\(currency)/l", text: $price, keyboard: .decimalPad)
+                LfField(label: "Price per litre (\(currency)/l)", text: $price, keyboard: .decimalPad)
                     .onChange(of: price) { v in
                         let clean = String(v.replacingOccurrences(of: ",", with: ".").filter { $0.isNumber || $0 == "." }.prefix(7))
                         if clean != v { price = clean }
                     }
                 T("Tank size in litres. Leave it empty and LionFlow works it out from the fuel gauge.").font(LfType.small).foregroundColor(c.muted)
-                LfField(label: "l", text: $tank, keyboard: .numberPad)
+                LfField(label: "Tank size (l)", text: $tank, keyboard: .numberPad)
                     .onChange(of: tank) { v in
                         let clean = String(v.filter { $0.isNumber }.prefix(3))
                         if clean != v { tank = clean }

@@ -213,7 +213,8 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                             onDismissRequest = { pickLanguage = false }, containerColor = c.card,
                             title = { Text("Language", color = c.text) },
                             text = {
-                                Column {
+                                // Scrolls: on a phone the list is taller than the dialog, and the last languages were cut off.
+                                Column(Modifier.verticalScroll(rememberScrollState())) {
                                     no.lionflow.app.ui.l10n.L10n.OPTIONS.forEach { (code, name) ->
                                         Row(Modifier.fillMaxWidth().clickable {
                                             set { it.copy(language = code) }
