@@ -208,6 +208,9 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { guard.parked.collect { invalidate() } }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { no.lionflow.app.route.RouteService.recording.collect { invalidate() } }
+        }
     }
 
     override fun build(): Template {
@@ -232,6 +235,7 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
                 "plan" -> a.setIcon(carContext.icon(R.drawable.ic_car_search)).setOnClickListener { screenManager.push(TripSearchScreen(carContext, ui)) }
                 "chargers" -> a.setIcon(carContext.icon(R.drawable.ic_car_charger)).setOnClickListener { screenManager.push(ChargersScreen(carContext, ui)) }
                 "trips" -> a.setIcon(carContext.icon(R.drawable.ic_car_history)).setOnClickListener { screenManager.push(TripsScreen(carContext)) }
+                "record" -> a.setIcon(recordBadge(no.lionflow.app.route.RouteService.recording.value)).setOnClickListener { toggleRecording(carContext) }
                 else -> a.setIcon(carContext.icon(R.drawable.ic_car_refresh)).setOnClickListener { refreshAll() }
             }
             strip.addAction(a.build())

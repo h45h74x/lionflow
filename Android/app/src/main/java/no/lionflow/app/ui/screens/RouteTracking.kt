@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -122,6 +123,18 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
             Column(Modifier.fillMaxWidth().clickable { if (bt) pick = true else askAll() }.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text("Car's Bluetooth", style = Type.label, color = c.text)
                 Text(s.routeBtName.ifEmpty { "Tap to choose your car" }, style = Type.small, color = if (s.routeBtName.isEmpty()) c.accentInk else c.muted)
+            }
+            // By hand: for a drive the Bluetooth connection didn't start (Android Auto came up before LionFlow, say).
+            val rec by RouteService.recording.collectAsState()
+            Divider()
+            Row(Modifier.fillMaxWidth().clickable { if (!RouteService.toggle(ctx)) askAll() }.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (rec) androidx.compose.ui.graphics.Color(0xFFE53935) else c.line2))
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(if (rec) "Stop recording" else "Record this drive now", style = Type.label, color = c.text)
+                    Text(if (rec) "Recording a route now" else "If recording didn't start by itself. Also from the record button in Android Auto (Settings → Android Auto → buttons at the top right).",
+                        style = Type.small, color = c.muted)
+                }
             }
             val missing = listOfNotNull(
                 "location".takeIf { !loc },

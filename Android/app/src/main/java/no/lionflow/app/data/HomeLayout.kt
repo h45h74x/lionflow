@@ -58,7 +58,7 @@ object HomeLayout {
 
     /**
      * The buttons at the top right of LionFlow's start screen in the car. [needs] "norway": NRK TV is only offered
-     * in Norway. Android Auto has room for [CAR_BUTTONS_MAX]: the first ones that are on are shown.
+     * in Norway; "routes": the record button only while route recording is on (Settings → Route tracking). Android Auto has room for [CAR_BUTTONS_MAX]: the first ones that are on are shown.
      */
     val CAR_BUTTONS = listOf(
         Item("theme", "Light or dark look", "The sun or the moon"),
@@ -70,6 +70,7 @@ object HomeLayout {
         Item("chargers", "Chargers and fuel stations"),
         Item("trips", "Previous trips"),
         Item("info", "Car Info"),
+        Item("record", "Record route", "Starts or stops recording this drive's route; red while it records", needs = "routes"),
     )
     const val CAR_BUTTONS_HIDDEN = "plan,chargers,trips,info"
     const val CAR_BUTTONS_MAX = 4

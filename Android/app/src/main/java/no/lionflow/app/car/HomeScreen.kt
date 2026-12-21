@@ -76,6 +76,33 @@ internal fun garageBadge(number: Int): CarIcon {
 }
 
 /**
+ * The record button: a ring, with a red dot inside while a route is being recorded (so it also shows that it records).
+ */
+internal fun recordBadge(on: Boolean): CarIcon {
+    val n = 96
+    val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = if (on) 0xFFE53935.toInt() else 0xFFFFFFFF.toInt(); p.style = Paint.Style.STROKE; p.strokeWidth = n * 0.07f
+    c.drawCircle(n / 2f, n / 2f, n / 2f - p.strokeWidth, p)
+    p.style = Paint.Style.FILL
+    c.drawCircle(n / 2f, n / 2f, if (on) n * 0.26f else n * 0.14f, p)
+    return CarIcon.Builder(IconCompat.createWithBitmap(b)).build()
+}
+
+/** Starts or stops recording this drive's route by hand, and says so on the car's screen. */
+internal fun toggleRecording(ctx: CarContext) {
+    val was = no.lionflow.app.route.RouteService.recording.value
+    val ok = no.lionflow.app.route.RouteService.toggle(ctx)
+    val text = when {
+        !ok -> "Route recording needs location access: allow it for LionFlow on the phone"
+        was -> "Route recording stopped"
+        else -> "Recording route"
+    }
+    CarToast.makeText(ctx, tr(text), CarToast.LENGTH_LONG).show()
+}
+
+/**
  * The start screen in the car: the car's name, a battery gauge with what the car is doing, and big tiles for the
  * rest. Dark or light (the sun / moon button switches; without a choice it follows the car).
  */
@@ -88,6 +115,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                 launch { combine(GarageDoor.config, GarageDoor.second.config) { _, _ -> Unit }.collect { invalidate() } }
                 launch { while (true) { delay(10_000L); CarHub.refresh(carContext, force = true); CarHub.askCar(carContext) } }   // fresh numbers while it shows
                 launch { CarHub.live.collect { redraw() } }   // battery and range straight from the car
+                launch { no.lionflow.app.route.RouteService.recording.collect { invalidate() } }   // the record button's dot
                 // The speed is read again every 5 seconds (that also keeps "reported … ago" right).
                 // The speed dial follows live, as on the trip screen.
                 launch { while (true) { ui.guard.update(); redraw(); delay(1_000L) } }
@@ -140,6 +168,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                 "chargers" -> Btn(if (fuelOnly) R.drawable.ic_car_fuel else R.drawable.ic_car_charger) { tapped("chargers") }
                 "trips" -> Btn(R.drawable.ic_car_history) { tapped("trips") }
                 "info" -> Btn(R.drawable.ic_car_gauge) { tapped("info") }
+                "record" -> Btn(custom = recordBadge(no.lionflow.app.route.RouteService.recording.value)) { toggleRecording(carContext) }
                 else -> Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true); CarHub.loadTrips(carContext, force = true) }
             })
         }
@@ -271,10 +300,14 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     }
 }
 
-/** Whether a top right button can be there for this car: the garage door once set up, NRK TV in Norway, planning for cars with a battery. */
+/**
+ * Whether a top right button can be there for this car: the garage door once set up, NRK TV in Norway, planning for
+ * cars with a battery, recording while route recording is on.
+ */
 internal fun carButtonFits(ctx: CarContext, item: HomeLayout.Item): Boolean = when (item.needs) {
     "garage" -> GarageDoor.anyConfigured
     "norway" -> Where.inNorway(ctx)
     "battery" -> CarHub.status.value?.energyType != "Fuel"
+    "routes" -> CarHub.app(ctx).settings.value.routeTracking
     else -> true
 }

@@ -63,11 +63,14 @@ class RouteService : Service(), LocationListener {
     private var lastMoveAt = 0L
     /** Checks in a row that found the car not connected. */
     private var notConnected = 0
+    /** Started by hand (the button in Android Auto or on the phone): runs until stopped by hand or the phone stays still. */
+    private var manual = false
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private val watchdog = object : Runnable {
         override fun run() {
             if (file == null) return
-            notConnected = if (carConnected(this@RouteService) == false) notConnected + 1 else 0
+            // Started by hand, the Bluetooth check doesn't apply: it may be started without the car's Bluetooth chosen.
+            notConnected = if (!manual && carConnected(this@RouteService) == false) notConnected + 1 else 0
             val idle = SystemClock.elapsedRealtime() - lastMoveAt > IDLE_MS
             // Two checks in a row, so a short Bluetooth hiccup during a drive doesn't split the route.
             if (notConnected >= 2 || idle) {
@@ -96,7 +99,9 @@ class RouteService : Service(), LocationListener {
         if (!hasLocation(this)) { stopSelf(); return START_NOT_STICKY }
         startMillis = System.currentTimeMillis()
         file = File(Routes.dir(this), "rec-$startMillis.part").also { it.writeText("") }
+        manual = intent.getBooleanExtra(EXTRA_MANUAL, false)
         lastMoveAt = SystemClock.elapsedRealtime(); notConnected = 0
+        recording.value = true
         listen()
         handler.postDelayed(watchdog, CHECK_MS)
         // Never started again by Android on its own: a new route only starts with a new connection to the car.
@@ -132,6 +137,7 @@ class RouteService : Service(), LocationListener {
         last?.let { PhonePark.save(this, it.latitude, it.longitude, it.time) }
         val f = file ?: return
         file = null
+        recording.value = false
         val pts = Routes.points(f)
         val km = Routes.distanceKm(pts)
         if (pts.size >= 3 && km >= 0.3) {
@@ -165,6 +171,10 @@ class RouteService : Service(), LocationListener {
         const val CHANNEL = "route_recording"
         const val ID = 41
         const val ACTION_STOP = "no.lionflow.app.ROUTE_STOP"
+        private const val EXTRA_MANUAL = "manual"
+
+        /** True while a route is being recorded (the record button in Android Auto and on the phone show it). */
+        val recording = kotlinx.coroutines.flow.MutableStateFlow(false)
         private const val CHECK_MS = 60_000L
         private const val IDLE_MS = 15 * 60_000L
 
@@ -193,10 +203,10 @@ class RouteService : Service(), LocationListener {
         fun hasBluetooth(ctx: Context) = Build.VERSION.SDK_INT < 31 ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-        fun start(ctx: Context) {
+        fun start(ctx: Context, manual: Boolean = false) {
             if (!hasLocation(ctx)) return
             try {
-                ContextCompat.startForegroundService(ctx, Intent(ctx, RouteService::class.java))
+                ContextCompat.startForegroundService(ctx, Intent(ctx, RouteService::class.java).putExtra(EXTRA_MANUAL, manual))
             } catch (e: Exception) {
                 // Android may refuse to start from the background; let the user start it with one tap.
                 askToStart(ctx)
@@ -207,6 +217,17 @@ class RouteService : Service(), LocationListener {
             try { ctx.startService(Intent(ctx, RouteService::class.java).setAction(ACTION_STOP)) } catch (_: Exception) {
                 ctx.stopService(Intent(ctx, RouteService::class.java))
             }
+        }
+
+        /**
+         * The record button (Android Auto and the phone): starts recording this drive's route by hand, or stops the
+         * recording that is running. False when location isn't allowed, so nothing could start.
+         */
+        fun toggle(ctx: Context): Boolean {
+            if (recording.value) { stop(ctx); return true }
+            if (!hasLocation(ctx)) return false
+            start(ctx, manual = true)
+            return true
         }
 
         private fun askToStart(ctx: Context) {

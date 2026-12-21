@@ -462,6 +462,7 @@ fun CarButtonsEditor(vm: AppViewModel, ui: UiState, s: AppSettings, onClose: () 
         "garage" -> no.lionflow.app.door.GarageDoor.anyConfigured
         "norway" -> no.lionflow.app.car.Where.inNorway(ctx)
         "battery" -> Caps.battery(ui.status)
+        "routes" -> s.routeTracking
         else -> true
     }
     val hidden = HomeLayout.hidden(s.carButtonHidden)
