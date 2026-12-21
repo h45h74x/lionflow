@@ -423,6 +423,20 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
                 tile(Modifier.weight(1f), "Fuel cost", fuelCost)
                 Spacer(Modifier.weight(1f))
             }
+            // The battery at the start and the end, and what the energy used costs at the home price (Charging log →
+            // places), when both are known.
+            val battery = trip?.takeIf { !mildHybrid }?.let { t ->
+                val a = t.batteryStartPct ?: return@let null
+                val b = t.batteryEndPct ?: return@let null
+                "${Math.round(a)} → ${Math.round(b)} %"
+            }
+            val homePrice = no.lionflow.app.model.ChargeLog.places.value.home?.price?.takeIf { it > 0 }
+            val energyCost = trip?.kwh?.takeIf { !mildHybrid && it > 0 }?.let { k -> homePrice?.let { "≈ " + fuelMoney(k * it, no.lionflow.app.model.ChargeLog.places.value.currency) } }
+            if (battery != null || energyCost != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (battery != null) tile(Modifier.weight(1f), "Battery", battery)
+                if (energyCost != null) tile(Modifier.weight(1f), "Cost at home price", energyCost)
+                if (battery == null || energyCost == null) Spacer(Modifier.weight(1f))
+            }
 
             // Every trip can be corrected or deleted: the server sometimes sends wrong times or two drives as one.
             if (trip != null) Row(verticalAlignment = Alignment.CenterVertically) {

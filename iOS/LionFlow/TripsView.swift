@@ -292,6 +292,12 @@ private struct TripDetail: View {
         let fuel = trip.liters.map { one($0) + " l" }
         var fuelCost: String? = nil
         if s.fuelPrice > 0, let l = trip.liters { fuelCost = "≈ " + fuelMoney(l * s.fuelPrice, ChargeLog.places.currency) }
+        var battery: String? = nil
+        if !mildHybrid, let a = trip.batteryStartPct, let b = trip.batteryEndPct { battery = "\(a.roundToLong) → \(b.roundToLong) %" }
+        var energyCost: String? = nil
+        if !mildHybrid, let k = trip.kwh, k > 0, let price = ChargeLog.places.home?.price, price > 0 {
+            energyCost = "≈ " + fuelMoney(k * price, ChargeLog.places.currency)
+        }
         var clock = ""
         if let st = start { clock = TimeFmt.format(st, "HH:mm") + (end.map { "–" + TimeFmt.format($0, "HH:mm") } ?? "") }
         return ScrollView {
@@ -338,6 +344,15 @@ private struct TripDetail: View {
                     HStack(spacing: 10) {
                         InfoTile(label: "Fuel cost", value: cost)
                         Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                    }
+                }
+                // The battery at the start and the end, and what the energy used costs at the home price (Charging log →
+                // places), when both are known.
+                if battery != nil || energyCost != nil {
+                    HStack(spacing: 10) {
+                        if let b = battery { InfoTile(label: "Battery", value: b) }
+                        if let e = energyCost { InfoTile(label: "Cost at home price", value: e) }
+                        if battery == nil || energyCost == nil { Color.clear.frame(maxWidth: .infinity).frame(height: 1) }
                     }
                 }
                 // Every trip can be corrected or deleted: the server sometimes sends wrong times or two drives as one.
