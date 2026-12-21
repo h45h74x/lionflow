@@ -20,6 +20,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** One report during a charging session: when, the battery level, and the charging power the car reported (if any). */
+data class ChargePoint(val t: Long, val pct: Double, val kw: Double?)
+
 /** A place where you charge: Home or one of up to 5 known chargers. Price per kWh (0 = free). */
 data class ChargePlace(
     val id: String,          // "home" or "k1".."k5"
@@ -87,6 +90,8 @@ data class ChargeSession(
     val placeId: String? = null,
     /** The price per kWh, set by hand (a total cost is kept as total ÷ kWh). Null: the place's price. */
     val price: Double? = null,
+    /** The car's reports during the session, oldest first: the charging curve. Empty for sessions from before it was kept. */
+    val points: List<ChargePoint> = emptyList(),
 ) {
     val hours: Double get() = (end - start) / 3_600_000.0
     val avgKw: Double? get() = if (hours > 0.05) kwh / hours else null
@@ -97,6 +102,7 @@ data class ChargeSession(
         .put("lat", lat ?: JSONObject.NULL).put("lon", lon ?: JSONObject.NULL)
         .put("address", address ?: JSONObject.NULL).put("source", source ?: JSONObject.NULL).put("measured", measured)
         .apply { placeId?.let { put("place", it) }; price?.let { put("price", it) } }
+        .apply { if (points.isNotEmpty()) put("pts", ChargeLog.pointsToJson(points, start)) }
 
     companion object {
         fun fromJson(j: JSONObject) = ChargeSession(
@@ -108,6 +114,7 @@ data class ChargeSession(
             j.optBoolean("measured", false),
             placeId = j.optString("place").ifEmpty { null },
             price = if (j.has("price") && !j.isNull("price")) j.optDouble("price").takeIf { !it.isNaN() } else null,
+            points = ChargeLog.pointsFromJson(j.optJSONArray("pts"), j.getLong("start")),
         )
 
         /**
@@ -241,6 +248,7 @@ object ChargeLog {
                 if (st.chargingMode == "Quick") a.put("mode", "Quick")
                 a.put("usable", ChargePower.usableKwh(st)) // corrected battery size applies to a session already running
             }
+            if (t > a.optLong("lastT", 0L) || !a.has("pts")) addPoint(a, t, pct, kw)
             if (t >= a.optLong("lastT", 0L)) a.put("lastT", t).put("lastPct", pct).put("lastKwh", st.residualKwh ?: JSONObject.NULL)
             p.edit().putString(k("active"), a.toString()).remove(k("plugged")).apply()
             _active.value = activeToSession(a)
@@ -295,11 +303,62 @@ object ChargeLog {
         return m
     }
 
+    /** Most points kept for a running session; a finished one keeps at most [KEEP_POINTS] (the log holds up to 500). */
+    private const val MAX_POINTS = 240
+    private const val KEEP_POINTS = 48
+
+    /** Adds a report to the running session's curve ("pts": [time, %, kW or null]). */
+    private fun addPoint(a: JSONObject, t: Long, pct: Double, kw: Double?) {
+        val pts = a.optJSONArray("pts") ?: JSONArray().also { a.put("pts", it) }
+        pts.put(JSONArray().put(t).put(pct).put(kw ?: JSONObject.NULL))
+        // A very long session: keep every second point (the first and the newest stay).
+        if (pts.length() > MAX_POINTS) {
+            val thin = JSONArray()
+            for (i in 0 until pts.length()) if (i % 2 == 0 || i == pts.length() - 1) thin.put(pts.get(i))
+            a.put("pts", thin)
+        }
+    }
+
+    private fun activePoints(a: JSONObject): List<ChargePoint> {
+        val pts = a.optJSONArray("pts") ?: return emptyList()
+        return (0 until pts.length()).mapNotNull { i ->
+            val e = pts.optJSONArray(i) ?: return@mapNotNull null
+            ChargePoint(e.optLong(0), e.optDouble(1), if (e.isNull(2)) null else e.optDouble(2).takeIf { !it.isNaN() })
+        }
+    }
+
+    /** At most [max] points, spread evenly over the session; the first and the last always stay. */
+    fun thinPoints(points: List<ChargePoint>, max: Int = KEEP_POINTS): List<ChargePoint> {
+        if (points.size <= max || max < 2) return points
+        val step = (points.size - 1).toDouble() / (max - 1)
+        return (0 until max).map { points[Math.round(it * step).toInt().coerceIn(0, points.size - 1)] }.distinct()
+    }
+
+    /** A session's curve as kept with it: [minutes after the start, %, kW or null]. */
+    fun pointsToJson(points: List<ChargePoint>, start: Long): JSONArray {
+        val out = JSONArray()
+        points.forEach { pt ->
+            out.put(JSONArray().put(((pt.t - start) / 60_000.0).let { Math.round(it * 10) / 10.0 })
+                .put(Math.round(pt.pct * 10) / 10.0).put(pt.kw?.let { Math.round(it * 10) / 10.0 } ?: JSONObject.NULL))
+        }
+        return out
+    }
+
+    fun pointsFromJson(arr: JSONArray?, start: Long): List<ChargePoint> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val e = arr.optJSONArray(i) ?: return@mapNotNull null
+            val min = e.optDouble(0); val pct = e.optDouble(1)
+            if (min.isNaN() || pct.isNaN()) return@mapNotNull null
+            ChargePoint(start + Math.round(min * 60_000), pct, if (e.isNull(2)) null else e.optDouble(2).takeIf { !it.isNaN() })
+        }
+    }
+
     private fun finish(a: JSONObject, endPct: Double?, endT: Long?, endKwh: Double? = null) {
         val p = prefs ?: return
         p.edit().remove(k("active")).apply()
         _active.value = null
-        val s = activeToSession(a, endPct, endT, endKwh)
+        val s = activeToSession(a, endPct, endT, endKwh).let { it.copy(points = thinPoints(it.points)) }
         if (s.kwh < 0.3 || s.end - s.start < 2 * 60_000L && s.endPct - s.startPct < 1) return
         val list = (listOf(s) + loadSessions()).take(500)
         save(list)
@@ -324,6 +383,10 @@ object ChargeLog {
             mode = if (a.isNull("mode")) null else a.optString("mode"),
             lat = lat, lon = lon, address = null, source = near,
             measured = startKwh != null && lastKwh != null && lastKwh > startKwh,
+            points = activePoints(a).let { pts ->
+                // Finished at a higher level than last seen: that report ends the curve.
+                if (endPct != null && endT != null && pts.isNotEmpty() && endT > pts.last().t) pts + ChargePoint(endT, endPct, null) else pts
+            },
         )
     }
 

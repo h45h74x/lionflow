@@ -272,6 +272,13 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(s.source, "Fast Corner")
         XCTAssertEqual(s.mode, "Slow")
         XCTAssertEqual(ChargeLog.match(s).label, "Fast Corner")
+        // The charging curve: every report, and the level it ended at.
+        XCTAssertEqual(s.points.map { $0.pct }, [30, 34, 38, 80])
+        XCTAssertEqual(s.points.first?.t, s.start)
+        XCTAssertEqual(s.points.last?.t, s.end)
+        XCTAssertEqual(s.points.filter { $0.kw != nil }.count, 1)
+        XCTAssertEqual(ChargeSession.fromJson(s.toJson())?.points.map { $0.pct }, s.points.map { $0.pct })
+        XCTAssertEqual(ChargeSession.fromJson(s.toJson())?.points.map { $0.t }, s.points.map { $0.t })
 
         ChargeLog.savePlaces(PlacesConfig(home: ChargePlace(id: "home", name: "Home", address: "", lat: 63.4305, lon: 10.3951, price: 1.5)))
         XCTAssertEqual(ChargeLog.match(s), PlaceMatch(kind: "home", label: "Home", price: 1.5))

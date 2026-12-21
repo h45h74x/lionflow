@@ -588,6 +588,87 @@ private struct SheetHeader: View {
     }
 }
 
+/// The charging curve, from the car's reports during the session: the charging power by battery level, or the battery
+/// level over time. Only for sessions logged since the curve is kept, with at least two reports.
+private struct ChargeCurve: View {
+    @Environment(\.lf) private var c
+    let sess: ChargeSession
+    @State private var byLevel = false
+
+    var body: some View {
+        let pts = sess.points.sorted { $0.t < $1.t }
+        let power = pts.filter { $0.kw != nil }
+        let usePower = !byLevel && power.count >= 2
+        // x: battery level (power view) or minutes since the start (level view); y: kW or %.
+        let xy: [(Double, Double)] = usePower ? power.map { ($0.pct, $0.kw ?? 0) } : pts.map { (Double($0.t - sess.start) / 60_000.0, $0.pct) }
+        if pts.count >= 2, let first = xy.first {
+            let xMin = xy.map { $0.0 }.min() ?? first.0
+            let xTop = xy.map { $0.0 }.max() ?? first.0
+            let xMax = xTop - xMin < 1e-6 ? xMin + 1 : xTop
+            let yLow = xy.map { $0.1 }.min() ?? first.1
+            let yHigh = xy.map { $0.1 }.max() ?? first.1
+            let yMin = usePower ? 0 : max(yLow - 2, 0)
+            let yTop = usePower ? max(yHigh * 1.1, 1) : min(yHigh + 2, 100)
+            let yMax = yTop - yMin < 1e-6 ? yMin + 1 : yTop
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    T("Charging curve").font(LfType.label).foregroundColor(c.text)
+                    Spacer()
+                    if power.count >= 2 {
+                        HStack(spacing: 6) {
+                            ForEach([false, true], id: \.self) { level in
+                                let on = byLevel == level
+                                T(level ? "Battery" : "Charging power").font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(on ? c.blueInk : c.muted)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Capsule().fill(on ? c.raisedBlue : c.raised))
+                                    .tap { byLevel = level }
+                            }
+                        }
+                    }
+                }
+                Plain(usePower ? "\(f1(yMax)) kW" : "\(pct(yMax)) %").font(LfType.tiny).foregroundColor(c.muted)
+                GeometryReader { geo in
+                    let w = geo.size.width, h = geo.size.height
+                    let px = { (x: Double) -> CGFloat in CGFloat((x - xMin) / (xMax - xMin)) * w }
+                    let py = { (y: Double) -> CGFloat in h - CGFloat((y - yMin) / (yMax - yMin)) * h }
+                    ZStack {
+                        Path { p in
+                            for i in 0...3 {
+                                let y = h * CGFloat(i) / 3
+                                p.move(to: CGPoint(x: 0, y: y))
+                                p.addLine(to: CGPoint(x: w, y: y))
+                            }
+                        }
+                        .stroke(c.line, lineWidth: 1)
+                        Path { p in
+                            for (i, v) in xy.enumerated() {
+                                let pt = CGPoint(x: px(v.0), y: py(v.1))
+                                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                            }
+                        }
+                        .stroke(c.accentInk, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        Path { p in
+                            for v in xy { p.addEllipse(in: CGRect(x: px(v.0) - 3, y: py(v.1) - 3, width: 6, height: 6)) }
+                        }
+                        .fill(c.accentInk)
+                    }
+                }
+                .frame(height: 140)
+                HStack {
+                    Plain(usePower ? "\(pct(xMin)) %" : "0 min").font(LfType.tiny).foregroundColor(c.muted)
+                    Spacer()
+                    Plain(usePower ? "\(pct(xTop)) %" : durText(xTop / 60)).font(LfType.tiny).foregroundColor(c.muted)
+                }
+                T("From the car's reports during the charge").font(LfType.tiny).foregroundColor(c.muted)
+            }
+            .padding(18)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(c.card))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        }
+    }
+}
+
 /** One charging session in full. */
 private struct SessionSheet: View {
     @EnvironmentObject private var model: AppModel
@@ -661,6 +742,7 @@ private struct SessionSheet: View {
                     StatTile(label: "Average", value: sess.avgKw.map { "\(f1($0)) kW" } ?? "—")
                     StatTile(label: "Peak", value: sess.peakKw.map { "\(f1($0)) kW" } ?? "—")
                 }
+                ChargeCurve(sess: sess)
                 // Where: tap to set it by hand (GPS can drift a little, or the car didn't say where it was).
                 HStack(spacing: 12) {
                     LfIcon(LfIcons.pin, c.muted, 20)

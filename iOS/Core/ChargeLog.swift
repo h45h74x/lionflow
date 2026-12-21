@@ -1,5 +1,12 @@
 import Foundation
 
+/** One report during a charging session: when, the battery level, and the charging power the car reported (if any). */
+struct ChargePoint: Equatable {
+    var t: Int64
+    var pct: Double
+    var kw: Double?
+}
+
 /** A place where you charge: Home or one of up to 5 known chargers. Price per kWh (0 = free). */
 struct ChargePlace: Equatable {
     var id: String          // "home" or "k1".."k5"
@@ -75,6 +82,8 @@ struct ChargeSession: Equatable, Identifiable {
     var placeId: String? = nil
     /** The price per kWh, set by hand (a total cost is kept as total ÷ kWh). Nil: the place's price. */
     var price: Double? = nil
+    /** The car's reports during the session, oldest first: the charging curve. Empty for sessions from before it was kept. */
+    var points: [ChargePoint] = []
 
     var hours: Double { Double(end - start) / 3_600_000.0 }
     var avgKw: Double? { hours > 0.05 ? kwh / hours : nil }
@@ -99,6 +108,7 @@ struct ChargeSession: Equatable, Identifiable {
         j.put("measured", measured)
         if let p = placeId { j.put("place", p) }
         if let p = price { j.put("price", p) }
+        if !points.isEmpty { j.put("pts", ChargeLog.pointsToJson(points, start)) }
         return j
     }
 
@@ -112,7 +122,8 @@ struct ChargeSession: Equatable, Identifiable {
             address: j.isNull("address") ? nil : j.optString("address"), source: j.isNull("source") ? nil : j.optString("source"),
             measured: j.optBoolean("measured", false),
             placeId: j.optString("place").isEmpty ? nil : j.optString("place"),
-            price: j.has("price") && !j.isNull("price") ? j.num("price") : nil)
+            price: j.has("price") && !j.isNull("price") ? j.num("price") : nil,
+            points: ChargeLog.pointsFromJson(j.optJSONArray("pts"), j.optLong("start")))
     }
 
     /// Battery health worked out from charging sessions: how many kWh went into the battery per 100 %, compared
@@ -278,6 +289,7 @@ enum ChargeLog {
                 cur.put("usable", ChargePower.usableKwh(st))
             }
             p.set(k("plugged"), nil)
+            if t > cur.optLong("lastT", 0) || !cur.has("pts") { addPoint(cur, t, pct, kw) }
             if t >= cur.optLong("lastT", 0) {
                 cur.put("lastT", t)
                 cur.put("lastPct", pct)
@@ -347,12 +359,76 @@ enum ChargeLog {
 
     private static func orNull(_ d: Double?) -> JSONValue { d.map { JSONValue.double($0) } ?? JSONValue.null }
 
+    /// Most points kept for a running session; a finished one keeps at most `keepPoints` (the log holds up to 500).
+    private static let maxPoints = 240
+    static let keepPoints = 48
+
+    /** Adds a report to the running session's curve ("pts": [time, %, kW or null]). */
+    private static func addPoint(_ a: JSONObject, _ t: Int64, _ pct: Double, _ kw: Double?) {
+        let pts = a.optJSONArray("pts") ?? JSONArray()
+        pts.put(JSONArray().put(t).put(pct).put(orNull(kw)))
+        // A very long session: keep every second point (the first and the newest stay).
+        if pts.length() > maxPoints {
+            let thin = JSONArray()
+            for i in 0..<pts.length() where i % 2 == 0 || i == pts.length() - 1 {
+                if let v = pts.opt(i) { thin.put(v) }
+            }
+            a.put("pts", thin)
+        } else {
+            a.put("pts", pts)
+        }
+    }
+
+    private static func activePoints(_ a: JSONObject) -> [ChargePoint] {
+        guard let pts = a.optJSONArray("pts") else { return [] }
+        return (0..<pts.length()).compactMap { i -> ChargePoint? in
+            guard let e = pts.optJSONArray(i) else { return nil }
+            let kw = e.isNull(2) ? nil : e.optDouble(2)
+            return ChargePoint(t: e.optLong(0), pct: e.optDouble(1), kw: kw.flatMap { $0.isNaN ? nil : $0 })
+        }
+    }
+
+    /// At most `max` points, spread evenly over the session; the first and the last always stay.
+    static func thinPoints(_ points: [ChargePoint], _ max: Int = keepPoints) -> [ChargePoint] {
+        if points.count <= max || max < 2 { return points }
+        let step = Double(points.count - 1) / Double(max - 1)
+        var out: [ChargePoint] = []
+        for i in 0..<max {
+            let p = points[min(Swift.max(Int((Double(i) * step).rounded()), 0), points.count - 1)]
+            if !out.contains(p) { out.append(p) }
+        }
+        return out
+    }
+
+    private static func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+
+    /** A session's curve as kept with it: [minutes after the start, %, kW or null]. */
+    static func pointsToJson(_ points: [ChargePoint], _ start: Int64) -> JSONArray {
+        let out = JSONArray()
+        for pt in points {
+            out.put(JSONArray().put(round1(Double(pt.t - start) / 60_000.0)).put(round1(pt.pct)).put(orNull(pt.kw.map { round1($0) })))
+        }
+        return out
+    }
+
+    static func pointsFromJson(_ arr: JSONArray?, _ start: Int64) -> [ChargePoint] {
+        guard let arr = arr else { return [] }
+        return (0..<arr.length()).compactMap { i -> ChargePoint? in
+            guard let e = arr.optJSONArray(i) else { return nil }
+            let minutes = e.optDouble(0), pct = e.optDouble(1)
+            if minutes.isNaN || pct.isNaN { return nil }
+            let kw = e.isNull(2) ? nil : e.optDouble(2)
+            return ChargePoint(t: start + Int64((minutes * 60_000).rounded()), pct: pct, kw: kw.flatMap { $0.isNaN ? nil : $0 })
+        }
+    }
+
     private static func finish(_ a: JSONObject, _ endPct: Double?, _ endT: Int64?, _ endKwh: Double?) {
         guard let p = prefs else { return }
         p.set(k("active"), nil)
         active = nil
         defer { changed() }
-        guard let s = activeToSession(a, endPct, endT, endKwh) else { return }
+        guard var s = activeToSession(a, endPct, endT, endKwh) else { return }
+        s.points = thinPoints(s.points)
         if s.kwh < 0.3 || (s.end - s.start < 2 * 60_000 && s.endPct - s.startPct < 1) { return }
         save(Array(([s] + loadSessions()).prefix(500)))
         lookupAddress(s.id)
@@ -380,7 +456,13 @@ enum ChargeLog {
             startPct: startPct, endPct: lastPct, kwh: kwh,
             peakKw: a.isNull("peak") ? nil : a.optDouble("peak"),
             mode: a.isNull("mode") ? nil : a.optString("mode"),
-            lat: lat, lon: lon, address: nil, source: near, measured: measured)
+            lat: lat, lon: lon, address: nil, source: near, measured: measured,
+            points: {
+                let pts = activePoints(a)
+                // Finished at a higher level than last seen: that report ends the curve.
+                if let ep = endPct, let et = endT, let last = pts.last, et > last.t { return pts + [ChargePoint(t: et, pct: ep, kw: nil)] }
+                return pts
+            }())
     }
 
     // MARK: Places

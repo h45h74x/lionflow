@@ -241,6 +241,8 @@ private fun SessionDialog(shown: ChargeSession, cfg: PlacesConfig, s: AppSetting
                 StatTile(Modifier.weight(1f), "Peak", sess.peakKw?.let { "${f1(it)} kW" } ?: "—")
             }
 
+            ChargeCurve(sess)
+
             // Where: tap to set it by hand (GPS can drift a little, or the car didn't say where it was)
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(18.dp))
                 .clickable { pickPlace = true }.padding(16.dp),
@@ -640,5 +642,61 @@ private fun CostCard(sessions: List<ChargeSession>, cfg: PlacesConfig) {
                 Text(if (inP.isEmpty()) "—" else money(cost, cfg.currency), style = Type.stat.copy(fontSize = 18.sp), color = c.text)
             }
         }
+    }
+}
+
+/**
+ * The charging curve, from the car's reports during the session: the charging power by battery level, or the battery
+ * level over time. Only for sessions logged since the curve is kept, with at least two reports.
+ */
+@Composable
+private fun ChargeCurve(sess: ChargeSession) {
+    val c = LocalLf.current
+    val pts = sess.points.sortedBy { it.t }
+    val power = pts.filter { it.kw != null }
+    if (pts.size < 2) return
+    var byPower by remember(sess.id) { mutableStateOf(power.size >= 2) }
+    val usePower = byPower && power.size >= 2
+    // x: battery level (power view) or minutes since the start (level view); y: kW or %.
+    val xy: List<Pair<Double, Double>> = if (usePower) power.map { it.pct to (it.kw ?: 0.0) } else pts.map { (it.t - sess.start) / 60_000.0 to it.pct }
+    val xMin = xy.minOf { it.first }; val xMax = xy.maxOf { it.first }.let { if (it - xMin < 1e-6) xMin + 1 else it }
+    val yMin = if (usePower) 0.0 else (xy.minOf { it.second } - 2).coerceAtLeast(0.0)
+    val yMax = xy.maxOf { it.second }.let { m -> if (usePower) (m * 1.1).coerceAtLeast(1.0) else (m + 2).coerceAtMost(100.0) }.let { if (it - yMin < 1e-6) yMin + 1 else it }
+    val lineColor = c.accentInk
+    val gridColor = c.line
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(22.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Charging curve", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+            if (power.size >= 2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(true to "Charging power", false to "Battery").forEach { (v, label) ->
+                    val on = usePower == v
+                    Box(Modifier.clip(CircleShape).background(if (on) c.raisedBlue else c.raised).clickable { byPower = v }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(label, style = Type.tiny.copy(fontWeight = FontWeight.SemiBold), color = if (on) c.blueInk else c.muted)
+                    }
+                }
+            }
+        }
+        Text(if (usePower) "${f1(yMax)} kW" else "${yMax.toInt()} %", style = Type.tiny, color = c.muted)
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+            val w = size.width; val h = size.height
+            fun px(x: Double) = ((x - xMin) / (xMax - xMin) * w).toFloat()
+            fun py(y: Double) = (h - (y - yMin) / (yMax - yMin) * h).toFloat()
+            for (i in 0..3) {
+                val y = h * i / 3f
+                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(w, y), 1f)
+            }
+            val path = androidx.compose.ui.graphics.Path()
+            xy.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(px(x), py(y)) else path.lineTo(px(x), py(y)) }
+            drawPath(path, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx(),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            xy.forEach { (x, y) -> drawCircle(lineColor, 3.dp.toPx(), androidx.compose.ui.geometry.Offset(px(x), py(y))) }
+        }
+        Row {
+            Text(if (usePower) "${xMin.toInt()} %" else "0 min", style = Type.tiny, color = c.muted)
+            Spacer(Modifier.weight(1f))
+            Text(if (usePower) "${xy.maxOf { it.first }.toInt()} %" else dur(xy.maxOf { it.first } / 60.0), style = Type.tiny, color = c.muted)
+        }
+        Text("From the car's reports during the charge", style = Type.tiny, color = c.muted)
     }
 }
