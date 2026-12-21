@@ -49,6 +49,7 @@ data class VehicleStatus(
     val isMildHybrid: Boolean = false,
     // More of what the car reports. Surfacing these came from lionCar, the iPhone port of LionFlow.
     val heading: Double? = null,                    // the way the car points, in degrees (0 = north)
+    val signalQuality: Int? = null,                 // the car's mobile signal with its last position, 0 to 31 (see [Signal])
     val privacyState: String? = null,               // None | Geolocation | Full
     val fogLightsOn: List<String> = emptyList(),    // "Front", "Rear" … for each fog light that is on
     val alarmOn: Boolean? = null,
@@ -183,6 +184,7 @@ data class VehicleStatus(
                 capacityKwh = cap,
                 energyAtMillis = parseIso(electric?.optString("updatedAt")),
                 heading = j.obj("lastPosition", "properties")?.num("heading")?.takeIf { it in 0.0..360.0 },
+                signalQuality = signalQuality(j.obj("lastPosition", "properties")),
                 privacyState = j.optJSONObject("privacy")?.str("state"),
                 fogLightsOn = j.optJSONObject("lightingSystem")?.optJSONArray("fog")?.objects().orEmpty()
                     .filter { it.optString("status") == "On" }
@@ -191,6 +193,9 @@ data class VehicleStatus(
                 fuelTotalRaw = fuel?.obj("extension", "fuel", "consumptions")?.num("total")?.takeIf { it > 0 },
             )
         }
+
+        /** The car's mobile signal from lastPosition › properties: 0 to 31, or null (99 means unknown). */
+        fun signalQuality(props: JSONObject?): Int? = props?.num("signalQuality")?.takeIf { it in 0.0..31.0 }?.toInt()
 
         /** "PT7H30M" -> (7, 30) */
         fun parsePt(s: String?): Pair<Int, Int>? {

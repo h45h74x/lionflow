@@ -265,6 +265,7 @@ final class AndroidParityTests: ParityTestCase {
             sameNumber(at("fuelRangeKm"), st.fuelRangeKm, w["fuelRangeKm"])
             same(at("isMildHybrid"), st.isMildHybrid, w["isMildHybrid"])
             sameNumber(at("heading"), st.heading, w["heading"])
+            same(at("signalQuality"), st.signalQuality.map { String($0) }, w["signalQuality"] as? String)
             same(at("privacyState"), st.privacyState, w["privacyState"] as? String)
             sameList(at("fogLightsOn"), st.fogLightsOn, w["fogLightsOn"])
             same(at("alarmOn"), st.alarmOn.map { String($0) }, w["alarmOn"] as? String)

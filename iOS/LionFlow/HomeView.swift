@@ -707,6 +707,24 @@ private struct QuickActions: View {
     }
 }
 
+/** The car's mobile signal as 5 bars, like on a phone. One bar or none is shown in orange. */
+struct SignalBars: View {
+    @Environment(\.lf) private var c
+    let bars: Int
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(1...5, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(i <= bars ? (bars <= 1 ? c.orangeInk : c.text) : c.track)
+                    .frame(width: 4, height: CGFloat(4 + 3 * i))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: "\(bars) / 5"))
+    }
+}
+
 /** Where the car is parked, which way it points, and the walk to it in Google Maps. */
 private struct ParkedCard: View {
     @EnvironmentObject private var model: AppModel
@@ -723,6 +741,13 @@ private struct ParkedCard: View {
                         T(parkedLabel(model, st)).font(.system(size: 20, weight: .semibold)).foregroundColor(c.text).lineLimit(2)
                         T(facing != nil ? "Facing \(CarData.compassWord(facing!))" : (st.moving ? "Where it last reported" : "Where the car last reported"))
                             .font(LfType.small).foregroundColor(c.muted)
+                        if let bars = Signal.bars(st.signalQuality) {
+                            HStack(spacing: 8) {
+                                SignalBars(bars: bars)
+                                T("Mobile signal: \(Signal.word(bars))").font(LfType.small).foregroundColor(c.muted)
+                            }
+                            .padding(.top, 4)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // A small compass: the arrow points the way the car's nose does, north is up.

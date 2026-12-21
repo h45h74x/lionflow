@@ -1087,6 +1087,7 @@ final class AppModel: ObservableObject {
         st.lat = lat
         st.lon = lon
         if !h.isNaN, h >= 0, h <= 360 { st.heading = h }
+        if let q = Signal.quality(pos.optJSONObject("properties")) { st.signalQuality = q }
         ui.status = st
     }
 

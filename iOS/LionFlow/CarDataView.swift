@@ -124,6 +124,7 @@ private func plainRows(_ st: VehicleStatus, _ s: AppSettings) -> [RowSection] {
     section("Position", [
         ("Latitude, longitude", position),
         ("Facing", st.heading.map { "\(CarData.compass($0)) · \(whole($0))°" }),
+        ("Mobile signal", Signal.bars(st.signalQuality).map { "\(tr(Signal.word($0))) · \($0)/5 (\(st.signalQuality ?? 0))" }),
     ])
 
     var service: [String] = []

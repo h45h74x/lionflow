@@ -47,6 +47,7 @@ struct VehicleStatus: Equatable {
     var fuelRangeKm: Double? = nil
     var isMildHybrid: Bool = false
     var heading: Double? = nil            // the way the car points, in degrees (0 = north)
+    var signalQuality: Int? = nil         // the car's mobile signal with its last position, 0 to 31 (see `Signal`)
     var privacyState: String? = nil       // None | Geolocation | Full
     var fogLightsOn: [String] = []        // "Front", "Rear" … for each fog light that is on
     var alarmOn: Bool? = nil
@@ -203,6 +204,7 @@ struct VehicleStatus: Equatable {
             fuelRangeKm: fuel?.num("autonomy"),
             isMildHybrid: mildHybrid,
             heading: heading,
+            signalQuality: Signal.quality(j.obj("lastPosition", "properties")),
             privacyState: j.optJSONObject("privacy")?.str("state"),
             fogLightsOn: fog,
             alarmOn: j.obj("alarm", "status")?.str("activation").map { $0 == "Active" },

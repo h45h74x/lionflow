@@ -76,7 +76,7 @@ fun main(args: Array<String>) {
                 .put("lat", d(st.lat)).put("lon", d(st.lon)).put("ignition", n(st.ignition)).put("moving", st.moving).put("updatedAtMillis", l(st.updatedAtMillis))
                 .put("kmToService", d(st.kmToService)).put("daysToService", d(st.daysToService)).put("residualKwh", d(st.residualKwh)).put("capacityKwh", d(st.capacityKwh))
                 .put("energyAtMillis", l(st.energyAtMillis)).put("chargeType", n(st.chargeType)).put("energyType", st.energyType).put("fuelPct", d(st.fuelPct))
-                .put("fuelRangeKm", d(st.fuelRangeKm)).put("isMildHybrid", st.isMildHybrid).put("heading", d(st.heading)).put("privacyState", n(st.privacyState))
+                .put("fuelRangeKm", d(st.fuelRangeKm)).put("isMildHybrid", st.isMildHybrid).put("heading", d(st.heading)).put("signalQuality", n(st.signalQuality?.toString())).put("privacyState", n(st.privacyState))
                 .put("fogLightsOn", arr(st.fogLightsOn)).put("alarmOn", n(st.alarmOn?.toString())).put("fuelTotalRaw", d(st.fuelTotalRaw))
                 .put("isCharging", st.isCharging).put("privacyOn", st.privacyOn).put("programsJson", st.programsJson().toString())
                 .put("caps", arr(listOf(Caps.battery(st), Caps.fuel(st), Caps.position(st), Caps.climate(st), Caps.lockState(st)) + listOf(Tab.Home, Tab.Charging, Tab.Map, Tab.Climate, Tab.Service, Tab.Trips, Tab.Settings).map { Caps.tab(it, st) }))
