@@ -590,7 +590,7 @@ private struct SheetHeader: View {
 
 /// The charging curve, from the car's reports during the session: the charging power by battery level, or the battery
 /// level over time. Only for sessions logged since the curve is kept, with at least two reports.
-private struct ChargeCurve: View {
+private struct SessionCurve: View {
     @Environment(\.lf) private var c
     let sess: ChargeSession
     @State private var byLevel = false
@@ -742,7 +742,7 @@ private struct SessionSheet: View {
                     StatTile(label: "Average", value: sess.avgKw.map { "\(f1($0)) kW" } ?? "—")
                     StatTile(label: "Peak", value: sess.peakKw.map { "\(f1($0)) kW" } ?? "—")
                 }
-                ChargeCurve(sess: sess)
+                SessionCurve(sess: sess)
                 // Where: tap to set it by hand (GPS can drift a little, or the car didn't say where it was).
                 HStack(spacing: 12) {
                     LfIcon(LfIcons.pin, c.muted, 20)
