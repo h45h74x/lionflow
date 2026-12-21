@@ -56,12 +56,17 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private val wakeIds = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var wakeDone: CompletableDeferred<Unit>? = null
 
-    /** Last answers from the car, newest first — shown in Settings › Command log for troubleshooting. */
-    val log = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    /**
+     * Last answers from the car and what LionFlow did in the background (charge limit, wake-ups), newest first. Kept
+     * across restarts, so a report sent in the morning still shows what happened during the night.
+     */
+    val log = java.util.concurrent.ConcurrentLinkedDeque<String>(
+        try { secure.get(K_LOG, "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList() } catch (_: Exception) { emptyList() })
     fun addLog(line: String) {
-        val t = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        log.addFirst("$t  $line")
-        while (log.size > 40) log.pollLast()
+        val t = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date())
+        log.addFirst("$t  ${line.replace('\n', ' ')}")
+        while (log.size > LOG_LINES) log.pollLast()
+        try { secure.put(K_LOG, log.joinToString("\n"), "") } catch (_: Exception) { }
     }
     @Volatile private var lastWake = 0L
     // When the car doesn't answer wake-ups (asleep connection, or "busy with another request"), stop
@@ -175,7 +180,10 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     if (code !in IN_PROGRESS) {
                         noteWakeAnswer(code)
                         wakeIds.remove(id)
-                        wakeWaiters.remove(id)?.invoke(if (code == "400" && data.optString("reason").contains("no.matching.service.key")) "not_compatible" else code)
+                        val answer = if (code == "400" && data.optString("reason").contains("no.matching.service.key")) "not_compatible" else code
+                        // Petrol cars (and some subscriptions) don't take the wake-up: stop sending it to this car.
+                        if (answer == "not_compatible") markUnsupported(WAKE)
+                        wakeWaiters.remove(id)?.invoke(answer)
                     }
                     return
                 }
@@ -227,7 +235,9 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
      */
     val unsupported = kotlinx.coroutines.flow.MutableStateFlow(secure.get(K_UNSUPPORTED)?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: emptySet())
 
-    private fun serviceKey(service: String) = "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
+    // The wake-up ("/VehCharge/state") has its own key, so a car that doesn't take it keeps its charging buttons.
+    private fun serviceKey(service: String) =
+        if (service.startsWith(WAKE)) WAKE else "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
 
     private fun markUnsupported(service: String) {
         val vin = api.cachedVehicle()?.vin ?: return
@@ -236,7 +246,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         val next = unsupported.value + entry
         unsupported.value = next
         secure.put(K_UNSUPPORTED, next.joinToString(","))
-        addLog("${serviceKey(service)}: the car or its subscription doesn't take this command; its button is hidden")
+        addLog(if (serviceKey(service) == WAKE) "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
+            else "${serviceKey(service)}: the car or its subscription doesn't take this command; its button is hidden")
     }
 
     /** Whether the car in use takes [service] ("/Horn", "/Lights", "/Doors", "/ThermalPrecond", "/VehCharge"), as far as is known. */
@@ -454,6 +465,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
      */
     suspend fun preWake(minIntervalMs: Long, force: Boolean = false, spare12V: Boolean = !force, onUnsupported: () -> Unit = {}, onAwake: () -> Unit = {}): Boolean {
         if (!isSetUp) return false
+        // The car said it doesn't take the wake-up (petrol cars): don't keep asking. Set up remote control again to retry.
+        if (!supports(WAKE)) return false
         val now = System.currentTimeMillis()
         if (now - lastWake < minIntervalMs) return false
         // [force]: the user asked for it (the refresh button), so the pause after unanswered wake-ups doesn't apply.
@@ -598,5 +611,9 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         const val K_MQTT_REFRESH = "mqtt_refresh"
         const val K_MQTT_REFRESH_EXP = "mqtt_refresh_expires"
         const val K_UNSUPPORTED = "unsupported_commands"
+        const val K_LOG = "command_log"
+        private const val LOG_LINES = 80
+        /** The wake-up command, as kept in [unsupported]. */
+        const val WAKE = "/VehCharge/state"
     }
 }

@@ -81,6 +81,10 @@ final class RemoteControl: @unchecked Sendable {
     static let kOtp = "otp_state"
     static let kPin = "security_code"
     static let kUnsupported = "unsupported_commands"
+    static let kLog = "command_log"
+    static let logLimit = 80
+    /** The wake-up command, as kept with the commands the car doesn't take. */
+    static let wake = "/VehCharge/state"
     static let kMqttAccess = "mqtt_access"
     static let kMqttExp = "mqtt_expires"
     static let kMqttRefresh = "mqtt_refresh"
@@ -124,6 +128,8 @@ final class RemoteControl: @unchecked Sendable {
     init(_ api: StellantisApi, _ secure: SecureStore) {
         self.api = api
         self.secure = secure
+        // Kept across restarts, so a report sent in the morning still shows what happened during the night.
+        logLines = (secure.get(Self.kLog, "") ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -138,12 +144,14 @@ final class RemoteControl: @unchecked Sendable {
     func addLog(_ line: String) {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm:ss"
+        f.dateFormat = "dd.MM HH:mm:ss"
         let t = f.string(from: Date())
-        locked {
-            logLines.insert("\(t)  \(line)", at: 0)
-            if logLines.count > 40 { logLines.removeLast(logLines.count - 40) }
+        let all: [String] = locked {
+            logLines.insert("\(t)  \(line.replacingOccurrences(of: "\n", with: " "))", at: 0)
+            if logLines.count > Self.logLimit { logLines.removeLast(logLines.count - Self.logLimit) }
+            return logLines
         }
+        secure.put(Self.kLog, all.joined(separator: "\n"), "")
     }
 
     var isSetUp: Bool { secure.get(Self.kOtp) != nil }
@@ -157,6 +165,8 @@ final class RemoteControl: @unchecked Sendable {
     }
 
     private func serviceKey(_ service: String) -> String {
+        // The wake-up has its own key, so a car that doesn't take it keeps its charging buttons.
+        if service.hasPrefix(Self.wake) { return Self.wake }
         let trimmed = service.drop(while: { $0 == "/" })
         let first = trimmed.split(whereSeparator: { $0 == "/" || $0 == " " }).first.map(String.init) ?? String(trimmed)
         return "/" + first
@@ -169,7 +179,9 @@ final class RemoteControl: @unchecked Sendable {
         guard !set.contains(entry) else { return }
         set.insert(entry)
         secure.put(Self.kUnsupported, set.sorted().joined(separator: ","))
-        addLog("\(serviceKey(service)): the car or its subscription doesn't take this command; its button is hidden")
+        addLog(serviceKey(service) == Self.wake
+            ? "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
+            : "\(serviceKey(service)): the car or its subscription doesn't take this command; its button is hidden")
         onUnsupported()
     }
 
@@ -289,7 +301,10 @@ final class RemoteControl: @unchecked Sendable {
                     wakeIds.remove(id)
                     return wakeWaiters.removeValue(forKey: id)
                 }
-                cb?(code == "400" && data.optString("reason").contains("no.matching.service.key") ? "not_compatible" : code)
+                let answer = code == "400" && data.optString("reason").contains("no.matching.service.key") ? "not_compatible" : code
+                // Petrol cars (and some subscriptions) don't take the wake-up: stop sending it to this car.
+                if answer == "not_compatible" { markUnsupported(Self.wake) }
+                cb?(answer)
             }
             return
         }
@@ -594,6 +609,8 @@ final class RemoteControl: @unchecked Sendable {
     @discardableResult
     func preWake(minIntervalMs: Int64, force: Bool = false, spare12V: Bool? = nil, onUnsupported: @escaping () -> Void = {}, onAwake: @escaping () -> Void = {}) async -> Bool {
         if !isSetUp { return false }
+        // The car said it doesn't take the wake-up (petrol cars): don't keep asking. Set up remote control again to retry.
+        if !supports(Self.wake) { return false }
         let now = nowMillis()
         let low = (spare12V ?? !force) ? low12V() : nil
         var logLow = false
