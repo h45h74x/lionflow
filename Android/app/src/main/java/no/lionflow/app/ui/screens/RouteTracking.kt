@@ -148,11 +148,11 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
     disclose?.let { then ->
         AlertDialog(
             onDismissRequest = { disclose = null }, containerColor = c.card,
-            title = { Text("Location in the background", color = c.text) },
+            title = { Text("How LionFlow uses your location", color = c.text) },
             text = {
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
                     Text("LionFlow collects location data to record your driving routes, even when the app is closed or not in use, while your phone is connected to your car over Bluetooth.", style = Type.small, color = c.text)
-                    Text("The routes are stored only on this phone. They are not sent to LionFlow or anyone else, and you can delete them at any time.", style = Type.small, color = c.muted)
+                    Text("This location data is used only to show each drive as a route on a map, with its distance, under History. It is stored only on this phone, is never sent to LionFlow or anyone else, is not used for ads, and you can delete it at any time.", style = Type.small, color = c.text)
                     Text("On the next screens, allow location and choose \"Allow all the time\".", style = Type.small, color = c.muted)
                 }
             },
