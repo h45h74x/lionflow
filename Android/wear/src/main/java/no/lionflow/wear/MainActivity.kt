@@ -98,24 +98,43 @@ class WearVm(app: Application) : AndroidViewModel(app), MessageClient.OnMessageR
         return true
     }
 
+    /** Counts the questions to the phone: a wait that ran out only ends the wait for its own question. */
+    private var asks = 0
+
     fun refresh() = viewModelScope.launch {
+        val ask = ++asks
         busy.value = true
         if (!send("/lionflow/status")) busy.value = false
-        // If the phone app doesn't answer (closed and not running), stop the spinner after a while.
-        delay(30_000); if (busy.value && state.value == null) { busy.value = false; noPhone.value = true }
+        // If the phone doesn't answer (closed, or its answer was lost while the watch's screen was off), stop waiting
+        // after a while, also when an earlier status is shown: otherwise the buttons would stay grey.
+        delay(30_000)
+        if (busy.value && ask == asks) { busy.value = false; if (state.value == null) noPhone.value = true }
     }
 
     /** Only offered when more than one car is registered on the phone. */
     fun nextCar() = viewModelScope.launch {
+        val ask = ++asks
         busy.value = true
         message.value = null
         if (!send("/lionflow/cmd", "nextcar")) busy.value = false
+        giveUp(ask)
     }
 
     fun command(cmd: String) = viewModelScope.launch {
+        val ask = ++asks
         busy.value = true
         message.value = null
         if (!send("/lionflow/cmd", cmd)) busy.value = false
+        giveUp(ask)
+    }
+
+    /**
+     * The phone answers a command within about two minutes. If no last answer came by then (lost while the watch's
+     * screen was off), stop waiting and read the car again, so the buttons don't stay grey.
+     */
+    private suspend fun giveUp(ask: Int) {
+        delay(150_000)
+        if (busy.value && ask == asks) { busy.value = false; refresh() }
     }
 
     override fun onMessageReceived(e: MessageEvent) {
@@ -247,7 +266,7 @@ fun WearApp(vm: WearVm = viewModel()) {
                     }
                 }
                 item { Text(stringResource(R.string.updated, s.updated), fontSize = 11.sp, color = Color(0xFF9A9EA6)) }
-                item { Chip(label = { Text(stringResource(R.string.refresh)) }, onClick = { vm.refresh() }, enabled = !busy, colors = ChipDefaults.secondaryChipColors()) }
+                item { Chip(label = { Text(stringResource(R.string.refresh)) }, onClick = { vm.refresh() }, colors = ChipDefaults.secondaryChipColors()) }
             }
             // The garage door (set up on the phone) also when the car can't be read; with the car, it is among its rows.
             if (st == null) garage?.let { g -> item { GarageChip(g, busy) { garageMenu = true } } }

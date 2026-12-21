@@ -42,7 +42,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     /** Asks the phone for the car's status, once the connection is up. */
     func refreshWhenReady() {
         if preview || !WCSession.isSupported() { return }
-        if WCSession.default.activationState == .activated && !model.busy { model.refresh() }
+        if WCSession.default.activationState == .activated { model.cameBack() }
     }
 
     private func send(_ path: String, _ payload: String) -> Bool {
@@ -189,7 +189,8 @@ private struct CarRows: View {
             // The rows in the order chosen on the phone (Settings → Home screens → Watch).
             ForEach(car.order, id: \.self) { id in row(id) }
             Text(WatchText.updated(car.updated)).font(.system(size: 11)).foregroundColor(grey)
-            Button(t("Refresh")) { model.refresh() }.disabled(model.busy)
+            // Never grey: it is also the way out when an answer from the phone got lost.
+            Button(t("Refresh")) { model.refresh() }
         }
     }
 }

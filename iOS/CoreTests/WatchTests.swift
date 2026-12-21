@@ -376,6 +376,43 @@ final class WatchTests: XCTestCase {
         XCTAssertTrue(watch.noPhone)
     }
 
+    /// Issue #75: an answer from the phone lost while the watch's screen was off left the buttons grey for ever, also
+    /// when a status was already shown. Now the wait ends after 30 s for a status, and a command's after 150 s once
+    /// the watch app is on screen again.
+    @MainActor func testALostAnswerDoesNotLeaveTheWatchWaitingForEver() {
+        let (watch, sent, timers) = makeWatch()
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        watch.now = { clock }
+        watch.refresh()
+        watch.receive("/lionflow/status/reply", "{\"name\": \"Car\", \"battery\": \"50 %\", \"range\": \"≈ 200 km\"}")
+        XCTAssertNotNil(watch.state)
+        // The status asked for again gets no answer.
+        watch.refresh()
+        XCTAssertTrue(watch.busy)
+        timers().last?.1()
+        XCTAssertFalse(watch.busy, "the wait ends even though a status is shown")
+        XCTAssertFalse(watch.noPhone)
+
+        // An old timer doesn't end the wait for a newer question.
+        watch.refresh()
+        let old = timers().last!.1
+        watch.command("lock")
+        old()
+        XCTAssertTrue(watch.busy)
+
+        // The command's last answer is lost; back on screen soon after, the watch keeps waiting.
+        let before = sent().count
+        clock = clock.addingTimeInterval(60)
+        watch.cameBack()
+        XCTAssertTrue(watch.busy)
+        XCTAssertEqual(sent().count, before)
+        // Back on screen after more than 150 s: the wait ends and the car is read again.
+        clock = clock.addingTimeInterval(120)
+        watch.cameBack()
+        XCTAssertEqual(sent().last?.0, "/lionflow/status")
+        XCTAssertEqual(sent().count, before + 1)
+    }
+
     @MainActor func testProgressLinesKeepTheWatchWaitingUntilTheLastOne() {
         let (watch, sent, timers) = makeWatch()
         watch.command("preheat")

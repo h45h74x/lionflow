@@ -132,29 +132,52 @@ final class WatchModel: ObservableObject {
         return sent
     }
 
-    func refresh() {
+    /** Counts the questions to the phone: a wait that ran out only ends the wait for its own question. */
+    private var asks = 0
+    /** When the watch started waiting for the phone (nil while it isn't). */
+    private var waitingSince: Date?
+    /** The time now (a test can set it). */
+    var now: () -> Date = { Date() }
+
+    private func begin() -> Int {
+        asks += 1
         busy = true
+        waitingSince = now()
+        return asks
+    }
+
+    func refresh() {
+        let ask = begin()
         if !post(WatchWire.statusPath) { busy = false }
-        // If the phone app doesn't answer (closed and not reachable), stop waiting after a while.
+        // If the phone doesn't answer (closed, or its answer was lost while the watch's screen was off), stop waiting
+        // after a while, also when an earlier status is shown: otherwise the buttons would stay grey.
         later(30) {
-            if self.busy && self.state == nil {
+            if self.busy && self.asks == ask {
                 self.busy = false
-                self.noPhone = true
+                if self.state == nil { self.noPhone = true }
             }
         }
     }
 
     /** Only offered when more than one car is registered on the phone. */
     func nextCar() {
-        busy = true
+        _ = begin()
         message = nil
         if !post(WatchWire.cmdPath, "nextcar") { busy = false }
     }
 
     func command(_ cmd: String) {
-        busy = true
+        _ = begin()
         message = nil
         if !post(WatchWire.cmdPath, cmd) { busy = false }
+    }
+
+    /// The watch app is on screen again. The phone answers a command within about two minutes; an answer sent while
+    /// the watch's screen was off can be lost, and then the watch would wait for ever with grey buttons. After that
+    /// long, stop waiting. Then the car is read again (unless the watch is still waiting for an answer).
+    func cameBack() {
+        if busy, let since = waitingSince, now().timeIntervalSince(since) > 150 { busy = false }
+        if !busy { refresh() }
     }
 
     /** The phone could not be reached after all (the watch found out a moment after sending). */
