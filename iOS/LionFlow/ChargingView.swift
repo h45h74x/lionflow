@@ -298,16 +298,23 @@ private struct CarLimitCard: View {
     var body: some View {
         let ui = model.ui
         let st = ui.status
+        let _ = model.dataVersion
+        let carLimit = model.supports(RemoteControl.limit)
         let current = st?.chargeType == "Partial" ? "daily" : (st?.chargeType == "Full" ? "trip" : "")
         let about = st?.chargeType == "Partial" ? "The car stops at the daily limit set in the car's own settings."
             : (st?.chargeType == "Full" ? "The car charges to 100 %. Switch back to Daily limit after the trip." : "The car hasn't reported which limit is active.")
         LfCard {
             T("Charge limit").font(LfType.label).foregroundColor(c.text)
             T("Car's limit").font(LfType.small).foregroundColor(c.muted)
-            Segmented(options: [("daily", "Daily limit"), ("trip", "Full (trip)")], selected: current, fill: true) { v in
-                if v != current && ui.commandInProgress == nil && st != nil {
-                    confirm(v == "daily" ? "Use the car's daily charge limit" : "Charge to 100 % for a trip") { model.setCarChargeLimit(v == "daily") }
+            // Hidden for cars that don't take it from an app.
+            if carLimit {
+                Segmented(options: [("daily", "Daily limit"), ("trip", "Full (trip)")], selected: current, fill: true) { v in
+                    if v != current && ui.commandInProgress == nil && st != nil {
+                        confirm(v == "daily" ? "Use the car's daily charge limit" : "Charge to 100 % for a trip") { model.setCarChargeLimit(v == "daily") }
+                    }
                 }
+            } else {
+                T("Your car doesn't let apps change this. Switch between the daily limit and 100 % in the car.").font(LfType.small).foregroundColor(c.text)
             }
             T(about + " The % for the daily limit can only be changed in the car.").font(LfType.tiny).foregroundColor(c.muted)
         }

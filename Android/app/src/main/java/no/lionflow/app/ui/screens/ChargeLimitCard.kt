@@ -47,13 +47,16 @@ fun ChargeLimitCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     LfCard {
         Text("Charge limit", style = Type.label, color = c.text)
 
-        // 1) The car's own limit (percentage is set in the car)
+        // 1) The car's own limit (percentage is set in the car). Hidden for cars that don't take it from an app.
+        val unsupported by vm.unsupportedCommands.collectAsState()
+        val carLimit = vm.supports(no.lionflow.app.api.RemoteControl.LIMIT, unsupported)
         Text("Car's limit", style = Type.small, color = c.muted)
         val current = when (st?.chargeType) { "Partial" -> "daily"; "Full" -> "trip"; else -> "" }
-        Segmented(listOf("daily" to "Daily limit", "trip" to "Full (trip)"), current, Modifier.fillMaxWidth()) { v ->
+        if (carLimit) Segmented(listOf("daily" to "Daily limit", "trip" to "Full (trip)"), current, Modifier.fillMaxWidth()) { v ->
             if (v != current && ui.commandInProgress == null && st != null)
                 confirm(if (v == "daily") "Use the car's daily charge limit" else "Charge to 100 % for a trip") { vm.setCarChargeLimit(v == "daily") }
         }
+        if (!carLimit) Text("Your car doesn't let apps change this. Switch between the daily limit and 100 % in the car.", style = Type.small, color = c.text)
         Text(
             when (st?.chargeType) {
                 "Partial" -> "The car stops at the daily limit set in the car's own settings."
@@ -73,7 +76,7 @@ fun ChargeLimitCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
             Toggle(s.chargeLimitOn, "LionFlow charge limit") { on ->
                 vm.settings.update { it.copy(chargeLimitOn = on, chargeForce = if (on) it.chargeForce else false) }
                 // Without our limit, "charge past the car's limit" would just mean 100 %: put the car back on its own limit.
-                if (!on && s.chargeForce && st != null && st.chargeType == "Full") vm.setCarChargeLimit(true)
+                if (!on && s.chargeForce && st != null && st.chargeType == "Full" && carLimit) vm.setCarChargeLimit(true)
             }
         }
         Slider(

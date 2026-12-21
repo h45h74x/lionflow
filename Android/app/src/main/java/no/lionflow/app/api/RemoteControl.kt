@@ -237,7 +237,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
 
     // The wake-up ("/VehCharge/state") has its own key, so a car that doesn't take it keeps its charging buttons.
     private fun serviceKey(service: String) =
-        if (service.startsWith(WAKE)) WAKE else "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
+        if (service.startsWith(WAKE)) WAKE else if (service.startsWith(LIMIT)) LIMIT
+        else "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
 
     private fun markUnsupported(service: String) {
         val vin = api.cachedVehicle()?.vin ?: return
@@ -423,6 +424,12 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 addLog("$service: the connection to Peugeot's server had dropped (MQTT code ${e.reasonCode}) · connecting again")
                 return@withLock null
             }
+            // The server drops the connection again as soon as the charge limit is sent: the car doesn't take it
+            // (cars without a daily/trip limit). Hide it instead of failing every time.
+            if (retried && e is org.eclipse.paho.client.mqttv3.MqttException && e.reasonCode == 32109 && service.startsWith(LIMIT)) {
+                markUnsupported(service)
+                return@withLock CommandResult.Failed("Peugeot's server closed the connection each time LionFlow sent this, which means your car doesn't take the charge limit from an app. Change it in the car instead.")
+            }
             val msg = if (e is org.eclipse.paho.client.mqttv3.MqttException) when (e.reasonCode) {
                 // SUBACK 0x80: connected, but Peugeot won't let this account listen to the car.
                 128 -> "Peugeot refused remote control for this account (MQTT code 128). Usually remote services aren't active for this car: check in MyPeugeot that the remote service is activated and that pre-heating works there. This needs a subscription from the car brand: " + no.lionflow.app.model.Brands.current.eRemotePack + " for charging and pre-heating, " + no.lionflow.app.model.Brands.current.doorsPack + " for lock, lights and horn. If someone else added the car, they may need to share remote access."
@@ -588,7 +595,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
 
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */
     suspend fun chargeLimit(daily: Boolean, t: Tracker = Tracker()) =
-        send("/VehCharge/limit", JSONObject().put("action", if (daily) "daily" else "trip"), t)
+        send(LIMIT, JSONObject().put("action", if (daily) "daily" else "trip"), t)
 
     /** immediate = start now; delayed = wait for the scheduled start time (i.e. stop now). */
     suspend fun charging(startNow: Boolean, hour: Int, minute: Int, t: Tracker = Tracker()) =
@@ -615,5 +622,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         private const val LOG_LINES = 80
         /** The wake-up command, as kept in [unsupported]. */
         const val WAKE = "/VehCharge/state"
+        /** The car's own charge limit (daily or 100 % for a trip); not every car takes it. */
+        const val LIMIT = "/VehCharge/limit"
     }
 }

@@ -85,6 +85,8 @@ final class RemoteControl: @unchecked Sendable {
     static let logLimit = 80
     /** The wake-up command, as kept with the commands the car doesn't take. */
     static let wake = "/VehCharge/state"
+    /// The car's own charge limit (daily or 100 % for a trip); not every car takes it.
+    static let limit = "/VehCharge/limit"
     static let kMqttAccess = "mqtt_access"
     static let kMqttExp = "mqtt_expires"
     static let kMqttRefresh = "mqtt_refresh"
@@ -167,6 +169,7 @@ final class RemoteControl: @unchecked Sendable {
     private func serviceKey(_ service: String) -> String {
         // The wake-up has its own key, so a car that doesn't take it keeps its charging buttons.
         if service.hasPrefix(Self.wake) { return Self.wake }
+        if service.hasPrefix(Self.limit) { return Self.limit }
         let trimmed = service.drop(while: { $0 == "/" })
         let first = trimmed.split(whereSeparator: { $0 == "/" || $0 == " " }).first.map(String.init) ?? String(trimmed)
         return "/" + first
@@ -558,6 +561,12 @@ final class RemoteControl: @unchecked Sendable {
                         self.addLog("\(service): the connection to Peugeot's server had dropped (MQTT code \(e.reasonCode)) · connecting again")
                         return nil
                     }
+                    // The server drops the connection again as soon as the charge limit is sent: the car doesn't take
+                    // it (cars without a daily/trip limit). Hide it instead of failing every time.
+                    if retried, let e = error as? MqttClient.MqttError, e.reasonCode == 32109, service.hasPrefix(Self.limit) {
+                        self.markUnsupported(service)
+                        return .failed("Peugeot's server closed the connection each time LionFlow sent this, which means your car doesn't take the charge limit from an app. Change it in the car instead.")
+                    }
                     let msg = self.describe(error)
                     self.addLog("error: \(msg)")
                     return .failed(msg)
@@ -750,7 +759,7 @@ final class RemoteControl: @unchecked Sendable {
 
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */
     func chargeLimit(_ daily: Bool, _ t: Tracker = Tracker()) async -> CommandResult {
-        await send("/VehCharge/limit", JSONObject().put("action", daily ? "daily" : "trip"), t)
+        await send(Self.limit, JSONObject().put("action", daily ? "daily" : "trip"), t)
     }
 
     /** immediate = start now; delayed = wait for the scheduled start time (that is: stop now). */
