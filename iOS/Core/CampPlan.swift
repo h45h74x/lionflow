@@ -15,6 +15,9 @@ enum CampPlan {
 
     /** No new start within 6 minutes of the last one: the carmaker's status is often a few minutes late. */
     static let resendMs: Int64 = 6 * 60_000
+    /// After a start the car didn't take, the next try comes this soon: the try has usually woken the car (the first
+    /// start often goes out while the car is still waking up after LionFlow was opened).
+    static let retryMs: Int64 = 90_000
     /** How often LionFlow reads the car while it is open. */
     static let checkMs: Int64 = 5 * 60_000
     /** Camp mode ends after this many starts in a row that the car didn't take. */
@@ -38,6 +41,9 @@ enum CampPlan {
         next(moving: st.moving, ignition: st.ignition, batteryPct: st.batteryPct, preheating: st.preconditioningOn,
              minPct: minPct, lastSend: lastSend, now: now)
     }
+
+    /** The time of the last start to keep after a start the car didn't take, so the next one comes after [retryMs]. */
+    static func lastSendAfterFail(now: Int64) -> Int64 { now - resendMs + retryMs }
 
     /// When the reminder notification should come: one round after the last start, but never in the past (then in a
     /// minute). Times in milliseconds.

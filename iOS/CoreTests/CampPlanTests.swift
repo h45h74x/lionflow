@@ -19,6 +19,14 @@ final class CampPlanTests: XCTestCase {
         XCTAssertEqual(step(lastSend: now - 2 * 60_000), .wait)
     }
 
+    /** A start the car didn't take is tried again after 90 seconds, not after a whole round. */
+    func testAStartTheCarDidNotTakeIsTriedAgainSoon() {
+        let failedAt = now - 60_000
+        let last = CampPlan.lastSendAfterFail(now: failedAt)
+        XCTAssertEqual(step(lastSend: last), .wait, "one minute after the failed try")
+        XCTAssertEqual(CampPlan.next(moving: false, ignition: "Stop", batteryPct: 60, preheating: false, minPct: 20, lastSend: last, now: failedAt + 91_000), .start)
+    }
+
     func testEndsWhenDrivenOrAtTheBatteryLimit() {
         XCTAssertEqual(step(moving: true), .end("Camp mode ended: the car is being driven."))
         XCTAssertEqual(step(ignition: "Drive", on: true), .end("Camp mode ended: the car is being driven."))

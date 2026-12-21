@@ -135,7 +135,9 @@ final class CampMode: ObservableObject {
         load()
         checkPermission()
         keepScreenOn()
-        if on {
+        // Already running (the app only went inactive for a moment, for Face ID say): keep it. Starting it again
+        // would cut short a start that is waiting for the car's answer.
+        if on && loop == nil {
             model.services.remote.addLog("camp mode: app open, LionFlow starts pre-heating again by itself")
             runLoop(model)
         }
@@ -245,14 +247,20 @@ final class CampMode: ObservableObject {
         model.preconditioning(true)
         for _ in 0..<120 {
             try? await Task.sleep(nanoseconds: 500_000_000)
+            if Task.isCancelled { break }
             if model.ui.commandInProgress == nil { break }
         }
+        // Camp mode was stopped or went to the background while waiting: the answer isn't known, so it isn't counted.
+        if Task.isCancelled || !on { return }
         // A start the car took shows pre-heating as on straight away (and "already running" counts as taken).
         let took = model.ui.status?.preconditioningOn == true
         fails = took ? 0 : fails + 1
         model.services.remote.addLog("camp mode: pre-heating again at \(pct) % → \(took ? "taken" : "not taken (\(fails) in a row)")")
         if !took && fails >= CampPlan.maxFails {
             end(model, why: "Camp mode ended: the car didn't start pre-heating three times in a row.", stopClimate: false)
+        } else if !took {
+            // That try has usually woken the car: try again soon instead of after a whole round.
+            lastSend = CampPlan.lastSendAfterFail(now: nowMillis())
         }
     }
 

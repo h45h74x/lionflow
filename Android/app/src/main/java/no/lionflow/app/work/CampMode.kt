@@ -38,6 +38,8 @@ object CampMode {
     private const val WORK = "camp_mode"
     private const val CHECK_MIN = 5L
     private const val RESEND_MS = 6 * 60_000L
+    /** After a start the car didn't take, the next try comes this soon: the try has usually woken the car. */
+    private const val RETRY_MS = 90_000L
     const val NOTIFY_ID = 9
     /** The hourly "camp mode is on" reminder, apart from the message when it ends. */
     const val REMIND_ID = 10
@@ -124,6 +126,13 @@ object CampMode {
             if (r is CommandResult.Failed && fails >= 3) {
                 stop(app, "car didn't respond", false)
                 return "Camp mode ended: the car didn't accept pre-heating (${r.reason})."
+            }
+            if (r is CommandResult.Failed) {
+                // That try has usually woken the car (the first one often goes out while it is still waking up):
+                // try again in about 2 minutes instead of after a whole round.
+                app.settings.setRaw(K_LAST, (System.currentTimeMillis() - RESEND_MS + RETRY_MS).toString())
+                schedule(app, 2)
+                return null
             }
         }
         schedule(app, CHECK_MIN)
