@@ -25,10 +25,26 @@ class BtCarStore(private val storage: BtStorage) {
 
     fun add(car: BtCar) = storage.put(CAR + car.vin, toJson(car))
 
-    fun remove(vin: String) {
+    @Synchronized fun remove(vin: String) {
         storage.put(CAR + vin, null)
         storage.put(SNAP + vin, null)
+        storage.put(TOKEN + vin, null)
     }
+
+    /** The car's permission token. A credential: deleted with the car and when its account signs out. */
+    fun token(vin: String): String? = storage.get(TOKEN + vin)
+    fun saveToken(vin: String, json: String) = storage.put(TOKEN + vin, json)
+
+    /** Saves only while the car exists and [allowed]; one step against [remove] and [forgetTokens]. */
+    @Synchronized fun saveTokenIf(vin: String, json: String, allowed: () -> Boolean): Boolean {
+        if (get(vin) == null || !allowed()) return false
+        saveToken(vin, json)
+        return true
+    }
+
+    @Synchronized fun forgetTokens(profileId: String, customerId: String? = null) =
+        all().filter { it.profileId == profileId || (customerId != null && it.customerId == customerId) }
+            .forEach { storage.put(TOKEN + it.vin, null) }
 
     fun get(vin: String): BtCar? = storage.get(CAR + vin)?.let(::parse)
     fun isBluetooth(vin: String) = get(vin) != null
@@ -76,5 +92,5 @@ class BtCarStore(private val storage: BtStorage) {
         )
     }.getOrNull()
 
-    private companion object { const val CAR = "car:"; const val SNAP = "snap:" }
+    private companion object { const val CAR = "car:"; const val SNAP = "snap:"; const val TOKEN = "cea:" }
 }

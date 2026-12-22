@@ -6,7 +6,10 @@ import kotlinx.coroutines.flow.update
 
 /** What the car link and the imports did since the app started; kept in memory only. */
 object BtSession {
-    data class State(val connectedVin: String? = null, val imported: Set<Pair<String, String>> = emptySet()) {
+    data class State(
+        val connectedVin: String? = null, val imported: Set<Pair<String, String>> = emptySet(),
+        val problems: Map<String, String> = emptyMap(),
+    ) {
         fun isConnected(vin: String?) = vin != null && vin == connectedVin
         fun importedCount(vin: String) = imported.count { it.first == vin }
     }
@@ -14,7 +17,9 @@ object BtSession {
     private val _state = MutableStateFlow(State())
     val state = _state.asStateFlow()
 
-    fun connected(vin: String) = _state.update { it.copy(connectedVin = vin) }
+    fun connected(vin: String) = _state.update { it.copy(connectedVin = vin, problems = it.problems - vin) }
+    /** Why the car link doesn't work (English, shown translated); null clears it. */
+    fun problem(vin: String, text: String?) = _state.update { it.copy(problems = if (text == null) it.problems - vin else it.problems + (vin to text)) }
     fun disconnected(vin: String) = _state.update { if (it.connectedVin == vin) it.copy(connectedVin = null) else it }
 
     /** [ids] are trips that were not stored before; one already counted stays counted once. */

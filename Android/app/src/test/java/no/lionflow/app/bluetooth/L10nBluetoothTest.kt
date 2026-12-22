@@ -29,6 +29,10 @@ class L10nBluetoothTest {
         assertEquals(k.size, k.toSet().size)
     }
 
+    @Test fun signInNoticeIsTranslated() {
+        assertTrue((bt + rows("l10n.tsv")).any { it[0] == "Signed out — please sign in again" })
+    }
+
     @Test fun templatePlaceholdersMatchAcrossLanguages() {
         for (r in bt.drop(1)) {
             val want = ph.findAll(r[0]).map { it.value }.toSet()

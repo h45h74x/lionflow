@@ -57,6 +57,7 @@ open class LionFlowApp : Application() {
     fun scheduleBackgroundChecks() {
         val req = PeriodicWorkRequestBuilder<StatusWorker>(30, TimeUnit.MINUTES).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("status-check", ExistingPeriodicWorkPolicy.KEEP, req)
+        no.lionflow.app.bluetooth.KeepAlive.schedule(this)
     }
 
     companion object {

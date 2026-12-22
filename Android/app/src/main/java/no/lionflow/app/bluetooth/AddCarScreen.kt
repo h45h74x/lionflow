@@ -101,6 +101,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             val energies = listOf(BtEnergy.Petrol to "Petrol", BtEnergy.Diesel to "Diesel", BtEnergy.Hybrid to "Hybrid", BtEnergy.Electric to "Electric")
             Picker("Fuel", energies.first { it.first == s.energy }.second, energies.map { it.second }) { s = s.copy(energy = energies[it].first) }
             if (!vm.canAddBtCars) Text("Sign in first, then add your car", style = Type.small, color = c.muted)
+            if ((ctx.applicationContext as? no.lionflow.app.LionFlowApp)?.settings?.value?.rememberMe == false) Text(REMEMBER_OFF, style = Type.small, color = c.muted)
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
             PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) {
                 vm.addBluetoothCar(ready)

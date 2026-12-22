@@ -1,5 +1,6 @@
 package no.lionflow.app.api
 
+import no.lionflow.app.bluetooth.CeaLog
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import android.content.Context
@@ -206,7 +207,11 @@ class AuthExpiredException(val detail: String = "no sign-in stored") : Exception
  * The Stellantis (ex-PSA) connected-car API, used the same way the MyPeugeot app uses it.
  * Endpoints and flow follow the MIT-licensed homeassistant-stellantis-vehicles project.
  */
-class StellantisApi(private val ctx: Context, private val secure: SecureStore, private val settings: SettingsStore) {
+class StellantisApi(
+    private val ctx: Context, private val secure: SecureStore, private val settings: SettingsStore,
+    /** Replaced in tests. */
+    private val http: okhttp3.OkHttpClient? = null,
+) {
 
     private val tokenLock = Mutex()
     val cfg: BrandConfig get() = StellantisConfig.load(ctx, no.lionflow.app.model.Brand.of(settings.value.brand), settings.value.country)
@@ -251,7 +256,8 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
      * token is written to disk before anything else is done with the answer, and it goes to the account the renewal
      * was started for, even if another car or account was picked while the request was out.
      */
-    private suspend fun refreshOauth(prof: String = secure.profile) {
+    private suspend fun refreshOauth(prof: String = secure.profile, cfg: BrandConfig = this.cfg) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        // Not cancellable: once the server has swapped the refresh token, the new one has to reach the disk.
         val refresh = secure.get(K_REFRESH, prof) ?: run {
             // Stored but not readable just now (the phone's key store can fail for a moment, e.g. right after an
             // update or under memory pressure): an error to try again later, never a reason to sign out.
@@ -260,14 +266,14 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         }
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(refresh)}"
         try {
-            tokenRequest(url, prof, oneShot = true)
+            tokenRequest(url, prof, oneShot = true, cfg = cfg, used = refresh)
         } catch (e: ApiException) {
             if (tokenIsDead(e)) {
                 // A newer refresh token may have been saved while this one was out: try that one before giving up.
                 val now = secure.get(K_REFRESH, prof)
                 if (now != null && now != refresh) {
-                    tokenRequest("${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(now)}", prof, oneShot = true)
-                    return
+                    tokenRequest("${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(now)}", prof, oneShot = true, cfg = cfg, used = now)
+                    return@withContext
                 }
                 throw AuthExpiredException("renewing the sign-in → ${e.code} · ${e.message.orEmpty().take(300)}")
             }
@@ -286,7 +292,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         return e.code == 401 && !m.contains("invalid_client")
     }
 
-    private suspend fun tokenRequest(url: String, prof: String = secure.profile, oneShot: Boolean = false) {
+    private suspend fun tokenRequest(url: String, prof: String = secure.profile, oneShot: Boolean = false, cfg: BrandConfig = this.cfg, used: String? = null) {
         val req = Request.Builder().url(url)
             .post(ByteArray(0).toRequestBody(null))
             .header("Content-Type", "application/x-www-form-urlencoded")
@@ -295,14 +301,95 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         // A renewal is sent once only: the network library would otherwise send it again by itself after a dropped
         // connection, with the refresh token the server may already have swapped for a new one, and that second
         // answer ("invalid_grant") signed people out every few hours (#68).
-        val j = Http.json(req, if (oneShot) Http.noRetryClient else Http.client) as? JSONObject ?: throw ApiException(0, "Empty token response")
+        val j = Http.json(req, http ?: if (oneShot) Http.noRetryClient else Http.client) as? JSONObject ?: throw ApiException(0, "Empty token response")
         val access = j.str("access_token") ?: throw ApiException(0, "No access token in response")
         val expiresIn = j.optLong("expires_in", 3600L)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            // The new refresh token first, and on disk before anything else: the old one is already dead on the server.
-            j.str("refresh_token")?.let { secure.put(K_REFRESH, it, prof, now = true) }
-            secure.put(K_ACCESS, access, prof)
-            secure.put(K_EXPIRES, (System.currentTimeMillis() + expiresIn * 1000).toString(), prof)
+            // One step against signOut: signed out (or in again) while the request was out means nothing is written.
+            synchronized(secure) {
+                if (used != null && replaced(prof, used)) return@synchronized
+                // The new refresh token first, and on disk before anything else: the old one is already dead on the server.
+                j.str("refresh_token")?.let { secure.put(K_REFRESH, it, prof, now = true) }
+                secure.put(K_ACCESS, access, prof)
+                secure.put(K_EXPIRES, (System.currentTimeMillis() + expiresIn * 1000).toString(), prof)
+            }
+        }
+    }
+
+    /** The stored refresh token is no longer [used]: gone or another one. Unreadable for a moment doesn't count. */
+    private fun replaced(prof: String, used: String) = secure.get(K_REFRESH, prof) != used && !secure.unreadable(K_REFRESH, prof)
+
+    /** A signed-in account of [customerId]: [preferred] if it still is one, else any other. */
+    fun signedInProfile(customerId: String?, preferred: String): String? = if (customerId == null) null else
+        (listOf(preferred, "") + settings.accounts().map { it.id }).firstOrNull { isSignedInTo(it) && customerIdOf(it) == customerId }
+
+    /**
+     * The access token of one account, renewed with that account's brand and country, whichever account is active
+     * ([brand] and [country] are the fallback).
+     * Renews when it runs out, or when it is still [stale] (by default always, to keep the refresh token alive).
+     * A sign-in the server no longer accepts is forgotten. With "Remember me" off only the active account
+     * is renewed, as the app itself does.
+     */
+    suspend fun renewProfile(prof: String, brand: String, country: String, stale: String? = secure.get(K_ACCESS, prof)): String =
+        tokenLock.withLock {
+            val access = secure.get(K_ACCESS, prof)
+            val exp = secure.get(K_EXPIRES, prof)?.toLongOrNull() ?: 0L
+            if (access == null || access == stale || System.currentTimeMillis() > exp - 5 * 60_000) {
+                if (!settings.value.rememberMe && prof != settings.activeAccount) throw IOException("Remember me is off: the sign-in is not renewed")
+                CeaLog.add("sign-in: renewing")
+                val used = secure.get(K_REFRESH, prof)
+                try {
+                    refreshOauth(prof, config(prof, brand, country))
+                    CeaLog.add("sign-in renewal: HTTP success")
+                } catch (e: AuthExpiredException) {
+                    CeaLog.add("sign-in renewal: refused by the server")
+                    if (used != null && replaced(prof, used)) throw IOException("The sign-in changed meanwhile")
+                    forgetSignIn(prof)
+                    throw e
+                } catch (e: Exception) {
+                    CeaLog.add("sign-in renewal failed: ${CeaLog.error(e)}")
+                    throw e
+                }
+                // Signed out while the request was out: that isn't a dead sign-in to tell the user about.
+                if (secure.get(K_REFRESH, prof) == null && !secure.unreadable(K_REFRESH, prof)) throw IOException("Signed out meanwhile")
+            } else CeaLog.add("sign-in: stored access still valid")
+            secure.get(K_ACCESS, prof) ?: throw AuthExpiredException()
+        }
+
+    /**
+     * The config of the account [prof]: another country can mean another client id, and renewing with the wrong one
+     * looks like a dead sign-in. [brand] and [country] (the car's) only when the account isn't listed.
+     */
+    private fun config(prof: String, brand: String, country: String): BrandConfig {
+        val own = if (prof == settings.activeAccount) settings.value.brand to settings.value.country
+            else settings.accounts().firstOrNull { it.id == prof }?.let { it.brand to it.country } ?: (brand to country)
+        return StellantisConfig.load(ctx, no.lionflow.app.model.Brand.of(own.first), own.second)
+    }
+
+    /** The permission token a Bluetooth car asks for, signed by the server for the car's [carData]. */
+    suspend fun ceaToken(prof: String, brand: String, country: String, carData: String): JSONObject {
+        val c = config(prof, brand, country)
+        suspend fun post(access: String): JSONObject {
+            val req = Request.Builder().url("$API/connectedcar/v4/virtualkey/infotainment/token?client_id=${c.clientId}")
+                .post(JSONObject().put("vehicle", carData).put("version", 1).toString().toRequestBody("application/json".toMediaType()))
+                .header("Authorization", "Bearer $access")
+                .header("x-introspect-realm", c.realm)
+                .header("client_secret", c.clientSecret)
+                .build()
+            CeaLog.add("token request: sending")
+            val answer = try { Http.json(req, http ?: Http.client) } catch (e: Exception) {
+                CeaLog.add("token request failed: ${CeaLog.error(e)}")
+                throw e
+            }
+            CeaLog.add("token request: HTTP success")
+            return answer as? JSONObject ?: throw ApiException(0, "Empty token response")
+        }
+        val access = renewProfile(prof, brand, country, stale = null)
+        return try {
+            post(access)
+        } catch (e: ApiException) {
+            if (e.code != 401) throw e
+            post(renewProfile(prof, brand, country, stale = access))
         }
     }
 
@@ -615,12 +702,17 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     fun currentAccessToken(): String? = secure.get(K_ACCESS)
 
     fun signOut() {
+        val prof = secure.profile
+        val customer = customerIdOf(prof)
         secure.clear()
+        // HOOK: the car tokens and the car link live outside this store
+        CarSources.store().forgetTokens(prof, customer)
+        no.lionflow.app.bluetooth.CeaService.stopFor(ctx) { signedInProfile(it.customerId, it.profileId) == null }
     }
 
     /** Peugeot ended the sign-in: forget only the sign-in itself. Remote control (SMS setup, security code) stays. */
-    fun forgetSignIn() {
-        listOf(K_ACCESS, K_REFRESH, K_EXPIRES).forEach { secure.put(it, null) }
+    fun forgetSignIn(prof: String = secure.profile) {
+        listOf(K_ACCESS, K_REFRESH, K_EXPIRES).forEach { secure.put(it, null, prof) }
     }
 
     companion object {

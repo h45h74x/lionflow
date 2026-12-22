@@ -300,6 +300,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun removeBluetoothCar(vin: String) { // HOOK
         // shortcut: Settings has no per-VIN remover for name, photo or trip tags, so those stay behind (harmless, small); add setters if wanted.
         no.lionflow.app.bluetooth.BtRemoval.remove(no.lionflow.app.bluetooth.CarSources.store(), vin) { }
+        no.lionflow.app.bluetooth.CeaService.stopFor(getApplication<Application>()) { it.vin == vin }
         val server = api.cachedVehicles()
         val shown = btShown(server)
         _ui.update { it.copy(vehicles = shown) }

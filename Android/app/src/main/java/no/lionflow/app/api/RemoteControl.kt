@@ -620,7 +620,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         const val K_MQTT_REFRESH_EXP = "mqtt_refresh_expires"
         const val K_UNSUPPORTED = "unsupported_commands"
         const val K_LOG = "command_log"
-        private const val LOG_LINES = 80
+        private const val LOG_LINES = 400
         /** The wake-up command, as kept in [unsupported]. */
         const val WAKE = "/VehCharge/state"
         /** The car's own charge limit (daily or 100 % for a trip); not every car takes it. */
