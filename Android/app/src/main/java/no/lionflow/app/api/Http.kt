@@ -23,20 +23,23 @@ object Http {
         .callTimeout(90, TimeUnit.SECONDS)
         .build()
 
+    /** For requests that must never be sent twice (renewing the sign-in): no silent retry after a dropped connection. */
+    val noRetryClient: OkHttpClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+
     /** Sent to Peugeot and everything else. */
     const val USER_AGENT = "LionFlow/1.0"
     /** MET Norway and OpenStreetMap's address search require a contact in the User-Agent. */
     const val CONTACT_AGENT = "LionFlow/1.0 (github.com/thocubeat/lionflow)"
 
-    suspend fun text(req: Request): String = withContext(Dispatchers.IO) {
-        client.newCall(req).execute().use { resp ->
+    suspend fun text(req: Request, via: OkHttpClient = client): String = withContext(Dispatchers.IO) {
+        via.newCall(req).execute().use { resp ->
             val body = resp.body?.string() ?: ""
             if (!resp.isSuccessful) throw ApiException(resp.code, describeHttpError(resp.code, body, req.url.host))
             body
         }
     }
 
-    suspend fun json(req: Request): Any? = parse(text(req))
+    suspend fun json(req: Request, via: OkHttpClient = client): Any? = parse(text(req, via))
 
     /** "Peugeot server error 503 (temporarily unavailable): <the server's own message>" */
     fun describeHttpError(code: Int, body: String, host: String): String {

@@ -33,8 +33,16 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
+        }
+        // Same as release (R8 on), but signed with the debug key and installed next to the real app, for testing.
+        create("r8test") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".r8test"
+            matchingFallbacks += listOf("release")
         }
         debug { applicationIdSuffix = ".debug" }
     }

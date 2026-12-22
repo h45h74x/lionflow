@@ -49,6 +49,7 @@ data class VehicleStatus(
     val isMildHybrid: Boolean = false,
     // More of what the car reports. Surfacing these came from lionCar, the iPhone port of LionFlow.
     val heading: Double? = null,                    // the way the car points, in degrees (0 = north)
+    val signalQuality: Int? = null,                 // the car's mobile signal with its last position, 0 to 31 (see [Signal])
     val privacyState: String? = null,               // None | Geolocation | Full
     val fogLightsOn: List<String> = emptyList(),    // "Front", "Rear" … for each fog light that is on
     val alarmOn: Boolean? = null,
@@ -89,6 +90,25 @@ data class VehicleStatus(
             return level
         }
 
+        /** The battery size the car itself reports (before any size set in Settings), in kWh. */
+        fun reportedCapacityKwh(j: JSONObject): Double? {
+            val energies = (j.optJSONArray("energies") ?: j.optJSONArray("energy"))?.objects().orEmpty()
+            val load = energies.firstOrNull { it.optString("type") == "Electric" }?.obj("extension", "electric", "battery", "load")
+            return load?.num("capacity")?.takeIf { it >= 1 }?.let { it / 1000.0 }?.takeIf { it in 5.0..130.0 }
+        }
+
+        /**
+         * The status shows that the car is charged from a plug: plugged in, charging, or with a charge target (Stellantis
+         * can report a full or partial charge target even when the car is unplugged). A 48 V mild hybrid never does.
+         */
+        fun showsExternalCharging(j: JSONObject): Boolean {
+            val energies = (j.optJSONArray("energies") ?: j.optJSONArray("energy"))?.objects().orEmpty()
+            val reportedCharging = energies.firstOrNull { it.optString("type") == "Electric" }?.obj("extension", "electric", "charging")
+            return reportedCharging?.optBoolean("plugged") == true ||
+                reportedCharging?.str("status") in setOf("InProgress", "Finished") ||
+                reportedCharging?.str("type") in setOf("Full", "Partial")
+        }
+
         fun parse(
             j: JSONObject,
             maintenance: JSONObject?,
@@ -98,11 +118,7 @@ data class VehicleStatus(
             // "energy" is the older name, still seen from some cars.
             val energies = (j.optJSONArray("energies") ?: j.optJSONArray("energy"))?.objects().orEmpty()
             val reportedElectric = energies.firstOrNull { it.optString("type") == "Electric" }
-            val reportedCharging = reportedElectric?.obj("extension", "electric", "charging")
-            // Stellantis can report a full or partial charge target even when the car is unplugged.
-            val supportsExternalCharging = reportedCharging?.optBoolean("plugged") == true ||
-                reportedCharging?.str("status") in setOf("InProgress", "Finished") ||
-                reportedCharging?.str("type") in setOf("Full", "Partial")
+            val supportsExternalCharging = showsExternalCharging(j)
             val fuelOnly = mildHybrid || (requireChargingEvidence && !supportsExternalCharging)
             val electric = reportedElectric.takeUnless { fuelOnly }
             val fuel = energies.firstOrNull { it.optString("type") == "Fuel" }
@@ -168,6 +184,7 @@ data class VehicleStatus(
                 capacityKwh = cap,
                 energyAtMillis = parseIso(electric?.optString("updatedAt")),
                 heading = j.obj("lastPosition", "properties")?.num("heading")?.takeIf { it in 0.0..360.0 },
+                signalQuality = signalQuality(j.obj("lastPosition", "properties")),
                 privacyState = j.optJSONObject("privacy")?.str("state"),
                 fogLightsOn = j.optJSONObject("lightingSystem")?.optJSONArray("fog")?.objects().orEmpty()
                     .filter { it.optString("status") == "On" }
@@ -176,6 +193,9 @@ data class VehicleStatus(
                 fuelTotalRaw = fuel?.obj("extension", "fuel", "consumptions")?.num("total")?.takeIf { it > 0 },
             )
         }
+
+        /** The car's mobile signal from lastPosition › properties: 0 to 31, or null (99 means unknown). */
+        fun signalQuality(props: JSONObject?): Int? = props?.num("signalQuality")?.takeIf { it in 0.0..31.0 }?.toInt()
 
         /** "PT7H30M" -> (7, 30) */
         fun parsePt(s: String?): Pair<Int, Int>? {

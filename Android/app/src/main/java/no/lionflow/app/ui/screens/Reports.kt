@@ -1,6 +1,8 @@
 package no.lionflow.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,14 +96,21 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
     val oldest = ui.trips.mapNotNull { it.startMillis }.minOrNull()
     LaunchedEffect(oldest, ui.status?.lat != null) { if (oldest != null) vm.loadReportTemps(oldest) }
 
+    // The span the reports cover, picked at the top.
+    var period by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(no.lionflow.app.model.ReportPeriod.ALL) }
+    var from by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(System.currentTimeMillis() - 30 * 86_400_000L) }
+    var to by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(System.currentTimeMillis()) }
+    val span = no.lionflow.app.model.ReportPeriod.range(period, System.currentTimeMillis(), from, to)
+
     val st = ui.status
     val temps = vm.reportTemps
     val tempsState = vm.reportTempsState
     val lang = L10n.locale
-    val report = remember(ui.trips, sessions, places, temps, tempsState, s.distanceUnit, s.tempUnit, s.carName, s.keepTrips, lang, st?.energyType) {
+    val report = remember(ui.trips, sessions, places, temps, tempsState, s.distanceUnit, s.tempUnit, s.fuelEconomyUnit, s.carName, s.keepTrips, lang, st?.energyType, span) {
+        val trips = ui.trips.filter { no.lionflow.app.model.ReportPeriod.contains(span, it.startMillis) }
         val fuel = st?.energyType == "Fuel" || st?.isMildHybrid == true ||
             (Caps.fuel(st) && ui.trips.none { (it.kwh ?: 0.0) > 0 } && ui.trips.any { (it.liters ?: 0.0) > 0 })
-        val charges = sessions.map { x ->
+        val charges = sessions.filter { no.lionflow.app.model.ReportPeriod.contains(span, it.start) }.map { x ->
             val m = ChargeLog.match(x, places)
             Reports.Charge(x.start, x.end, x.startPct, x.endPct, x.kwh, x.peakKw, x.mode == "Quick", m.kind, m.label, m.price)
         }
@@ -113,12 +123,12 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
         }
         Reports.build(
             Reports.Input(
-                trips = ui.trips, charges = charges, tempAt = { temps[it / 3_600_000L] }, carName = s.carName,
+                trips = trips, charges = charges, tempAt = { temps[it / 3_600_000L] }, carName = s.carName,
                 batteryKwh = st?.takeIf { Caps.battery(it) && !fuel }?.let { ChargePower.usableKwh(it) }, fuel = fuel, currency = places.currency,
-                health = if (st?.residualKwh != null) ChargeSession.healthEstimate(sessions, newKwh)?.first else null,
+                health = if (st?.residualKwh != null) ChargeSession.healthEstimate(no.lionflow.app.model.ChargeLog.healthSessions(newKwh), newKwh)?.first else null,
                 tempNote = tempNote,
             ),
-            Reports.Units(miles = s.distanceUnit == "mi", fahrenheit = s.tempUnit == "f", locale = lang, tr = { L10n.tr(it) }),
+            Reports.Units(miles = s.distanceUnit == "mi", fahrenheit = s.tempUnit == "f", locale = lang, fuelEconomyUnit = s.fuelEconomyUnit, tr = { L10n.tr(it) }),
         )
     }
 
@@ -126,6 +136,7 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
     ScreenColumn(wide, maxWidth = 1400) {
         if (!wide) BackLink("Home") { vm.setTab(Tab.Home) }
         ScreenHeader("All your history", "Reports")
+        PeriodPicker(period, from, to, { period = it }, { from = it }, { to = it })
         if (ui.tripsLoading) Row(verticalAlignment = Alignment.CenterVertically) { Busy(); Text("  Loading trips…", style = Type.small, color = c.muted) }
         if (report.pages.isEmpty() && !ui.tripsLoading) Text("No trips or charging sessions yet. The reports fill in as you drive.", style = Type.small, color = c.muted)
         // The server only keeps about two months: offer to build a longer history on this phone.
@@ -137,6 +148,39 @@ fun ReportsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
         val total = report.pages.size
         report.pages.forEachIndexed { i, page -> ReportPage(report, page, i + 1, total, Modifier.fillMaxWidth()) }
     }
+    }
+}
+
+/** The span of time: a row of choices, and the two dates when the user picks them. */
+@Composable
+private fun PeriodPicker(period: String, from: Long, to: Long, onPeriod: (String) -> Unit, onFrom: (Long) -> Unit, onTo: (Long) -> Unit) {
+    val c = LocalLf.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        no.lionflow.app.model.ReportPeriod.choices.forEach { (key, label) ->
+            val on = key == period
+            Text(label, style = Type.label, color = if (on) c.onAccent else c.text,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) c.accent else c.raised)
+                    .clickable { onPeriod(key) }.padding(horizontal = 14.dp, vertical = 8.dp))
+        }
+    }
+    if (period == no.lionflow.app.model.ReportPeriod.CUSTOM) {
+        fun pick(at: Long, set: (Long) -> Unit) {
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = at }
+            android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                set(java.util.Calendar.getInstance().apply { set(y, m, d, 12, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis)
+            }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).show()
+        }
+        val fmt = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, L10n.locale)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(Triple("From", from, onFrom), Triple("To", to, onTo)).forEach { (label, at, set) ->
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.raised).clickable { pick(at) { set(it) } }.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(label, style = Type.tiny, color = c.muted)
+                    androidx.compose.material3.Text(fmt.format(java.util.Date(at)), style = Type.label, color = c.text)
+                }
+            }
+        }
+        if (to < from) Text("The end is before the start.", style = Type.small, color = c.orangeInk)
     }
 }
 

@@ -116,8 +116,11 @@ enum ChargePower {
         let wasCharging = (p.string(k("modeSeenCharging")) ?? "true") == "true"
         p.set(k("modeSeenAt"), String(at))
         p.set(k("modeSeenCharging"), st.isCharging ? "true" : "false")
+        // A start or stop LionFlow sent since the last report explains the change itself: what was sent stands
+        // (else turning the timer off and charging past its time, unseen until the next read, turned it back on).
+        let sentSince = (Int64(p.string(k("startModeAt")) ?? "") ?? 0) >= last
         // Fast (DC) charging doesn't wait for the timer, so it says nothing about it.
-        if st.isCharging && !wasCharging && st.chargingMode != "Quick" && at - last < 36 * 3_600_000 {
+        if st.isCharging && !wasCharging && !sentSince && st.chargingMode != "Quick" && at - last < 36 * 3_600_000 {
             let start = nextAt(last, h, m)
             p.set(k("startMode"), start <= at + 5 * 60_000 ? "delayed" : "immediate")
         }
@@ -188,12 +191,32 @@ enum ChargePower {
         return out
     }
 
+    /// Some cars (early e-208 and Corsa-e) report a battery size and energy left far below the real ones. When the
+    /// user has entered the battery size and the car reports clearly less, the user's size wins and the energy left
+    /// is worked out from the battery %, so charging power, charged kWh and battery health are not scaled down.
+    /// What the car's own trip energy is multiplied by: the battery size set in Settings over the size the car reports,
+    /// when the car reports clearly less (the same rule as for the status), else 1.
+    static func tripEnergyScale(_ st: VehicleStatus?) -> Double {
+        guard let own = settings?.value.batteryKwh, own > 0, let st = st, st.energyType != "Fuel",
+              let cap = VehicleStatus.reportedCapacityKwh(st.raw), cap < own * 0.85 else { return 1.0 }
+        return own / cap
+    }
+
+    private static func fixCapacity(_ st: VehicleStatus) -> VehicleStatus {
+        guard let own = settings?.value.batteryKwh, own > 0, let cap = st.capacityKwh,
+              st.energyType != "Fuel", cap < own * 0.85 else { return st }
+        var out = st
+        out.capacityKwh = own
+        out.residualKwh = st.batteryPct.map { $0 / 100.0 * own }
+        return out
+    }
+
     /// Call on every fresh car report. Fixes a missing/0 range and remembers charging samples.
     /// Returns the status to use.
     static func record(_ raw: VehicleStatus) -> VehicleStatus {
         lock.lock()
         defer { lock.unlock() }
-        let st = applyPendingPrograms(fixRange(fixRoof(raw)))
+        let st = applyPendingPrograms(fixRange(fixRoof(fixCapacity(raw))))
         ChargeLog.observe(st)
         CarTrips.observe(st)
         guard let p = prefs else { return st }

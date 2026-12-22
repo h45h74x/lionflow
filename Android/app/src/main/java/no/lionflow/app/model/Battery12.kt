@@ -21,13 +21,19 @@ object Battery12 {
     @Volatile private var last: Double? = null
     @Volatile private var loaded = false
 
-    /** The reading in a status, or null when the car doesn't share it. */
+    /** The reading in a status, or null when the car doesn't share it (some cars send 0 then: not a reading). */
     fun reading(raw: JSONObject): Double? {
         val b = raw.optJSONObject("battery") ?: return null
         if (!b.has("voltage") || b.isNull("voltage")) return null
         val v = b.optDouble("voltage")
-        return if (v.isNaN()) null else v
+        return if (v.isNaN() || v < 5) null else v
     }
+
+    /**
+     * The reading as a level in %: as is when the car sends a level, else from the volts of a resting lead-acid
+     * battery (11.8 V empty, 12.6 V full; more while the car runs and charges it counts as full).
+     */
+    fun percent(v: Double): Int = if (v > 30) v.roundToInt().coerceIn(0, 100) else (((v - 11.8) / 0.8) * 100).roundToInt().coerceIn(0, 100)
 
     fun label(v: Double): String = if (v > 30) "${v.roundToInt()} %" else String.format(Locale.US, "%.1f V", v)
 

@@ -79,3 +79,21 @@ func minutesAgo(_ then: Int64, _ now: Int64) -> String {
     if m < 60 * 24 { return "\(m / 60) h ago" }
     return "\(m / 1440) d ago"
 }
+
+/// Presentation only: calculations and stored fuel volumes stay in litres and kilometres.
+enum FuelEconomy {
+    static func unit(_ preference: String) -> String { preference == "mpg" ? "MPG" : "l/100 km" }
+    static func value(_ litersPer100: Double, _ preference: String) -> Double? {
+        guard litersPer100.isFinite, litersPer100 >= 0 else { return nil }
+        if preference != "mpg" { return litersPer100 }
+        guard litersPer100 > 0 else { return nil }
+        let mpg = 282.4809363 / litersPer100
+        return mpg.isFinite ? mpg : nil
+    }
+    static func number(_ litersPer100: Double, _ preference: String) -> String {
+        value(litersPer100, preference).map { Fmt.fixed($0, 1) } ?? "—"
+    }
+    static func format(_ litersPer100: Double, _ preference: String) -> String {
+        number(litersPer100, preference) + " " + unit(preference)
+    }
+}

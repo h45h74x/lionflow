@@ -35,6 +35,8 @@ internal class CarInfoScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) 
                 launch { combine(CarHub.status, CarHub.message, CarHub.loading) { _, _, _ -> Unit }.collect { redraw() } }
                 launch { while (true) { CarHub.refresh(carContext, force = true); CarHub.askCar(carContext); delay(10_000L) } }
                 launch { CarHub.live.collect { redraw() } }
+                launch { ui.guard.speed.collect { redraw() } }
+                launch { while (true) { delay(1_000L); ui.guard.update() } }
             }
         }
     }
@@ -94,10 +96,16 @@ internal class CarInfoScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) 
         add("Outside", st.outsideTempC?.let { fmtTemp(it, s) })
         add("Pre-heating", tr(if (st.preconditioningOn) "On" else "Off"), if (st.preconditioningOn) Tone.WARN else Tone.TEXT)
         // The 12 V battery, when the car shares it (as volts, or as a level).
-        val v12 = num(raw, "battery", "voltage")
+        val v12 = no.lionflow.app.model.Battery12.reading(raw)
         if (v12 != null) { if (v12 > 30) add("12 V battery", "${v12.roundToInt()} %", Tone.TEXT, v12) else add("12 V battery", "${one(v12)} V") }
+        // The speed right now (phone GPS or the car) while Android Auto runs; the carmaker's server is minutes behind.
+        val live = ui.guard.speed.value?.let { it * 3.6 }
         val speed = num(raw, "kinetic", "speed")
-        add("Speed", if (st.moving || (speed ?: 0.0) > 0.5) fmtSpeed(speed ?: 0.0, s) else tr("Parked"))
+        add("Speed", when {
+            live != null -> if (live < 1.0 && ui.guard.parked.value) tr("Parked") else fmtSpeed(live, s)
+            st.moving || (speed ?: 0.0) > 0.5 -> fmtSpeed(speed ?: 0.0, s)
+            else -> tr("Parked")
+        })
         add("Ignition", st.ignition?.let { tr(it) })
         add("Privacy mode", str(raw, "privacy", "state")?.let { tr(it) })
         return out

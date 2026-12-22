@@ -95,6 +95,11 @@
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
 
+        <!-- Charge limit: an alarm that may wake a sleeping phone, so the limit is checked in time -->
+        <receiver
+            android:name=".work.ChargeLimitAlarmReceiver"
+            android:exported="false" />
+
         <!-- Android Auto -->
         <meta-data
             android:name="com.google.android.gms.car.application"
@@ -106,7 +111,7 @@
             android:name="com.google.android.gms.car.notification.SmallIcon"
             android:resource="@drawable/ic_notification" />
 
-        <!-- LionFlow in Android Auto: its own drawn screens + YouTube while parked. Navigation category only to get a drawing surface. -->
+        <!-- LionFlow in Android Auto: its own drawn screens + YouTube while parked. Navigation category only to get a drawing surface (and the driver's display). -->
         <service
             android:name=".car.LionFlowCarService"
             android:exported="true"
@@ -115,6 +120,8 @@
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
                 <category android:name="androidx.car.app.category.NAVIGATION" />
+                <!-- The driver's display behind the steering wheel, in cars whose Android Auto offers it (#48). -->
+                <category android:name="androidx.car.app.category.FEATURE_CLUSTER" />
             </intent-filter>
         </service>
 

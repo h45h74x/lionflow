@@ -9,6 +9,7 @@ private struct LinkRow: View {
     let subtitle: String
     let icon: String
     var last = false
+    var translateTitle = true
     var translateSubtitle = true
     let action: () -> Void
 
@@ -17,7 +18,7 @@ private struct LinkRow: View {
             HStack(spacing: 12) {
                 LfIcon(icon, c.text2, 18).frame(width: 36, height: 36).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.raised))
                 VStack(alignment: .leading, spacing: 0) {
-                    T(title).font(LfType.label).foregroundColor(c.text)
+                    (translateTitle ? T(title) : Plain(title)).font(LfType.label).foregroundColor(c.text)
                     (translateSubtitle ? T(subtitle) : Plain(subtitle)).font(LfType.tiny).foregroundColor(c.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -106,9 +107,19 @@ private struct EditSheet<Content: View>: View {
     }
 }
 
+/** What the file picker is open for: trips to import, or a backup to put back. */
+private enum ImportKind { case trips, backup }
+
+/** A backup that was read and checked, waiting for the user to say yes. */
+private struct PendingRestore: Identifiable {
+    let id = UUID()
+    let contents: Backup.Contents
+    let otherAccount: Bool
+}
+
 /** Which of the Settings tab's sheets is open. */
 private enum SettingsSheet: String, Identifiable {
-    case name, battery, language, log, feedback, carData, homePhone, homeWatch, garage
+    case name, battery, language, log, feedback, carData, homePhone, homeWatch, garage, garage2
     var id: String { rawValue }
 }
 
@@ -121,23 +132,69 @@ struct SettingsView: View {
     @State private var sheet: SettingsSheet?
     @State private var confirmSignOut = false
     @State private var importing = false
+    @State private var importKind = ImportKind.trips
+    @State private var restore: PendingRestore?
     /** The currency for prices (kept with the charging places). */
     @State private var currency = ChargeLog.places.currency
 
+    /// The menu first, with one row per kind of setting; each opens a page of its own ("Settings" at the top goes back).
+    @State private var page: String?
+
+    private struct SettingsPage { let id, title, subtitle, icon: String }
+
+    private var pages: [SettingsPage] {
+        [
+            SettingsPage(id: "car", title: "Car & account", subtitle: "Name, your cars and accounts", icon: LfIcons.car),
+            SettingsPage(id: "look", title: "Appearance", subtitle: "Dark mode, accent colour and language", icon: "paintpalette.fill"),
+            SettingsPage(id: "home", title: "Home screens", subtitle: platform.watchPossible ? "The cards on Home and the watch" : "The cards on Home", icon: LfIcons.home),
+            SettingsPage(id: "units", title: "Units", subtitle: Caps.battery(model.ui.status) ? "Distance, temperature, clock, currency and battery size" : "Distance, temperature, clock and currency", icon: LfIcons.gear),
+            SettingsPage(id: "notify", title: "Notifications", subtitle: "Charging, pre-heating, doors, battery and service", icon: LfIcons.bolt),
+            SettingsPage(id: "security", title: "Security & remote control", subtitle: "Confirmations, remote control, Siri and the log", icon: LfIcons.shield),
+            SettingsPage(id: "data", title: "Driving data", subtitle: "Backup, import and export, trip history and refreshing", icon: LfIcons.route),
+            SettingsPage(id: "doors", title: "Integrations", subtitle: "Garage doors and gates", icon: garageIcon),
+            SettingsPage(id: "about", title: "About LionFlow", subtitle: "New versions, feedback and support", icon: LfIcons.info),
+        ]
+    }
+
     var body: some View {
         ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refresh() }) {
-            if !wide { BackLink(label: "Home") { model.setTab(.home) } }
-            T("Settings").font(LfType.title).foregroundColor(c.text)
-            look
-            profile
-            homeScreens
-            integrations
-            units
-            security
-            data
-            about
-            ending
+            if page == "all" {
+                BackLink(label: "Settings") { page = nil }
+                T("All settings").font(LfType.title).foregroundColor(c.text)
+                // Every page after the other, each under its name.
+                ForEach(pages.map { $0.id }, id: \.self) { id in
+                    SectionTitle(pages.first { $0.id == id }?.title ?? "")
+                    pageContent(id)
+                }
+            } else if let id = page, let info = pages.first(where: { $0.id == id }) {
+                BackLink(label: "Settings") { page = nil }
+                T(info.title).font(LfType.title).foregroundColor(c.text)
+                pageContent(id)
+            } else {
+                if !wide { BackLink(label: "Home") { model.setTab(.home) } }
+                T("Settings").font(LfType.title).foregroundColor(c.text)
+                GroupCard {
+                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
+                        LinkRow(title: p.title, subtitle: p.subtitle, icon: p.icon, last: i == pages.count - 1) { page = p.id }
+                    }
+                }
+                GroupCard {
+                    LinkRow(title: "Show all settings", subtitle: "Everything on one page", icon: "list.bullet", last: true) { page = "all" }
+                }
+                if !updates.fromApple {
+                    // Not in App Store and TestFlight builds: no payment links there (App Review guideline 3.1.1).
+                    GroupCard {
+                        LinkRow(title: "Support my work", subtitle: "LionFlow is free and has no ads. A small donation on Ko-fi helps keep it going",
+                                icon: "heart.fill", last: true) {
+                            platform.openUrl("https://ko-fi.com/thocubeat")
+                        }
+                    }
+                }
+                ending
+            }
         }
+        // Each page starts at its top.
+        .id(page ?? "menu")
         .sheet(item: $sheet) { which in
             sheetContent(which).environmentObject(model).environmentObject(platform).environment(\.lf, c)
         }
@@ -147,17 +204,54 @@ struct SettingsView: View {
                   primaryButton: .destructive(Text(verbatim: tr("Sign out"))) { model.signOut() },
                   secondaryButton: .cancel(Text(verbatim: tr("Cancel"))))
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText, .json, .data]) { result in
+        // One file picker for both (two of them on one screen don't both work on every iOS version).
+        .fileImporter(isPresented: $importing, allowedContentTypes: importKind == .backup ? [.json] : [.commaSeparatedText, .plainText, .json, .data]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url) {
-                model.importTripsCsv(String(decoding: data, as: UTF8.self))
-            } else {
+            guard let data = try? Data(contentsOf: url) else {
                 model.toastText("Couldn't read that file")
+                return
             }
+            if importKind == .backup { checkBackup(data) } else { model.importTripsCsv(TripImport.decode(data)) }
         }
         .onAppear { updates.checkIfDue(soon: true) }
+    }
+
+    @ViewBuilder private func pageContent(_ id: String) -> some View {
+        switch id {
+        case "car": profile
+        case "look":
+            look
+            language
+        case "home": homeScreens
+        case "units": units
+        case "notify": notifications
+        case "security": security
+        case "data": data
+        case "doors": integrations
+        default: about
+        }
+    }
+
+    /** Reads the whole backup first: a foreign or damaged file is turned down here and nothing changes. */
+    private func checkBackup(_ data: Data) {
+        do {
+            let c = try Backup.read(data)
+            restore = PendingRestore(contents: c, otherAccount: model.backupFromOtherAccount(c))
+        } catch Backup.Problem.newer {
+            model.toastText("This backup is from a newer LionFlow. Update the app first.")
+        } catch {
+            model.toastText("That isn't a LionFlow backup")
+        }
+    }
+
+    private func restoreAlert(_ r: PendingRestore) -> Alert {
+        let warning = r.otherAccount ? tr("This backup was made with another car account than the one signed in on this phone.") + "\n\n" : ""
+        let text = warning + tr("Replaces the settings, charging log, places, tags, service history and saved trips on this phone with the ones in the backup. The sign-in is not in the file: sign in again afterwards if asked.")
+        return Alert(title: Text(verbatim: tr("Restore from backup")), message: Text(verbatim: text),
+                     primaryButton: .destructive(Text(verbatim: tr("Restore"))) { model.restoreBackup(r.contents) },
+                     secondaryButton: .cancel(Text(verbatim: tr("Cancel"))))
     }
 
     @ViewBuilder private func sheetContent(_ which: SettingsSheet) -> some View {
@@ -176,6 +270,7 @@ struct SettingsView: View {
         case .homePhone: HomeEditor(target: "phone") { sheet = nil }
         case .homeWatch: HomeEditor(target: "watch") { sheet = nil }
         case .garage: GarageSetupSheet { sheet = nil }
+        case .garage2: GarageSetupSheet(door: .second) { sheet = nil }
         }
     }
 
@@ -185,10 +280,27 @@ struct SettingsView: View {
         let system = model.prefs.theme == "system"
         GroupCard {
             ToggleRow(title: "Dark mode", subtitle: system ? "Follows the phone right now" : nil, on: c.isDark) { v in model.update { $0.theme = v ? "dark" : "light" } }
-            ToggleRow(title: "Follow the phone's setting", subtitle: "Switches between light and dark with the phone", on: system, showDivider: false) { v in
+            ToggleRow(title: "Follow the phone's setting", subtitle: "Switches between light and dark with the phone", on: system) { v in
                 let dark = c.isDark
                 model.update { $0.theme = v ? "system" : (dark ? "dark" : "light") }
             }
+            // The accent colour: a slider through the colour wheel, light colours only.
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    T("Accent colour").font(LfType.label).foregroundColor(c.text)
+                    Spacer()
+                    if model.prefs.accent != "lime" {
+                        Button(action: { model.update { $0.accent = "lime" } }) {
+                            T("Lime").font(LfType.small.weight(.semibold)).foregroundColor(c.accentInk).padding(.horizontal, 8).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Circle().fill(c.accent).frame(width: 26, height: 26).overlay(Circle().strokeBorder(c.line2, lineWidth: 1))
+                }
+                AccentSlider(hue: AccentColor.hueOf(model.prefs.accent)) { h in model.update { $0.accent = AccentColor.setting(h) } }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
     }
 
@@ -196,7 +308,6 @@ struct SettingsView: View {
         let ui = model.ui
         let s = model.prefs
         let garage = model.garage()
-        SectionTitle("Profile")
         GroupCard {
             HStack(spacing: 14) {
                 Plain(s.carName.first.map { String($0).uppercased() } ?? "L").font(.system(size: 24, weight: .bold)).foregroundColor(c.onAccent)
@@ -255,7 +366,7 @@ struct SettingsView: View {
         if let vehicle = ui.vehicle, !model.isDemo {
             let chosen = model.mildHybridOverride(vehicle)
             let plainElectric = model.vehicleKind(vehicle) == "Electric" || (ui.status?.energyType == "Electric" && ui.status?.fuelPct == nil)
-            if !(plainElectric && chosen == nil) {
+            if !((plainElectric || vehicle.kind(nil) == "Petrol / diesel") && chosen == nil) {
                 LfDivider()
                 DropdownRow(title: "48 V mild hybrid", subtitle: detectionText(vehicle.mildHybridDetection),
                             options: [(0, "Automatic"), (1, "On"), (2, "Off (plug-in hybrid)")], selected: chosen == nil ? 0 : (chosen == true ? 1 : 2)) { mode in
@@ -276,7 +387,6 @@ struct SettingsView: View {
 
     @ViewBuilder private var homeScreens: some View {
         let s = model.prefs
-        SectionTitle("Home screens")
         GroupCard {
             LinkRow(title: "Phone", subtitle: "Choose the cards on Home and their order", icon: LfIcons.home) { sheet = .homePhone }
             if platform.watchPossible {
@@ -291,17 +401,26 @@ struct SettingsView: View {
     @ObservedObject private var garageObserver = GarageObserver.shared
 
     @ViewBuilder private var integrations: some View {
-        SectionTitle("Integrations")
         GroupCard {
-            LinkRow(title: "Garage door", subtitle: garageSummary(), icon: garageIcon, last: true, translateSubtitle: false) { sheet = .garage }
+            let door1 = GarageDoor.shared, door2 = GarageDoor.second
+            // A second door or gate can be added once there is a garage door.
+            let second = door1.configured || door2.configured
+            let name1 = door1.config.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            LinkRow(title: name1.isEmpty ? "Garage door" : name1, subtitle: garageSummary(door1), icon: garageIcon, last: !second,
+                    translateTitle: name1.isEmpty, translateSubtitle: false) { sheet = .garage }
+            if second {
+                LinkRow(title: door2.configured ? door2.title : "Add a second door or gate", subtitle: garageSummary(door2), icon: garageIcon, last: true,
+                        translateTitle: !door2.configured, translateSubtitle: false) { sheet = .garage2 }
+            }
         }
     }
 
     @ViewBuilder private var units: some View {
         let s = model.prefs
-        SectionTitle("Units")
         GroupCard {
             SegRow(title: "Distance", options: [("km", "km"), ("mi", "miles")], selected: s.distanceUnit) { v in model.update { $0.distanceUnit = v } }
+            LfDivider()
+            SegRow(title: "Fuel economy", options: [("l100", "L/100 km"), ("mpg", "MPG")], selected: s.fuelEconomyUnit) { v in model.update { $0.fuelEconomyUnit = v } }
             LfDivider()
             SegRow(title: "Charging speed", options: [("kw", "kW"), ("range", s.distanceUnit == "mi" ? "mph" : "km/h"), ("pct", "%/h")], selected: s.chargeSpeed) { v in model.update { $0.chargeSpeed = v } }
             LfDivider()
@@ -322,7 +441,7 @@ struct SettingsView: View {
                 // Some smaller cars report much less than their real usable size (an e-208 or Corsa-e says about 34 kWh for 46).
                 let st = model.ui.status
                 let reported = st?.energyType == "Electric" ? st?.capacityKwh.flatMap { (10...42).contains($0) ? $0 : nil } : nil
-                LinkRow(title: "Battery size", subtitle: s.batteryKwh > 0 ? "\(JSONValue.javaInt(s.batteryKwh)) kWh usable · used to work out charging kW"
+                LinkRow(title: "Battery size", subtitle: s.batteryKwh > 0 ? "\(kwhText(s.batteryKwh)) kWh usable · used to work out charging kW"
                     : reported.map { tr("The car reports {0} kWh, which is often too low on smaller electric cars. Tap to enter the real usable size").replacingOccurrences(of: "{0}", with: String(format: "%.1f", $0)) }
                     ?? "Automatic (from the car) · used to work out charging kW and energy", icon: LfIcons.bolt, last: true) { sheet = .battery }
             }
@@ -332,11 +451,13 @@ struct SettingsView: View {
     @ViewBuilder private var security: some View {
         let s = model.prefs
         let bio = platform.biometricName
-        SectionTitle("Security")
         GroupCard {
             ToggleRow(title: "Unlock with \(bio)", subtitle: "Instead of typing your security code", on: s.bioUnlock) { v in model.update { $0.bioUnlock = v } }
             ToggleRow(title: "Confirm remote actions", subtitle: "Lock, unlock, climate and charging need confirmation", on: s.remoteConfirm) { v in model.update { $0.remoteConfirm = v } }
             ToggleRow(title: "\(bio) only", subtitle: "Skip the code — \(bio) confirms remote actions", on: s.remoteBioOnly) { v in model.update { $0.remoteBioOnly = v } }
+            if #available(iOS 16.0, *) {
+                ToggleRow(title: "Siri and Shortcuts", subtitle: "Siri and Shortcuts can lock the car, start charging and start pre-heating. They can't ask for Face ID or your code, so anyone who can use Siri on this phone can then send these commands.", on: s.allowIntentsWithoutConfirm) { v in model.update { $0.allowIntentsWithoutConfirm = v } }
+            }
             LinkRow(title: model.remoteReady ? "Remote control is set up" : "Set up remote control",
                     subtitle: model.remoteReady ? "Set up again with a new SMS code" : "SMS code + MyPeugeot security code", icon: LfIcons.shield) { model.openRemoteSetup() }
             LinkRow(title: "Command & error log", subtitle: "Exact answers and errors from Peugeot", icon: LfIcons.route, last: true) { sheet = .log }
@@ -344,16 +465,55 @@ struct SettingsView: View {
         SubscriptionNotice()
     }
 
+    @ViewBuilder private var notifications: some View {
+        let s = model.prefs
+        GroupCard {
+            LinkRow(title: "Allow notifications", subtitle: "Alerts come when iOS lets LionFlow read the car in the background, often about once an hour, sometimes later.", icon: LfIcons.info) {
+                CarNotifier.ask()
+            }
+            ToggleRow(title: "Charging complete", subtitle: "When charging finishes", on: s.notifyChargeDone) { v in
+                CarNotifier.ask(); model.update { $0.notifyChargeDone = v }
+            }
+            ToggleRow(title: "Charging stopped", subtitle: "If charging is interrupted", on: s.notifyChargeStopped) { v in
+                CarNotifier.ask(); model.update { $0.notifyChargeStopped = v }
+            }
+            ToggleRow(title: "Pre-heating finished", subtitle: "When pre-heating has run", on: s.notifyPreheat) { v in
+                CarNotifier.ask(); model.update { $0.notifyPreheat = v }
+            }
+            ToggleRow(title: "Car left unlocked", subtitle: "After about 10 minutes parked and unlocked", on: s.notifyUnlocked) { v in
+                CarNotifier.ask(); model.update { $0.notifyUnlocked = v }
+            }
+            ToggleRow(title: "Low battery", subtitle: "Below 20 %", on: s.notifyLowBattery) { v in
+                CarNotifier.ask(); model.update { $0.notifyLowBattery = v }
+            }
+            ToggleRow(title: "Service reminders", subtitle: "Before the next service is due", on: s.notifyService, showDivider: false) { v in
+                CarNotifier.ask(); model.update { $0.notifyService = v }
+            }
+        }
+    }
+
     @ViewBuilder private var data: some View {
         let s = model.prefs
-        SectionTitle("Driving data")
         GroupCard {
             LinkRow(title: "All car data", subtitle: "Every value the car reports, and the raw data", icon: LfIcons.car) { sheet = .carData }
             LinkRow(title: "Export driving data", subtitle: "Trips as a CSV file", icon: LfIcons.share) {
                 if model.ui.trips.isEmpty { model.loadTrips() }
                 if let file = try? model.exportTripsCsv() { platform.share([file]) } else { model.toastText("Couldn't make the file") }
             }
-            LinkRow(title: "Import driving data", subtitle: "From LionFlow, or the official app's CSV or .myp export", icon: LfIcons.download) { importing = true }
+            LinkRow(title: "Import driving data", subtitle: "From LionFlow, or the official app's CSV or .myp export", icon: LfIcons.download) {
+                importKind = .trips
+                importing = true
+            }
+            // Everything in one file, without the sign-in (not in demo mode: that is the sample car's data).
+            if !model.isDemo {
+                LinkRow(title: "Back up app data", subtitle: "Settings, saved trips, tags and logs in one file, to move to a new install", icon: LfIcons.share) {
+                    if let file = try? model.exportBackup() { platform.share([file]) } else { model.toastText("Couldn't make the backup") }
+                }
+                LinkRow(title: "Restore from backup", subtitle: "Puts everything back from a LionFlow backup file", icon: LfIcons.download) {
+                    importKind = .backup
+                    importing = true
+                }
+            }
             ToggleRow(title: "Keep trip history on this phone",
                       subtitle: "Peugeot keeps only about the last 2 months of trips. When on, every trip LionFlow downloads is also saved on this phone, with consumption and all details, so older periods stay available (a few MB a year, included in the backup). When off, you only see what Peugeot still has. Trips already gone from Peugeot can't be brought back.",
                       on: s.keepTrips) { v in
@@ -365,6 +525,7 @@ struct SettingsView: View {
             ToggleRow(title: "Wake car when app opens", subtitle: "Commands go through faster. Uses a little of the 12 V battery; at most every 10 min. When this is off, the car is only woken when you tap refresh",
                       on: s.wakeOnOpen, showDivider: false) { v in model.update { $0.wakeOnOpen = v } }
         }
+        .alert(item: $restore) { restoreAlert($0) }
         SectionTitle("Chargers on the map")
         GroupCard {
             T("Free and worldwide, no key needed. Data from OpenStreetMap volunteers — usually complete, power is sometimes missing.").font(LfType.tiny).foregroundColor(c.muted).padding(16)
@@ -399,14 +560,15 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var about: some View {
+    @ViewBuilder private var language: some View {
         let s = model.prefs
-        SectionTitle("Appearance")
         GroupCard {
             LinkRow(title: "Language", subtitle: s.language == "system" ? tr("System default") : (L10n.options.first { $0.0 == s.language }?.1 ?? tr("System default")),
                     icon: "globe", last: true, translateSubtitle: false) { sheet = .language }
         }
-        SectionTitle("App")
+    }
+
+    @ViewBuilder private var about: some View {
         GroupCard {
             newVersions
             if let until = updates.signedUntilText {
@@ -417,14 +579,24 @@ struct SettingsView: View {
             }
             LinkRow(title: "Send feedback", subtitle: "Ideas, problems or bugs, straight to the developer", icon: "envelope.fill", last: true) { sheet = .feedback }
         }
+        if updates.fromApple {
+            // App Store and TestFlight: no payment links (App Review guideline 3.1.1), just the project page.
+            GroupCard {
+                LinkRow(title: "LionFlow on GitHub", subtitle: "Open source: the code, what's new and where to report problems",
+                        icon: "chevron.left.forwardslash.chevron.right", last: true) {
+                    platform.openUrl("https://github.com/thocubeat/lionflow")
+                }
+            }
+        } else {
         SectionTitle("Support LionFlow")
         GroupCard {
             VStack(alignment: .leading, spacing: 10) {
                 T("LionFlow is free, has no ads and never will. It's made in my spare time. If it makes your Peugeot a bit nicer to live with, a small donation helps keep it going. Thank you! ☕")
                     .font(LfType.small).foregroundColor(c.text2)
-                PrimaryButton("Buy me a coffee on Ko-fi") { platform.openUrl("https://ko-fi.com/thocubeat") }
+                PrimaryButton("Support my work") { platform.openUrl("https://ko-fi.com/thocubeat") }
             }
             .padding(16)
+        }
         }
     }
 
@@ -474,6 +646,8 @@ private struct BatteryEditor: View {
             var kwh = 0.0
             if let v = JSONValue.javaParseDouble(text), v >= 10, v <= 200 { kwh = v }
             model.update { $0.batteryKwh = kwh }
+            // The trips are worked out again with the new size.
+            model.loadTrips()
             onClose()
         }) {
             T("Usable capacity in kWh. Leave empty to use what the car reports. Examples: E-5008 73 kWh, e-208/e-2008 46–51 kWh, plug-in hybrids about 10–12 kWh.")
@@ -488,7 +662,7 @@ private struct BatteryEditor: View {
             if loaded { return }
             loaded = true
             let kwh = model.prefs.batteryKwh
-            text = kwh > 0 ? String(JSONValue.javaInt(kwh)) : ""
+            text = kwh > 0 ? kwhText(kwh) : ""
         }
     }
 }
@@ -591,4 +765,55 @@ private struct FeedbackSheet: View {
         .background(c.card.ignoresSafeArea())
         .onAppear { if tech.isEmpty { tech = model.techDetails() } }
     }
+}
+
+/// A bar with every light accent colour in order around the colour wheel; drag or tap to pick one.
+private struct AccentSlider: View {
+    let hue: Int
+    let onHue: (Int) -> Void
+    @State private var value: Double? = nil
+
+    private static let stops: [Color] = stride(from: 0, through: 360, by: 15).map { Color(argb: AccentColor.fromHue($0 % 360).color) }
+
+    var body: some View {
+        let v = value ?? Double(hue)
+        GeometryReader { geo in
+            let w = max(1, geo.size.width - 28)
+            ZStack(alignment: .leading) {
+                Capsule().fill(LinearGradient(colors: Self.stops, startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 14).padding(.horizontal, 14)
+                Circle().fill(Color(argb: AccentColor.fromHue(Int(v)).color))
+                    .overlay(Circle().strokeBorder(Color.white, lineWidth: 3))
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .frame(width: 28, height: 28)
+                    .offset(x: CGFloat(v / 359) * w)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                let h = Int((min(max(0, g.location.x - 14), w) / w * 359).rounded())
+                value = Double(h)
+                onHue(h)
+            }.onEnded { _ in value = nil })
+        }
+        .frame(height: 40)
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: tr("Accent colour")))
+        .accessibilityValue(Text(verbatim: "\(Int(v))°"))
+        .accessibilityAdjustableAction { dir in
+            let h = (dir == .increment ? Int(v) + 10 : Int(v) - 10 + 360) % 360
+            onHue(h)
+        }
+    }
+}
+
+private extension Color {
+    init(argb v: Int64) {
+        self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+}
+
+/// A battery size as typed: "73", or "46.3" with its decimal.
+private func kwhText(_ kwh: Double) -> String {
+    kwh.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(kwh)) : String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), kwh)
 }

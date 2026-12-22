@@ -48,11 +48,11 @@ import no.lionflow.app.ui.theme.Type
 /** Which carmaker's account to sign in with, and in which country. Brand names are shown as they are (not swapped). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BrandPicker(vm: AppViewModel, s: AppSettings, showBrands: Boolean = true) {
+fun BrandPicker(vm: AppViewModel, s: AppSettings, showBrands: Boolean = true, pickCountry: androidx.compose.runtime.MutableState<Boolean> = remember { mutableStateOf(false) }) {
     val c = LocalLf.current
     val ctx = LocalContext.current
     val brand = Brand.of(s.brand)
-    var pickCountry by remember { mutableStateOf(false) }
+    var pickCountry by pickCountry
     val countries = remember(brand) { StellantisConfig.countries(ctx, brand) }
     val effective = listOf(s.country, "NO", "GB").firstOrNull { it in countries } ?: countries.firstOrNull() ?: s.country
 
@@ -99,7 +99,7 @@ fun BrandPicker(vm: AppViewModel, s: AppSettings, showBrands: Boolean = true) {
     }
 }
 
-private fun countryName(code: String): String = java.util.Locale("", code).displayCountry.ifBlank { code }
+internal fun countryName(code: String): String = java.util.Locale("", code).displayCountry.ifBlank { code }
 
 /** Plain-words list of what needs a subscription for the chosen brand. */
 @Composable

@@ -177,6 +177,24 @@ final class StateTests: XCTestCase {
         XCTAssertNil(ChargePower.scheduledStart(none))
     }
 
+    /// Turning the scheduled start off and reading the car again only after its time (issue #66): the charge started
+    /// by the command, not by the timer, so the timer stays off.
+    func testScheduledStartTurnedOffStaysOffAfterALongGap() {
+        func hourAt(_ ms: Int64) -> Int { Calendar.current.component(.hour, from: Date(timeIntervalSince1970: Double(ms) / 1000)) }
+        func report(charging: Bool, hour: Int) -> VehicleStatus {
+            var st = status(pct: 50, charging: charging, plugged: true)
+            st.nextDelayedHour = hour
+            st.nextDelayedMinute = 0
+            return st
+        }
+        let h = hourAt(now + 2 * 3_600_000)
+        ChargePower.rememberStartMode(immediate: false)
+        XCTAssertEqual(ChargePower.scheduledStart(report(charging: false, hour: h))?.hour, h)
+        ChargePower.rememberStartMode(immediate: true)
+        now += 5 * 3_600_000
+        XCTAssertNil(ChargePower.scheduledStart(report(charging: true, hour: h)))
+    }
+
     func testBatterySizeFallsBackSensibly() {
         XCTAssertEqual(ChargePower.usableKwh(status(pct: 50)), 73.0)
         XCTAssertEqual(ChargePower.usableKwh(status(pct: 50, residual: 30, capacity: nil)), 60.0)
@@ -254,6 +272,13 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(s.source, "Fast Corner")
         XCTAssertEqual(s.mode, "Slow")
         XCTAssertEqual(ChargeLog.match(s).label, "Fast Corner")
+        // The charging curve: every report, and the level it ended at.
+        XCTAssertEqual(s.points.map { $0.pct }, [30, 34, 38, 80])
+        XCTAssertEqual(s.points.first?.t, s.start)
+        XCTAssertEqual(s.points.last?.t, s.end)
+        XCTAssertEqual(s.points.filter { $0.kw != nil }.count, 1)
+        XCTAssertEqual(ChargeSession.fromJson(s.toJson())?.points.map { $0.pct }, s.points.map { $0.pct })
+        XCTAssertEqual(ChargeSession.fromJson(s.toJson())?.points.map { $0.t }, s.points.map { $0.t })
 
         ChargeLog.savePlaces(PlacesConfig(home: ChargePlace(id: "home", name: "Home", address: "", lat: 63.4305, lon: 10.3951, price: 1.5)))
         XCTAssertEqual(ChargeLog.match(s), PlaceMatch(kind: "home", label: "Home", price: 1.5))
@@ -267,6 +292,57 @@ final class StateTests: XCTestCase {
 
         ChargeLog.delete(s.id)
         XCTAssertTrue(ChargeLog.sessions.isEmpty)
+    }
+
+    func testAFailureReportWhilePluggedInDoesNotSplitTheSession() {
+        _ = ChargePower.record(status(pct: 40, charging: true, residual: 29.2))
+        now += 20 * 60_000
+        var hiccup = status(pct: 93, plugged: true, residual: 67.9)
+        hiccup.chargingStatus = "Failure"
+        _ = ChargePower.record(hiccup)
+        XCTAssertEqual(ChargeLog.active?.startPct, 40)      // still the same session
+        XCTAssertTrue(ChargeLog.sessions.isEmpty)
+        now += 20 * 60_000
+        _ = ChargePower.record(status(pct: 96, charging: true, residual: 70.1))
+        now += 20 * 60_000
+        _ = ChargePower.record(status(pct: 100, plugged: true, residual: 73))
+        XCTAssertNil(ChargeLog.active)
+        XCTAssertEqual(ChargeLog.sessions.count, 1)
+        XCTAssertEqual(ChargeLog.sessions[0].startPct, 40)
+        XCTAssertEqual(ChargeLog.sessions[0].endPct, 100)
+    }
+
+    func testAChargeOnATimerThatWasNeverSeenRunningIsStillLogged() {
+        // Plugged in at 63 %, waiting for the night timer. The phone only sees it again finished at 80 %.
+        _ = ChargePower.record(status(pct: 63, plugged: true, residual: 46.0, lat: 63.4305, lon: 10.3951))
+        XCTAssertNil(ChargeLog.active)
+        now += 80 * 60_000
+        _ = ChargePower.record(status(pct: 64, plugged: true, residual: 46.7, lat: 63.4305, lon: 10.3951))
+        XCTAssertTrue(ChargeLog.sessions.isEmpty)
+        now += 11 * 3_600_000
+        var done = status(pct: 80, plugged: true, residual: 58.4, lat: 63.4305, lon: 10.3951)
+        done.chargingStatus = "Finished"
+        _ = ChargePower.record(done)
+        XCTAssertNil(ChargeLog.active)
+        XCTAssertEqual(ChargeLog.sessions.count, 1)
+        let s = ChargeLog.sessions[0]
+        XCTAssertEqual(s.startPct, 63)
+        XCTAssertEqual(s.endPct, 80)
+        XCTAssertEqual(s.kwh, 58.4 - 46.0, accuracy: 1e-9)
+        XCTAssertEqual(s.end - s.start, 80 * 60_000 + 11 * 3_600_000)
+        // The same finished report again, and unplugging at the same level, add nothing.
+        now += 5 * 60_000
+        _ = ChargePower.record(done)
+        now += 60 * 60_000
+        _ = ChargePower.record(status(pct: 80, residual: 58.4))
+        XCTAssertEqual(ChargeLog.sessions.count, 1)
+
+        // Seen only near the end, still charging: the session starts where it was plugged in.
+        now += 3_600_000
+        _ = ChargePower.record(status(pct: 58, plugged: true, residual: 42.3))
+        now += 10 * 3_600_000
+        _ = ChargePower.record(status(pct: 82, charging: true, residual: 59.9))
+        XCTAssertEqual(ChargeLog.active?.startPct, 58)
     }
 
     func testDemoModeHasItsOwnLog() {
@@ -367,6 +443,9 @@ final class StateTests: XCTestCase {
         XCTAssertEqual(c[1].lat, 63.44)
         XCTAssertEqual(OsmChargers.parse(j, "fuel")[3].name, "Fuel station")
         XCTAssertEqual(Charger.fromJson(c[0].toJson()), c[0])
+        // A value can list several outputs: the biggest counts.
+        XCTAssertEqual(OsmChargers.maxNumber("22 kw;50 kw"), 50)
+        XCTAssertNil(OsmChargers.maxNumber("yes"))
     }
 
     func testAddressesAreShortened() throws {

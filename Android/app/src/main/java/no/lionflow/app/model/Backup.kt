@@ -16,7 +16,8 @@ import java.util.zip.ZipOutputStream
  */
 object Backup {
     private const val MARK = "lionflow-backup.txt"
-    private val skipPrefs = setOf("lf_secure.xml", "lf_door_secure.xml", "demo.xml", "charge_log_demo.xml")
+    // lf_bluetooth.xml (HOOK: Bluetooth cars) is encrypted with this install's key, so it can't be read after a restore elsewhere.
+    internal val skipPrefs = setOf("lf_secure.xml", "lf_door_secure.xml", "lf_bluetooth.xml", "demo.xml", "charge_log_demo.xml")
 
     fun export(ctx: Context): File {
         val data = ctx.applicationInfo.dataDir.let(::File)
@@ -33,8 +34,13 @@ object Backup {
         return out
     }
 
-    /** Puts the data from a backup back and restarts the app. False when the file isn't a LionFlow backup. */
+    /**
+     * Puts the data from a backup back and restarts the app. False when the file isn't a LionFlow backup.
+     * Takes both this app's backup (a zip) and the iPhone app's backup (lionflow-backup.json).
+     */
     fun restore(ctx: Context, uri: Uri): Boolean {
+        val head = ctx.contentResolver.openInputStream(uri)?.use { i -> ByteArray(16).let { b -> b.copyOf(i.read(b).coerceAtLeast(0)) } } ?: return false
+        if (head.isNotEmpty() && head.first() != 'P'.code.toByte()) return restoreFromIphone(ctx, uri)
         val data = File(ctx.applicationInfo.dataDir).canonicalFile
         val tmp = File(ctx.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
         var ok = false
@@ -57,6 +63,88 @@ object Backup {
             dest.parentFile?.mkdirs(); f.copyTo(dest, overwrite = true)
         }
         tmp.deleteRecursively()
+        restart(ctx)
+        return true
+    }
+
+    // ---------------- the iPhone app's backup ----------------
+
+    // How the Android app keeps the settings the iPhone backup has as plain JSON values (see Settings.kt).
+    private val floats = setOf("batteryKwh", "fuelPrice", "tankLiters")
+    private val ints = setOf("smartTemp", "smartCold", "smartWarm", "bgWakeHours", "chargeLimitPct", "chargeWindowFrom", "chargeWindowTo",
+        "chargeWindow2From", "chargeWindow2To", "serviceKm", "serviceMonths")
+    private val longs = setOf("oilChangeMillis")
+    /** Settings that belong to the sign-in on this phone, or to the iPhone only. */
+    private val skipSettings = setOf("brand", "country", "siri")
+    /** The iPhone backup's other values that the Android app keeps with its settings, by the same name. */
+    private val settingValues = setOf("serviceHistory", "tripTags", "tripEdits", "importedTrips", "pendingPrograms")
+
+    /**
+     * The iPhone app's backup (`{mark: "LionFlow backup", settings, values, files}`, see iOS/Core/Backup.swift): the
+     * settings, trip tags and edits, imported trips, service history, car names and photos, the charging log and the
+     * saved trips. Things only the iPhone app uses are left out; the sign-in is not in the file.
+     */
+    private fun restoreFromIphone(ctx: Context, uri: Uri): Boolean {
+        val j = try {
+            org.json.JSONObject(ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return false)
+        } catch (_: Exception) { return false }
+        if (j.optString("mark") != "LionFlow backup") return false
+        val settings = j.optJSONObject("settings") ?: return false
+        val values = j.optJSONObject("values") ?: org.json.JSONObject()
+        val files = j.optJSONObject("files") ?: org.json.JSONObject()
+
+        val sp = ctx.getSharedPreferences("lf_settings", Context.MODE_PRIVATE).edit()
+        for (k in settings.keys()) {
+            if (k in skipSettings || settings.isNull(k)) continue
+            val v = settings.get(k)
+            when {
+                k in floats -> sp.putFloat(k, settings.optDouble(k, 0.0).toFloat())
+                k in ints -> sp.putInt(k, settings.optInt(k))
+                k in longs -> sp.putLong(k, settings.optLong(k))
+                v is Boolean -> sp.putBoolean(k, v)
+                v is String -> sp.putString(k, v)
+            }
+        }
+        val log = ctx.getSharedPreferences("charge_log", Context.MODE_PRIVATE).edit()
+        for (k in values.keys()) {
+            val v = values.get(k)
+            when {
+                k in settingValues || k.startsWith("carName_") || k.startsWith("mildHybridOverride_") -> (v as? String)?.let { sp.putString(k, it) }
+                k.startsWith("plugInSeen_") -> sp.putBoolean(k, v == true || v == "true")
+                k.startsWith("photo_") -> (v as? String)?.let { name ->
+                    val file = name.substringAfterLast('/')
+                    if (file.startsWith("car_photo_")) sp.putString(k, File(ctx.filesDir, file).absolutePath)
+                }
+                // The charging log: sessions, the one going on, and the places with their prices.
+                k.startsWith("log.") -> {
+                    val key = k.removePrefix("log.")
+                    val text = v as? String ?: continue
+                    when {
+                        key == "places" || key.startsWith("sessions") || key.startsWith("active") -> log.putString(key, text)
+                        key.startsWith("healthKwh") -> text.toFloatOrNull()?.let { log.putFloat(key, it) }
+                        key.startsWith("healthFrom") -> text.toLongOrNull()?.let { log.putLong(key, it) }
+                    }
+                }
+            }
+        }
+        // The saved trips (trip-history/<car>.json) and the car photos (car_photo_<vin>.jpg), nowhere else.
+        val root = ctx.filesDir.canonicalFile
+        for (path in files.keys()) {
+            val parts = path.split('/')
+            val ok = (parts.size == 2 && parts[0] == "trip-history" && parts[1].endsWith(".json") && !parts[1].startsWith(".")) ||
+                (parts.size == 1 && parts[0].startsWith("car_photo_"))
+            if (!ok) continue
+            val bytes = try { android.util.Base64.decode(files.optString(path), android.util.Base64.DEFAULT) } catch (_: Exception) { continue }
+            val f = File(root, path).canonicalFile
+            if (!f.path.startsWith(root.path + File.separator)) continue
+            f.parentFile?.mkdirs(); f.writeBytes(bytes)
+        }
+        sp.commit(); log.commit()
+        restart(ctx)
+        return true
+    }
+
+    private fun restart(ctx: Context) {
         // Start again at once, so nothing in memory writes the old settings back over the restored ones.
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         if (launch != null) {
@@ -64,6 +152,5 @@ object Backup {
             (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).set(AlarmManager.RTC, System.currentTimeMillis() + 600, pi)
         }
         Runtime.getRuntime().exit(0)
-        return true
     }
 }

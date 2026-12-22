@@ -16,7 +16,7 @@ settings:
     # The App Group the app shares with its widget. The TestFlight build sets its own (see .github/workflows/ios.yml).
     LF_APP_GROUP: group.$(LF_BUNDLE_ID)
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.3.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     DEAD_CODE_STRIPPING: "YES"
@@ -73,11 +73,24 @@ targets:
         # Now and then iOS starts the app in the background to read the car for the widget.
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [no.lionflow.app.refresh]
+        # Charging and pre-heating on the Lock Screen (iOS 16.1 and newer).
+        NSSupportsLiveActivities: true
+        # CarPlay (see LionFlow/CarPlay.swift): used once Apple has granted LionFlow a CarPlay entitlement.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
     # The App Group the app shares with its widget (sideloading tools rename it: see Core/WidgetSnapshot.swift).
     entitlements:
       path: LionFlow/LionFlow.entitlements
       properties:
         com.apple.security.application-groups: [$(LF_APP_GROUP)]
+        # CarPlay (granted by Apple): the chargers list (EV charging) and the car's state and controls (driving task).
+        com.apple.developer.carplay-charging: true
+        com.apple.developer.carplay-driving-task: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(LF_BUNDLE_ID)
@@ -126,6 +139,8 @@ targets:
     sources:
       - path: Widget
       - path: Core/WidgetSnapshot.swift
+      # Shared with the app: what the charging / pre-heating Live Activity shows.
+      - path: LionFlow/LiveChargeAttributes.swift
     info:
       path: Widget/Info.plist
       properties:

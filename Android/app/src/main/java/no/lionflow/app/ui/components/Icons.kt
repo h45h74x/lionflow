@@ -58,6 +58,7 @@ object LfIcons {
     val Menu = stroke("menu", "M4 7h16M4 12h16M4 17h16")
     val Moon = stroke("moon", "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z")
     val Pin = stroke("pin", "M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z", circle(12f, 10f, 2.5f))
+    val Heart = stroke("heart", "M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z")
     val Bulb = stroke("bulb", "M12 3a6 6 0 0 0-3 11.2V17h6v-2.8A6 6 0 0 0 12 3z", "M10 21h4")
     val Horn = stroke("horn", "M4 10v4h4l6 4V6l-6 4z", "M18 9a4 4 0 0 1 0 6")
     val Camera = stroke("camera", "M4 7h3l2-3h6l2 3h3v13H4z", circle(12f, 13f, 3.5f))

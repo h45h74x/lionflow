@@ -132,29 +132,52 @@ final class WatchModel: ObservableObject {
         return sent
     }
 
-    func refresh() {
+    /** Counts the questions to the phone: a wait that ran out only ends the wait for its own question. */
+    private var asks = 0
+    /** When the watch started waiting for the phone (nil while it isn't). */
+    private var waitingSince: Date?
+    /** The time now (a test can set it). */
+    var now: () -> Date = { Date() }
+
+    private func begin() -> Int {
+        asks += 1
         busy = true
+        waitingSince = now()
+        return asks
+    }
+
+    func refresh() {
+        let ask = begin()
         if !post(WatchWire.statusPath) { busy = false }
-        // If the phone app doesn't answer (closed and not reachable), stop waiting after a while.
+        // If the phone doesn't answer (closed, or its answer was lost while the watch's screen was off), stop waiting
+        // after a while, also when an earlier status is shown: otherwise the buttons would stay grey.
         later(30) {
-            if self.busy && self.state == nil {
+            if self.busy && self.asks == ask {
                 self.busy = false
-                self.noPhone = true
+                if self.state == nil { self.noPhone = true }
             }
         }
     }
 
     /** Only offered when more than one car is registered on the phone. */
     func nextCar() {
-        busy = true
+        _ = begin()
         message = nil
         if !post(WatchWire.cmdPath, "nextcar") { busy = false }
     }
 
     func command(_ cmd: String) {
-        busy = true
+        _ = begin()
         message = nil
         if !post(WatchWire.cmdPath, cmd) { busy = false }
+    }
+
+    /// The watch app is on screen again. The phone answers a command within about two minutes; an answer sent while
+    /// the watch's screen was off can be lost, and then the watch would wait for ever with grey buttons. After that
+    /// long, stop waiting. Then the car is read again (unless the watch is still waiting for an answer).
+    func cameBack() {
+        if busy, let since = waitingSince, now().timeIntervalSince(since) > 150 { busy = false }
+        if !busy { refresh() }
     }
 
     /** The phone could not be reached after all (the watch found out a moment after sending). */
@@ -170,6 +193,8 @@ final class WatchModel: ObservableObject {
         case WatchWire.statusReply:
             busy = false
             garage = WatchWire.garage(j)
+            // The accent colour chosen on the phone.
+            if let n = j["accent"] as? NSNumber, n.int64Value != 0 { WatchAccent.argb = n.int64Value }
             if j["error"] != nil {
                 message = WatchWire.string(j, "error")
                 return
@@ -338,6 +363,93 @@ enum WatchText {
             "Close": "Chiudi",
             "Cancel": "Annulla",
         ],
+        "hu": [
+            "Battery": "Akkumulátor",
+            "Fuel": "Üzemanyag",
+            "Range": "Hatótáv",
+            "Today": "Ma",
+            "Yesterday": "Tegnap",
+            "Unlock": "Kinyitás",
+            "Lock": "Bezárás",
+            "Flash lights": "Villogtatás",
+            "Pre-heat": "Előfűtés",
+            "Car is at": "Az autó itt van:",
+            "Refresh": "Frissítés",
+            "Getting car status…": "Az autó állapotának lekérése…",
+            "Open LionFlow on your phone. The watch gets its data from there.": "Nyisd meg a LionFlow-t a telefonon. Az óra onnan kapja az adatokat.",
+            "Unlock the car?": "Kinyitod az autót?",
+            "Lock the car?": "Bezárod az autót?",
+            "Flash the lights?": "Villogtatod a lámpákat?",
+            "Start pre-heating?": "Elindítod az előfűtést?",
+            "Yes": "Igen",
+            "No": "Nem",
+            "Sending to the car…": "Küldés az autónak…",
+            "Updated %s": "Frissítve: %s",
+            "Switch car": "Autóváltás",
+            "Garage door": "Garázskapu",
+            "Open / close": "Nyitás / zárás",
+            "Open": "Nyitás",
+            "Close": "Zárás",
+            "Cancel": "Mégse",
+        ],
+        "cs": [
+            "Battery": "Baterie",
+            "Fuel": "Palivo",
+            "Range": "Dojezd",
+            "Today": "Dnes",
+            "Yesterday": "Včera",
+            "Unlock": "Odemknout",
+            "Lock": "Zamknout",
+            "Flash lights": "Bliknout světly",
+            "Pre-heat": "Předklimatizace",
+            "Car is at": "Auto je na místě:",
+            "Refresh": "Obnovit",
+            "Getting car status…": "Načítání stavu auta…",
+            "Open LionFlow on your phone. The watch gets its data from there.": "Otevřete LionFlow v telefonu. Hodinky z něj získávají data.",
+            "Unlock the car?": "Odemknout auto?",
+            "Lock the car?": "Zamknout auto?",
+            "Flash the lights?": "Bliknout světly?",
+            "Start pre-heating?": "Spustit předklimatizaci?",
+            "Yes": "Ano",
+            "No": "Ne",
+            "Sending to the car…": "Odesílání do auta…",
+            "Updated %s": "Aktualizováno %s",
+            "Switch car": "Přepnout auto",
+            "Garage door": "Garážová vrata",
+            "Open / close": "Otevřít / zavřít",
+            "Open": "Otevřít",
+            "Close": "Zavřít",
+            "Cancel": "Zrušit",
+        ],
+        "sl": [
+            "Battery": "Baterija",
+            "Fuel": "Gorivo",
+            "Range": "Doseg",
+            "Today": "Danes",
+            "Yesterday": "Včeraj",
+            "Unlock": "Odkleni",
+            "Lock": "Zakleni",
+            "Flash lights": "Utripni z lučmi",
+            "Pre-heat": "Predgrevanje",
+            "Car is at": "Avto je na lokaciji:",
+            "Refresh": "Osveži",
+            "Getting car status…": "Pridobivanje stanja avta…",
+            "Open LionFlow on your phone. The watch gets its data from there.": "Odprite LionFlow v telefonu. Ura od tam dobi podatke.",
+            "Unlock the car?": "Odklenem avto?",
+            "Lock the car?": "Zaklenem avto?",
+            "Flash the lights?": "Utripnem z lučmi?",
+            "Start pre-heating?": "Zaženem predgrevanje?",
+            "Yes": "Da",
+            "No": "Ne",
+            "Sending to the car…": "Pošiljanje v avto…",
+            "Updated %s": "Posodobljeno %s",
+            "Switch car": "Zamenjaj avto",
+            "Garage door": "Garažna vrata",
+            "Open / close": "Odpri / zapri",
+            "Open": "Odpri",
+            "Close": "Zapri",
+            "Cancel": "Prekliči",
+        ],
     ]
 
     /** "nb" for a watch set to Norwegian ("nb-NO", "no", "nn"), "fr" for "fr-CA", and so on. */
@@ -353,4 +465,13 @@ enum WatchText {
 
     /** "Updated 3 min ago". */
     static func updated(_ when: String) -> String { t("Updated %s").replacingOccurrences(of: "%s", with: when) }
+}
+
+/// The accent colour chosen on the phone (LionFlow's lime until the phone has said otherwise), kept on the watch.
+enum WatchAccent {
+    static let lime: Int64 = 0xFFC6F36B
+    static var argb: Int64 {
+        get { (UserDefaults.standard.object(forKey: "lf_watch_accent") as? NSNumber)?.int64Value ?? lime }
+        set { UserDefaults.standard.set(NSNumber(value: newValue), forKey: "lf_watch_accent") }
+    }
 }

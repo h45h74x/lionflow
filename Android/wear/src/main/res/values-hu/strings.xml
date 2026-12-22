@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LionFlow</string>
+    <string name="battery">Akkumulátor</string>
+    <string name="fuel">Üzemanyag</string>
+    <string name="range">Hatótáv</string>
+    <string name="today">Ma</string>
+    <string name="yesterday">Tegnap</string>
+    <string name="unlock">Kinyitás</string>
+    <string name="lock">Bezárás</string>
+    <string name="flash">Villogtatás</string>
+    <string name="preheat">Előfűtés</string>
+    <string name="find_car">Az autó itt van:</string>
+    <string name="refresh">Frissítés</string>
+    <string name="loading">Az autó állapotának lekérése…</string>
+    <string name="no_phone">Nyisd meg a LionFlow-t a telefonon. Az óra onnan kapja az adatokat.</string>
+    <string name="confirm_unlock">Kinyitod az autót?</string>
+    <string name="confirm_lock">Bezárod az autót?</string>
+    <string name="confirm_flash">Villogtatod a lámpákat?</string>
+    <string name="confirm_preheat">Elindítod az előfűtést?</string>
+    <string name="yes">Igen</string>
+    <string name="no">Nem</string>
+    <string name="sending">Küldés az autónak…</string>
+    <string name="updated" formatted="false">Frissítve: %s</string>
+    <string name="switch_car">Autóváltás</string>
+    <string name="garage_door">Garázskapu</string>
+    <string name="open_close">Nyitás / zárás</string>
+    <string name="open">Nyitás</string>
+    <string name="close">Zárás</string>
+    <string name="cancel">Mégse</string>
+</resources>

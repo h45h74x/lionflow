@@ -13,7 +13,7 @@ import java.util.TimeZone
  */
 object Reports {
     /** How to word and format things: the user's units and language. */
-    class Units(val miles: Boolean, val fahrenheit: Boolean, val locale: Locale = Locale.US, val zone: TimeZone = TimeZone.getDefault(), val tr: (String) -> String = { it })
+    class Units(val miles: Boolean, val fahrenheit: Boolean, val locale: Locale = Locale.US, val zone: TimeZone = TimeZone.getDefault(), val fuelEconomyUnit: String = "l100", val tr: (String) -> String = { it })
 
     data class Stat(val value: String, val label: String)
 
@@ -61,7 +61,9 @@ object Reports {
 
     private class Ctx(val u: Units, val fuel: Boolean) {
         fun tr(s: String, vararg a: String): String { var t = u.tr(s); a.forEachIndexed { i, v -> t = t.replace("{$i}", v) }; return t }
-        val per100 = if (fuel) "l/100 km" else "kWh/100 km"
+        val per100 = if (fuel) FuelEconomy.unit(u.fuelEconomyUnit) else "kWh/100 km"
+        fun shown(v: Double): Double = if (fuel) FuelEconomy.value(v, u.fuelEconomyUnit) ?: 0.0 else v
+        fun consumption(v: Double): String = if (fuel) FuelEconomy.number(v, u.fuelEconomyUnit) else f1(v)
         val unit = if (fuel) "l" else "kWh"
         fun dist(km: Double) = if (u.miles) n0(km * MI) + " mi" else n0(km) + " km"
         fun speed(kmh: Double) = if (u.miles) "${Math.round(kmh * MI)} mph" else "${Math.round(kmh)} km/h"
@@ -151,7 +153,7 @@ object Reports {
         }
         val monthAvg = byMonth.mapNotNull { m ->
             val a = x.avg(m.value) ?: return@mapNotNull null
-            Bar(x.month(m.value.first().startMillis!!), x.dist(m.value.filter { x.usable(it) }.sumOf { it.distanceKm }), listOf(a), listOf(f1(a)))
+            Bar(x.month(m.value.first().startMillis!!), x.dist(m.value.filter { x.usable(it) }.sumOf { it.distanceKm }), listOf(x.shown(a)), listOf(x.consumption(a)))
         }
 
         // Weekdays, Monday first.
@@ -182,7 +184,7 @@ object Reports {
         if (estimated > 0) notes += x.tr("The car reported no energy for {0} trips; LionFlow worked it out from the battery level.", estimated.toString())
         return Page(
             x.tr("Driving overview"), x.tr("Everything LionFlow has about your trips, {0} – {1}", x.day(first), x.day(last)),
-            listOf(Stat(x.dist(km), x.tr("Total distance")), Stat(avg?.let { f1(it) } ?: "—", x.per100), Stat(n0(trips.size.toDouble()), x.tr("Trips"))),
+            listOf(Stat(x.dist(km), x.tr("Total distance")), Stat(avg?.let { x.consumption(it) } ?: "—", x.per100), Stat(n0(trips.size.toDouble()), x.tr("Trips"))),
             blocks, notes,
         )
     }
@@ -204,7 +206,7 @@ object Reports {
             if (km < 20) null else Row(i, km, a)
         }.sortedBy { it.i }
         fun label(i: Int) = x.tempRange(TEMP_EDGES.getOrNull(i - 1), TEMP_EDGES.getOrNull(i))
-        val bars = rows.map { Bar(label(it.i), x.dist(it.km), listOf(it.avg), listOf(f1(it.avg))) }
+        val bars = rows.map { Bar(label(it.i), x.dist(it.km), listOf(x.shown(it.avg)), listOf(x.consumption(it.avg))) }
         val blocks = arrayListOf<Block>(Bars(x.tr("Consumption by temperature"), x.per100, emptyList(), bars))
         // The coldest range against the range where the car uses least.
         val solid = rows.filter { it.km >= 50 }
@@ -239,7 +241,7 @@ object Reports {
         val bars = labels.indices.mapNotNull { i ->
             val list = bySpeed[i].orEmpty()
             val a = x.avg(list) ?: return@mapNotNull null
-            Bar(labels[i], "", listOf(a), listOf(f1(a)), side = x.dist(list.sumOf { it.distanceKm }))
+            Bar(labels[i], "", listOf(x.shown(a)), listOf(x.consumption(a)), side = x.dist(list.sumOf { it.distanceKm }))
         }
         val blocks = arrayListOf<Block>(Bars(x.tr("Consumption by average speed"), x.per100, emptyList(), bars))
         // Temperature against speed.
@@ -252,7 +254,7 @@ object Reports {
                     val list = cells[r to cIdx]?.map { it.first }.orEmpty()
                     val a = x.avg(list) ?: return@map null
                     val km = list.sumOf { it.distanceKm }
-                    Cell(f1(a), x.dist(km), ((a - all) / all / 0.3).coerceIn(-1.0, 1.0), km < 50)
+                    Cell(x.consumption(a), x.dist(km), ((a - all) / all / 0.3).coerceIn(-1.0, 1.0), km < 50)
                 }
                 if (row.all { it == null }) null else x.tempRange(TEMP_ROWS.getOrNull(r - 1), TEMP_ROWS.getOrNull(r)) to row
             }
@@ -263,7 +265,7 @@ object Reports {
         val stats = ArrayList<Stat>()
         if (sec > 0) stats += Stat(x.speed(ok.filter { (it.durationSec ?: 0.0) > 0 }.sumOf { it.distanceKm } / (sec / 3600)), x.tr("Average speed"))
         if (fastest != null) stats += Stat(x.speed(fastest.avgSpeedKmh!!), x.tr("Fastest trip (average)"))
-        if (all != null) stats += Stat(f1(all), x.per100)
+        if (all != null) stats += Stat(x.consumption(all), x.per100)
         return Page(
             x.tr("Speed & temperature"), x.tr("What the car uses at different average speeds"), stats, blocks,
             listOf(x.tr("Speed is the average over a whole trip, stops included, so a motorway trip with queues counts as slower. Grey cells: little driving, so the figure says less.")),
@@ -280,7 +282,7 @@ object Reports {
         val use = labels.indices.mapNotNull { i ->
             val list = byLen[i].orEmpty()
             val a = x.avg(list) ?: return@mapNotNull null
-            Bar(labels[i], "", listOf(a), listOf(f1(a)), side = x.dist(list.filter { x.usable(it) }.sumOf { it.distanceKm }))
+            Bar(labels[i], "", listOf(x.shown(a)), listOf(x.consumption(a)), side = x.dist(list.filter { x.usable(it) }.sumOf { it.distanceKm }))
         }
         val counts = labels.indices.map { i ->
             val n = byLen[i]?.size ?: 0
@@ -299,8 +301,8 @@ object Reports {
         }
         val fair = trips.filter { x.usable(it) && it.distanceKm >= 10 }
         fun per(t: Trip) = x.energy(t)!! / t.distanceKm * 100
-        fair.minByOrNull { per(it) }?.let { rec += x.tr("Most efficient trip") to (f1(per(it)) + " " + x.per100 + " · " + x.dist(it.distanceKm) + " · " + on(it)) }
-        fair.maxByOrNull { per(it) }?.let { rec += x.tr("Thirstiest trip") to (f1(per(it)) + " " + x.per100 + " · " + x.dist(it.distanceKm) + " · " + on(it)) }
+        fair.minByOrNull { per(it) }?.let { rec += x.tr("Most efficient trip") to (x.consumption(per(it)) + " " + x.per100 + " · " + x.dist(it.distanceKm) + " · " + on(it)) }
+        fair.maxByOrNull { per(it) }?.let { rec += x.tr("Thirstiest trip") to (x.consumption(per(it)) + " " + x.per100 + " · " + x.dist(it.distanceKm) + " · " + on(it)) }
         trips.filter { (it.avgSpeedKmh ?: 0.0) > 0 && it.distanceKm >= 10 }.maxByOrNull { it.avgSpeedKmh!! }?.let {
             rec += x.tr("Highest average speed") to (x.speed(it.avgSpeedKmh!!) + " · " + x.dist(it.distanceKm) + " · " + on(it))
         }
@@ -380,7 +382,7 @@ object Reports {
         blocks += Bars(x.tr("Where you charge"), "", emptyList(), places, color = 1)
         blocks += Bars(x.tr("Battery level when charging starts"), "", emptyList(), starts, color = 2)
         val notes = arrayListOf(x.tr("Energy is what went into the battery: measured by the car when it reports it, otherwise worked out from the % charged and the battery size. Losses in the charger and cable are not counted."))
-        notes += if (priced.isEmpty()) x.tr("Set your prices in the charging log on the Charging tab to see costs here.")
+        notes += if (priced.isEmpty()) x.tr("Set your prices in the charging log on the Battery tab to see costs here.")
         else if (priced.size < all.size) x.tr("Costs use the prices set in the charging log; {0} of {1} sessions have a price.", priced.size.toString(), all.size.toString())
         else x.tr("Costs use the prices set in the charging log.")
         return Page(

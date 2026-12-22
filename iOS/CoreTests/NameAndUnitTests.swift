@@ -26,6 +26,20 @@ final class NameAndUnitTests: XCTestCase {
         XCTAssertEqual(SettingsStore.brandName("My Peugeot", .peugeot), "My Peugeot")
     }
 
+    func testFuelEconomyPreferenceAndConversion() {
+        var s = AppSettings()
+        XCTAssertEqual(s.fuelEconomyUnit, "l100")
+        XCTAssertEqual(FuelEconomy.format(10, s.fuelEconomyUnit), "10.0 l/100 km")
+        s.fuelEconomyUnit = "mpg"
+        XCTAssertEqual(AppSettings(s.toJSON()).fuelEconomyUnit, "mpg")
+        XCTAssertEqual(FuelEconomy.format(10, s.fuelEconomyUnit), "28.2 MPG")
+        XCTAssertEqual(FuelEconomy.format(5, s.fuelEconomyUnit), "56.5 MPG")
+        XCTAssertNil(FuelEconomy.value(0, "mpg"))
+        XCTAssertNil(FuelEconomy.value(-1, "mpg"))
+        XCTAssertNil(FuelEconomy.value(.infinity, "mpg"))
+        XCTAssertEqual(FuelEconomy.format(10, "unknown"), "10.0 l/100 km")
+    }
+
     func testSpeedsFollowTheDistanceUnit() {
         var s = AppSettings()
         s.distanceUnit = "km"

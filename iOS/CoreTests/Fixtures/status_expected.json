@@ -40,6 +40,7 @@
   "fuelRangeKm": null,
   "isMildHybrid": false,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -186,6 +187,7 @@
   "fuelRangeKm": null,
   "isMildHybrid": false,
   "heading": null,
+  "signalQuality": "9",
   "privacyState": "Geolocation",
   "fogLightsOn": [],
   "alarmOn": "false",
@@ -315,6 +317,7 @@
   "fuelRangeKm": "530.0",
   "isMildHybrid": false,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -459,6 +462,7 @@
   "fuelRangeKm": "530.0",
   "isMildHybrid": false,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -597,6 +601,7 @@
   "fuelRangeKm": "530.0",
   "isMildHybrid": false,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -742,6 +747,7 @@
   "fuelRangeKm": "530.0",
   "isMildHybrid": false,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -887,6 +893,7 @@
   "fuelRangeKm": "530.0",
   "isMildHybrid": false,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -1030,6 +1037,7 @@
   "fuelRangeKm": "530.0",
   "isMildHybrid": true,
   "heading": "287.0",
+  "signalQuality": "9",
   "privacyState": "None",
   "fogLightsOn": [
    "Front Left",
@@ -1168,6 +1176,7 @@
   "fuelRangeKm": "410.0",
   "isMildHybrid": false,
   "heading": null,
+  "signalQuality": null,
   "privacyState": null,
   "fogLightsOn": [],
   "alarmOn": null,
@@ -1240,6 +1249,7 @@
   "fuelRangeKm": null,
   "isMildHybrid": false,
   "heading": null,
+  "signalQuality": null,
   "privacyState": null,
   "fogLightsOn": [],
   "alarmOn": null,
@@ -1300,6 +1310,7 @@
   "fuelRangeKm": null,
   "isMildHybrid": false,
   "heading": null,
+  "signalQuality": null,
   "privacyState": "Full",
   "fogLightsOn": [],
   "alarmOn": null,
@@ -1363,6 +1374,7 @@
   "fuelRangeKm": null,
   "isMildHybrid": false,
   "heading": null,
+  "signalQuality": null,
   "privacyState": null,
   "fogLightsOn": [],
   "alarmOn": null,

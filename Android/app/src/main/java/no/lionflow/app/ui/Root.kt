@@ -95,7 +95,7 @@ fun LionFlowRoot(vm: AppViewModel, platform: Platform) {
         }
     }
 
-    LionFlowTheme(settings.theme) {
+    LionFlowTheme(settings.theme, settings.accent) {
         CompositionLocalProvider(LocalPlatform provides platform, LocalConfirm provides confirm) {
             val c = LocalLf.current
             Box(Modifier.fillMaxSize().background(c.bg)) {
@@ -191,7 +191,7 @@ private data class NavItem(val tab: Tab, val label: String, val icon: ImageVecto
 /** All tabs in menu order. The phone menu shows as many as fit; the rest go under "More". */
 private val allTabs = listOf(
     NavItem(Tab.Home, "Home", LfIcons.Home),
-    NavItem(Tab.Charging, "Charging", LfIcons.Bolt),
+    NavItem(Tab.Charging, "Battery", LfIcons.Bolt),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
     NavItem(Tab.Trips, "History", LfIcons.Route),
     NavItem(Tab.Map, "Map", LfIcons.Map),
@@ -201,7 +201,7 @@ private val allTabs = listOf(
 )
 private val railTabs = listOf(
     NavItem(Tab.Home, "Home", LfIcons.Home),
-    NavItem(Tab.Charging, "Charging", LfIcons.Bolt),
+    NavItem(Tab.Charging, "Battery", LfIcons.Bolt),
     NavItem(Tab.Map, "Map", LfIcons.Map),
     NavItem(Tab.Climate, "Climate", LfIcons.Thermo),
     NavItem(Tab.Trips, "History", LfIcons.Route),
@@ -320,7 +320,7 @@ private fun TabContent(vm: AppViewModel, ui: UiState, settings: AppSettings, wid
     if (ui.tab == Tab.Map) { MapScreen(vm, ui, settings); return }
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = ui.refreshing,
-        onRefresh = { vm.refresh() },
+        onRefresh = { vm.refresh() },  // pulling down only reads Peugeot's server; it never wakes the car
         modifier = Modifier.fillMaxSize(),
     ) { TabScreens(vm, ui, settings, wide, expanded) }
 }
@@ -361,8 +361,8 @@ fun ScreenColumn(wide: Boolean = false, maxWidth: Int = 720, content: @Composabl
 
 fun fmtDistance(km: Double?, s: AppSettings): String {
     if (km == null) return "—"
-    return if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%,d mi", Math.round(km * 0.621371))
-    else String.format(java.util.Locale.US, "%,d km", Math.round(km))
+    return if (s.distanceUnit == "mi") String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d mi", Math.round(km * 0.621371))
+    else String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d km", Math.round(km))
 }
 
 /** A speed in the unit chosen for distances: "80 km/h" or "50 mph". */

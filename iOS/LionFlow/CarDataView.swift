@@ -96,7 +96,7 @@ private func plainRows(_ st: VehicleStatus, _ s: AppSettings) -> [RowSection] {
         ("Charging", charging),
         ("Fuel", fuelLevel.map { "\(whole($0)) %" }),
         ("Fuel range", fuelRange.map { fmtDistance($0, s) }),
-        ("Average since new", FuelStats.lifetimeLPer100(st).map { "≈ \(one($0)) l/100 km" }),
+        ("Average since new", FuelStats.lifetimeLPer100(st).map { "≈ " + FuelEconomy.format($0, s.fuelEconomyUnit) }),
         ("Fuel since new", FuelStats.lifetimeLiters(st).map { "≈ \(whole($0)) l" }),
         ("12 V battery", battery12(st)),
     ])
@@ -124,6 +124,7 @@ private func plainRows(_ st: VehicleStatus, _ s: AppSettings) -> [RowSection] {
     section("Position", [
         ("Latitude, longitude", position),
         ("Facing", st.heading.map { "\(CarData.compass($0)) · \(whole($0))°" }),
+        ("Mobile signal", Signal.bars(st.signalQuality).map { "\(tr(Signal.word($0))) · \($0)/5 (\(st.signalQuality ?? 0))" }),
     ])
 
     var service: [String] = []
@@ -229,7 +230,9 @@ struct HomeEditor: View {
         switch i.needs {
         case "battery": return Caps.battery(model.ui.status)
         case "fuel": return Caps.fuel(model.ui.status)
-        case "garage": return GarageDoor.shared.configured
+        case "climate": return Caps.climate(model.ui.status)
+        // The watch has the first door only.
+        case "garage": return target == "watch" ? GarageDoor.shared.configured : GarageDoor.anyConfigured
         default: return true
         }
     }

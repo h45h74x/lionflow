@@ -219,7 +219,9 @@ enum Consumption {
 enum ChargeCurve {
     static func power(_ soc: Double, _ chargerKw: Double, _ carMaxKw: Double) -> Double {
         let f: Double
-        if soc < 8 { f = 0.9 } else if soc < 20 { f = 1.0 } else if soc < 80 { f = 1.0 - (soc - 20) / 60 * 0.65 } else { f = 0.35 - (soc - 80) / 20 * 0.27 }
+        // Above about 75 % the power falls off fast: 80–85 % takes about twice as long as 60–65 %.
+        if soc < 8 { f = 0.9 } else if soc < 20 { f = 1.0 } else if soc < 75 { f = 1.0 - (soc - 20) / 60 * 0.65 }
+        else if soc < 80 { f = 0.404 - (soc - 75) / 5 * 0.124 } else if soc < 90 { f = 0.28 - (soc - 80) / 10 * 0.12 } else { f = 0.16 - (soc - 90) / 10 * 0.10 }
         return Swift.max(Swift.min(chargerKw, carMaxKw * f), 3.0)
     }
 

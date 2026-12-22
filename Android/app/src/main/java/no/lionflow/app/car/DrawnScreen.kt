@@ -45,7 +45,9 @@ internal class CarUi(val ctx: CarContext) {
     val backTapSeen: Boolean get() = try { CarHub.app(ctx).settings.raw(BACK_TAP) == "1" } catch (_: Exception) { false }
     fun sawBackTap() { try { if (!backTapSeen) CarHub.app(ctx).settings.setRaw(BACK_TAP, "1") } catch (_: Exception) { } }
 
-    private var lastLog = ""
+    /** The last line logged (also read by the tests, to show what went wrong). */
+    var lastLog = ""
+        private set
     private var lastLogAt = 0L
 
     /** Goes to Settings › Command & error log on the phone, so a problem in the car can be traced afterwards. */
@@ -175,13 +177,18 @@ internal abstract class DrawnScreen(ctx: CarContext, protected val ui: CarUi) : 
         // The title is drawn beside these buttons, so it needs to know how much room they take.
         val icons = shownBtns.count { it.title == null }; val chars = shownBtns.sumOf { it.title?.length ?: 0 }
         if (icons != hostIcons || chars != hostChars) { hostIcons = icons; hostChars = chars; redraw() }
+        // If Android Auto won't take the buttons as they are: first without their own colours (some versions don't
+        // take a colour on these buttons), then only the icons, without being kept on show.
         return try { template(shownBtns, true) } catch (e: Exception) {
             ui.log("template of ${javaClass.simpleName}", e)
-            template(shownBtns.filter { it.title == null }.ifEmpty { listOf(Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true) }) }, false)
+            try { template(shownBtns, true, colours = false) } catch (e2: Exception) {
+                ui.log("template of ${javaClass.simpleName} without colours", e2)
+                template(shownBtns.filter { it.title == null }.ifEmpty { listOf(Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true) }) }, false)
+            }
         }
     }
 
-    private fun template(btns: List<Btn>, full: Boolean): Template {
+    private fun template(btns: List<Btn>, full: Boolean, colours: Boolean = true): Template {
         val strip = ActionStrip.Builder()
         // Android Auto draws its buttons dark; in the light look they are made light, with dark icons.
         val light = !CarTheme.refresh(carContext).dark
@@ -191,7 +198,7 @@ internal abstract class DrawnScreen(ctx: CarContext, protected val ui: CarUi) : 
             if (b.title != null) a.setTitle(b.title)
             else a.setIcon(b.custom?.let { c -> if (light && b.tint == null) CarIcon.Builder(c).setTint(ink).build() else c }
                 ?: carContext.icon(if (b.icon != 0) b.icon else R.drawable.ic_car_refresh, b.tint ?: if (light) ink else null))
-            if (full && light && b.title == null) a.setBackgroundColor(CarColor.createCustom(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt()))
+            if (full && colours && light && b.title == null) a.setBackgroundColor(CarColor.createCustom(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt()))
             a.setOnClickListener { ui.safe("button") { b.run() } }
             // Kept on show: buttons that fade away would make the free part of the screen, and so the layout, jump.
             if (full) a.setFlags(Action.FLAG_IS_PERSISTENT)
@@ -203,7 +210,7 @@ internal abstract class DrawnScreen(ctx: CarContext, protected val ui: CarUi) : 
             val m = ActionStrip.Builder()
             for (b in onMap) {
                 val a = Action.Builder().setIcon(b.custom ?: carContext.icon(if (b.icon != 0) b.icon else R.drawable.ic_car_refresh, b.tint ?: if (light) ink else null))
-                if (light) a.setBackgroundColor(CarColor.createCustom(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt()))
+                if (light && colours) a.setBackgroundColor(CarColor.createCustom(0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt()))
                 a.setOnClickListener { ui.safe("map button") { b.run() } }
                 a.setFlags(Action.FLAG_IS_PERSISTENT)
                 m.addAction(a.build())

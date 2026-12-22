@@ -4,8 +4,11 @@ import no.lionflow.app.door.DoorException
 import no.lionflow.app.door.DoorState
 import no.lionflow.app.door.GateApi
 import no.lionflow.app.door.HomeAssistantApi
+import no.lionflow.app.door.LinksApi
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,5 +93,16 @@ class GarageDoorTest {
         assertEquals(listOf("cover.garage", "cover.blinds"), covers.map { it.id })
         assertEquals(DoorState.CLOSING, covers[0].state)
         assertEquals("Garasje", covers[0].name)
+    }
+
+    @Test fun shellyCloudLinks() {
+        assertTrue(LinksApi.isShellyCloud("shelly-103-eu.shelly.cloud"))
+        assertFalse(LinksApi.isShellyCloud("maker.ifttt.com"))
+        assertFalse(LinksApi.isShellyCloud("notshelly.cloud"))
+        assertEquals("Device not found!", LinksApi.refusal("{\"isok\":false,\"errors\":{\"device_not_found\":\"Device not found!\"}}"))
+        assertEquals("isok: false", LinksApi.refusal("{\"isok\":false}"))
+        assertNull(LinksApi.refusal("{\"isok\":true,\"data\":{}}"))
+        assertNull(LinksApi.refusal("Congratulations! You've fired the event"))
+        assertNull(LinksApi.refusal("[]"))
     }
 }

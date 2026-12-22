@@ -28,6 +28,19 @@ class Palette(
     /** The part of a route already driven, and other "done" marks. */
     val driven: Int,
 ) {
+    /** The same palette with the accent colour from the phone's Settings (lime keeps it as it is). */
+    fun withAccent(setting: String): Palette {
+        val a = no.lionflow.app.model.AccentColor.of(setting.ifBlank { "lime" })
+        // The light look has the same colour in a dark tone, with white text on it.
+        if (!dark) return Palette(dark, bg, card, raised, line, text, muted,
+            accent = a.colorLight.toInt(), accentInk = a.colorLight.toInt(), onAccent = 0xFFFFFFFF.toInt(),
+            orange = orange, red = red, driven = driven)
+        if (setting == "lime" || setting.isBlank()) return this
+        return Palette(dark, bg, card, raised, line, text, muted,
+            accent = a.color.toInt(), accentInk = a.color.toInt(), onAccent = onAccent,
+            orange = orange, red = red, driven = driven)
+    }
+
     companion object {
         val DARK = Palette(
             true,
@@ -102,6 +115,9 @@ class Stage(val width: Int, val height: Int, val dpi: Int, visible: Rect?, stabl
 class Kit(val pal: Palette, val st: Stage, private val icons: IconSource?) {
     val u: Float = st.u
 
+    /** The same helpers with other colours (light text on a photo in the light look). */
+    fun with(p: Palette): Kit = Kit(p, st, icons)
+
     companion object {
         val regular: Typeface by lazy { Typeface.create("sans-serif", Typeface.NORMAL) }
         val medium: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
@@ -136,15 +152,38 @@ class Kit(val pal: Palette, val st: Stage, private val icons: IconSource?) {
 
     fun pressedFill(fill: Int): Int = if (pal.dark) mix(fill, 0xFFFFFFFF.toInt(), 0.10f) else mix(fill, 0xFF000000.toInt(), 0.07f)
 
-    /** A flat card with a fine edge. */
+    /** A flat card with a fine edge, as a squircle (smooth corners), as on the start screen. */
     fun card(c: Canvas, r: RectF, radius: Float = 3.2f * u, fill: Int = pal.card, edge: Int? = pal.line, pressed: Boolean = false) {
         if (r.width() <= 0f || r.height() <= 0f) return
-        val rad = min(radius, min(r.width(), r.height()) / 2f)
-        c.drawRoundRect(r, rad, rad, fill(if (pressed) pressedFill(fill) else fill))
+        // A squircle's corner looks smaller than a circle's of the same size: half as big again.
+        val size = radius * 1.6f
+        c.drawPath(squircle(r, size), fill(if (pressed) pressedFill(fill) else fill))
         if (edge != null) {
             val w = max(1f, 0.18f * u); val h = w / 2f
-            c.drawRoundRect(RectF(r.left + h, r.top + h, r.right - h, r.bottom - h), rad - h, rad - h, stroke(edge, w))
+            c.drawPath(squircle(RectF(r.left + h, r.top + h, r.right - h, r.bottom - h), size - h), stroke(edge, w))
         }
+    }
+
+    /** A rounded rectangle with smooth corners (a squircle): each corner a quarter of a superellipse [size] big. */
+    fun squircle(r: RectF, size: Float): Path {
+        val s = min(size, min(r.width(), r.height()) / 2f)
+        val p = Path()
+        if (s <= 0f) { p.addRect(r, Path.Direction.CW); return p }
+        fun pw(v: Double) = Math.signum(v) * Math.pow(Math.abs(v), 0.5)
+        val corners = arrayOf(
+            floatArrayOf(r.right - s, r.top + s, -90f), floatArrayOf(r.right - s, r.bottom - s, 0f),
+            floatArrayOf(r.left + s, r.bottom - s, 90f), floatArrayOf(r.left + s, r.top + s, 180f),
+        )
+        var first = true
+        for (cn in corners) {
+            for (i in 0..12) {
+                val a = Math.toRadians(cn[2] + 90.0 * i / 12)
+                val x = cn[0] + s * pw(Math.cos(a)).toFloat(); val y = cn[1] + s * pw(Math.sin(a)).toFloat()
+                if (first) { p.moveTo(x, y); first = false } else p.lineTo(x, y)
+            }
+        }
+        p.close()
+        return p
     }
 
     fun icon(c: Canvas, res: Int, cx: Float, cy: Float, size: Float, color: Int) {

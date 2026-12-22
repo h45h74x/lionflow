@@ -1,13 +1,13 @@
 {
-  "asOf": "2026-10",
+  "asOf": "2026-07",
   "NO": {
     "cur": "kr",
     "ops": {
       "ionity": 5.32,
       "tesla": 5.42,
-      "uno-x": 5.90,
-      "unox": 5.90,
-      "uno x": 5.90,
+      "uno-x": 5.9,
+      "unox": 5.9,
+      "uno x": 5.9,
       "st1": 5.99,
       "kople": 6.12,
       "circle k": 6.49,
@@ -25,6 +25,57 @@
       "enbw": 0.79,
       "aral": 0.79,
       "ewe go": 0.84
+    }
+  },
+  "NL": {
+    "cur": "€",
+    "ops": {
+      "fastned": 0.77,
+      "ionity": 0.76,
+      "allego": 0.79,
+      "shell": 0.85,
+      "electra": 0.69,
+      "bp pulse": 0.69,
+      "jolt": 0.69,
+      "vattenfall": 0.65,
+      "incharge": 0.65,
+      "totalenergies": 0.79
+    }
+  },
+  "BE": {
+    "cur": "€",
+    "ops": {
+      "fastned": 0.77,
+      "ionity": 0.75,
+      "allego": 0.75,
+      "shell": 0.79,
+      "totalenergies": 0.77,
+      "electra": 0.75,
+      "powerdot": 0.69,
+      "q8": 0.69
+    }
+  },
+  "FR": {
+    "cur": "€",
+    "ops": {
+      "fastned": 0.61,
+      "ionity": 0.58,
+      "allego": 0.59,
+      "totalenergies": 0.64,
+      "electra": 0.61,
+      "bp pulse": 0.59,
+      "atlante": 0.54,
+      "zunder": 0.59,
+      "powerdot": 0.53
+    }
+  },
+  "LU": {
+    "cur": "€",
+    "ops": {
+      "electra": 0.59,
+      "shell": 0.69,
+      "totalenergies": 0.79,
+      "chargy": 0.64
     }
   }
 }

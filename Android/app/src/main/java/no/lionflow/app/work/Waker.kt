@@ -32,13 +32,14 @@ object Waker {
 
     /**
      * Sends the wake-up and waits (briefly) until the car answers. False if remote control isn't set up, or if
-     * [spare12V] and the 12 V battery is low.
+     * [spare12V] and the 12 V battery is low. [force]: also when earlier wake-ups went unanswered (the pause after
+     * those is for the car's sake when nothing depends on it; the charge limit can't wait two hours).
      */
-    suspend fun wake(app: LionFlowApp, spare12V: Boolean = false): Boolean {
+    suspend fun wake(app: LionFlowApp, spare12V: Boolean = false, force: Boolean = false): Boolean {
         if (!app.remote.isSetUp) return false
         app.remote.warmUp()
         val awake = CompletableDeferred<Unit>()
-        val sent = app.remote.preWake(0L, spare12V = spare12V) { awake.complete(Unit) }
+        val sent = app.remote.preWake(0L, force = force, spare12V = spare12V) { awake.complete(Unit) }
         if (sent) withTimeoutOrNull(25_000) { awake.await() }
         return sent
     }

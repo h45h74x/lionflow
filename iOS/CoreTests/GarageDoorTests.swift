@@ -57,6 +57,17 @@ final class GarageDoorTests: XCTestCase {
         XCTAssertNoThrow(try GateApi.checkError("<response><result>OK</result></response>"))
     }
 
+    func testShellyCloudLinks() {
+        XCTAssertTrue(LinksApi.isShellyCloud("shelly-103-eu.shelly.cloud"))
+        XCTAssertFalse(LinksApi.isShellyCloud("maker.ifttt.com"))
+        XCTAssertFalse(LinksApi.isShellyCloud("notshelly.cloud"))
+        XCTAssertEqual(LinksApi.refusal("{\"isok\":false,\"errors\":{\"device_not_found\":\"Device not found!\"}}"), "Device not found!")
+        XCTAssertEqual(LinksApi.refusal("{\"isok\":false}"), "isok: false")
+        XCTAssertNil(LinksApi.refusal("{\"isok\":true,\"data\":{\"device_id\":\"abc\"}}"))
+        XCTAssertNil(LinksApi.refusal("Congratulations! You've fired the event"))
+        XCTAssertNil(LinksApi.refusal("[]"))
+    }
+
     func testAddresses() {
         XCTAssertEqual(GateApi.bases(" A1B2C3 ", ismartgate: true), ["https://A1B2C3.isgaccess.com", "http://A1B2C3.isgaccess.com"])
         XCTAssertEqual(GateApi.bases("192.168.1.40", ismartgate: true), ["http://192.168.1.40"])
@@ -82,6 +93,53 @@ final class GarageDoorTests: XCTestCase {
         XCTAssertEqual(watch.garage, WatchGarage(state: "Door is closed", one: true))
         watch.receive(WatchWire.statusReply, #"{"error":"x","garage":null}"#)
         XCTAssertNil(watch.garage)
+    }
+
+    /** A second door or gate is kept next to the first, under its own keys, and leaves the first as it was. */
+    func testTheSecondDoorIsKeptApartFromTheFirst() throws {
+        let suite = "garage-door-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let secrets = MemorySecrets()
+        // The first door as an earlier version of the app stored it.
+        defaults.set("homeassistant", forKey: "garageDoor.kind")
+        defaults.set("ha.local", forKey: "garageDoor.host")
+        defaults.set("cover.garage", forKey: "garageDoor.door")
+        secrets.write("garage-door@secret", "token1")
+
+        let first = GarageDoor(number: 1), second = GarageDoor(number: 2)
+        first.start(defaults, secrets) { _ in }
+        second.start(defaults, secrets) { _ in }
+        XCTAssertEqual(first.config?.kind, "homeassistant")
+        XCTAssertEqual(first.config?.door, "cover.garage")
+        XCTAssertEqual(first.config?.name, "")
+        XCTAssertEqual(first.savedSecrets().secret, "token1")
+        XCTAssertNil(second.config)
+
+        second.save(GarageDoor.Config(kind: "links", name: " Outside gate "),
+                    GarageDoor.Secrets(openUrl: "https://example.com/open", closeUrl: "https://example.com/close"))
+        XCTAssertEqual(defaults.string(forKey: "garageDoor2.kind"), "links")
+        XCTAssertEqual(defaults.string(forKey: "garageDoor2.name"), "Outside gate")
+        XCTAssertEqual(defaults.string(forKey: "garageDoor.kind"), "homeassistant")
+        XCTAssertEqual(secrets.read("garage-door2@open"), "https://example.com/open")
+        XCTAssertNil(secrets.read("garage-door@open"))
+        XCTAssertEqual(second.title, "Outside gate")
+        XCTAssertEqual(first.savedSecrets().secret, "token1")
+        XCTAssertEqual(second.savedSecrets().secret, "")
+
+        // Read again from what is stored.
+        let again = GarageDoor(number: 2)
+        again.start(defaults, secrets) { _ in }
+        XCTAssertEqual(again.config?.name, "Outside gate")
+        XCTAssertEqual(again.savedSecrets().closeUrl, "https://example.com/close")
+
+        // Removing the second door leaves the first.
+        second.remove()
+        XCTAssertNil(defaults.string(forKey: "garageDoor2.kind"))
+        XCTAssertNil(secrets.read("garage-door2@open"))
+        XCTAssertEqual(defaults.string(forKey: "garageDoor.kind"), "homeassistant")
+        XCTAssertEqual(secrets.read("garage-door@secret"), "token1")
+        XCTAssertNil(second.config)
     }
 }
 

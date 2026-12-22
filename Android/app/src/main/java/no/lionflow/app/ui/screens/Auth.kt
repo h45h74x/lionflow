@@ -93,7 +93,8 @@ fun SignInScreen(vm: AppViewModel, ui: UiState, settings: AppSettings) {
     val c = LocalLf.current
     val platform = LocalPlatform.current
     // Step 1: pick the brand. Step 2: sign in. Step 3: set up the demo (from "Try without an account").
-    var step by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (ui.signingIn) 2 else 1) }
+    var step by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (ui.signingIn || ui.noCar != null) 2 else 1) }
+    val pickCountry = remember { mutableStateOf(false) }
     AuthColumn {
         Spacer(Modifier.height(24.dp))
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -113,7 +114,8 @@ fun SignInScreen(vm: AppViewModel, ui: UiState, settings: AppSettings) {
             DemoSetup(vm, settings) { step = 1 }
         } else {
             Text(no.lionflow.app.model.Brand.of(settings.brand).display, style = Type.title, color = c.text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-            BrandPicker(vm, settings, showBrands = false)
+            ui.noCar?.takeIf { it.brand == settings.brand && !ui.signingIn }?.let { NoCarCard(vm, it) { pickCountry.value = true } }
+            BrandPicker(vm, settings, showBrands = false, pickCountry = pickCountry)
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Checkbox) { vm.settings.update { it.copy(rememberMe = !it.rememberMe) } },
                 verticalAlignment = Alignment.CenterVertically,
@@ -134,6 +136,24 @@ fun SignInScreen(vm: AppViewModel, ui: UiState, settings: AppSettings) {
                 SecondaryButton("Change brand", Modifier.fillMaxWidth()) { step = 1 }
             }
             SubscriptionNotice()
+        }
+    }
+}
+
+/**
+ * Signed in, but the carmaker found no car for the country picked. Usually the account was made in another country
+ * (it has to match the one in the carmaker's app); some cars can't be reached by other apps at all.
+ */
+@Composable
+private fun NoCarCard(vm: AppViewModel, noCar: no.lionflow.app.ui.NoCar, onTryCountry: () -> Unit) {
+    val c = LocalLf.current
+    no.lionflow.app.ui.components.LfCard(radius = 20.dp, padding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("No car found for ${countryName(noCar.country)}", style = Type.label, color = c.text)
+            Text("Peugeot found no car on this account for that country. If the car shows in MyPeugeot, pick the country that account is from and sign in again. Some cars can't be reached by any app other than MyPeugeot.", style = Type.tiny.copy(lineHeight = 17.sp), color = c.text2)
+            SecondaryButton("Try another country", Modifier.fillMaxWidth()) { onTryCountry() }
+            Text("Continue without a car", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                modifier = Modifier.clickable { vm.continueWithoutCar() }.padding(vertical = 6.dp))
         }
     }
 }

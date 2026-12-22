@@ -1,14 +1,21 @@
 # LionFlow
 
-![Downloads](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/thocubeat/lionflow/stats/downloads.json) ![Active users (last 24h)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/thocubeat/lionflow/stats/devices.json)
+![Downloads](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/thocubeat/lionflow/stats/downloads.json) ![Active users (24h)](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/thocubeat/lionflow/stats/devices.json)
 
 **[⬇ Android: download the latest version (APK)](https://github.com/thocubeat/lionflow/releases/latest/download/LionFlow.apk)** · [All releases](https://github.com/thocubeat/lionflow/releases)
 
 **[ iPhone, iPad and Apple Watch: install with TestFlight](https://testflight.apple.com/join/Bqx4RD2t)** · open the link on your iPhone, install Apple's free TestFlight app, and tap Install. Widget and watch app included, updates come by themselves. [More about the iPhone version](#iphone-ipad-and-apple-watch-preview)
 
+**☕ Do you like LionFlow?** It's free, has no ads and never will, and I build it in my spare time. If it makes your car a little nicer to live with, a small donation is a lovely way to say thanks and helps keep the updates coming. Click the button below to show your gratitude!
+
+
+[![Support me on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/thocubeat)
+
+
+
 ## What is LionFlow?
 
-LionFlow is a free, open-source Android app (with an iPhone and iPad version on the way) for your own connected Peugeot, Citroën, DS, Opel or Vauxhall. It's an unofficial alternative to the MyPeugeot, MyCitroën, MyDS, myOpel and MyVauxhall apps. It signs in with your normal account for your car's brand and talks to the same Stellantis servers, so it shows the same car data and sends the same remote commands. The difference is how it's built and what it does with that data.
+LionFlow is a free, open-source app for your own connected Peugeot, Citroën, DS, Opel or Vauxhall. It's an unofficial alternative to the MyPeugeot, MyCitroën, MyDS, myOpel and MyVauxhall apps. It signs in with your normal account for your car's brand and talks to the same Stellantis servers, so it shows the same car data and sends the same remote commands. The difference is how it's built and what it does with that data.
 
 **Subscriptions (decided by the carmaker, not by LionFlow)**
 Status, battery, range, trips and service data come with your brand account. Charging control and pre-heating on electric and plug-in hybrid cars need the brand's e-Remote Control service (included in the Connect ONE pack on many new cars, otherwise Connect PLUS or a separate subscription). Lock, unlock, lights and horn need the Remote Control service (Connect PLUS). What is included, and for how long, depends on model, country and order date. Activate it in the brand's own app first; LionFlow can't do that for you. The app shows this for your brand before sign-in and next to the functions that need it.
@@ -28,7 +35,7 @@ Status, battery, range, trips and service data come with your brand account. Cha
 - **Everything the car reports:** all values in plain words, every single value under the carmaker's own name, and the raw data. Warnings from the car, where it is parked and which way it faces (with the walk to it in Google Maps), and notes when it is being driven, when privacy mode is on or when fog lights are left on.
 - **Fuel cars and hybrids:** fuel cost per trip and per month, monthly totals, fill-ups read from the fuel gauge, records, and the average since new.
 - **Stays signed in:** the carmaker hands out a new sign-in token at every renewal and the old one stops working. LionFlow writes the new one to encrypted storage before it does anything else, and never runs two renewals at once.
-- **Your language:** English, French, German, Spanish, Norwegian, Dutch, Finnish, Danish, Portuguese, Polish or Italian (Settings → Appearance → Language), or follow the phone.
+- **Your language:** English, French, German, Spanish, Norwegian, Dutch, Finnish, Danish, Portuguese, Polish, Italian, Hungarian, Czech or Slovenian (Settings → Appearance → Language), or follow the phone.
 - **Several cars:** switch between the cars on your MyPeugeot account, including petrol and diesel ones (fuel level and range).
 - **Private and secure:** no ads, no analytics, no tracking. Sign-in tokens are encrypted on the phone, and remote actions can require your fingerprint. All the code is public, so anyone can check what it does.
 
@@ -115,7 +122,7 @@ LionFlow is also being built for iPhone and iPad (iOS and iPadOS 15 or newer, so
 - most of that walk-through again on iOS 16, the oldest system the simulator can still get, as an iPhone 8, and the main screens as an iPad from 2017 ([pictures](https://github.com/thocubeat/lionflow/tree/ios-previews-old-ios16-macos-26)). iOS 15 itself is no longer offered for the simulator, so nothing has been run on it;
 - the carmaker's servers accept the kind of encrypted connection iOS insists on.
 
-**What it has:** sign-in on the brand's own page, status, the Home screen you arrange yourself, charging with the charging log, places and prices, pre-heating and its schedules, trips with fuel and hybrid statistics, tags and CSV export/import, service, the charger map (Apple Maps), car data, several cars and accounts, remote control (lock, lights, horn, pre-heating, charging) confirmed with Face ID, Touch ID or your security code, the demo mode, all ten languages, iPad layouts, and a home-screen widget in three sizes (it shows what the app last read; iOS lets the app read the car in the background now and then, often about once an hour, and the widget's ↻ opens the app and reads it right away).
+**What it has:** sign-in on the brand's own page, status, the Home screen you arrange yourself, charging with the charging log, places and prices, pre-heating and its schedules, trips with fuel and hybrid statistics, tags and CSV export/import, service, the charger map (Apple Maps), car data, several cars and accounts, remote control (lock, lights, horn, pre-heating, charging) confirmed with Face ID, Touch ID or your security code, the demo mode, all fourteen languages, iPad layouts, and a home-screen widget in three sizes (it shows what the app last read; iOS lets the app read the car in the background now and then, often about once an hour, and the widget's ↻ opens the app and reads it right away).
 
 **What it doesn't have (yet):** CarPlay (Apple has to approve each app for it), drive recording over Bluetooth, the in-app updater, and everything the Android app does on its own while it is closed: notifications, LionFlow's own charge limit, charging times and the smart pre-heating schedule. iOS gives an app that is not open very little time to work. The car's own daily charge limit, start/stop charging and the pre-heating schedules stored in the car all work.
 

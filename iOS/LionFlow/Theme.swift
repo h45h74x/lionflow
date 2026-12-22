@@ -20,17 +20,17 @@ struct LfColors {
     let bar: Color
     let icon: Color
     let slot: Color
-    let accent: Color
-    let accentInk: Color
-    let meter: Color
+    var accent: Color
+    var accentInk: Color
+    var meter: Color
     let orange: Color
     let orangeInk: Color
     let blueInk: Color
-    let okBg: Color
-    let okLine: Color
-    let okText: Color
+    var okBg: Color
+    var okLine: Color
+    var okText: Color
     let danger: Color
-    let onAccent: Color
+    var onAccent: Color
 
     static let dark = LfColors(
         isDark: true,
@@ -54,6 +54,42 @@ struct LfColors {
         orange: Color(hex: 0xFFFFB547), orangeInk: Color(hex: 0xFFA35F00), blueInk: Color(hex: 0xFF2560C8),
         okBg: Color(hex: 0xFFEEF5D8), okLine: Color(hex: 0xFFD0E39C), okText: Color(hex: 0xFF2A4300), danger: Color(hex: 0xFFC62B30),
         onAccent: Color(hex: 0xFF0D0E10))
+}
+
+extension LfColors {
+    /// The theme's colours with the accent colour from Settings (see `AccentColor`; lime leaves them as they are).
+    func withAccent(_ setting: String) -> LfColors {
+        let a = AccentColor.of(setting.isEmpty ? "lime" : setting)
+        func col(_ v: Int64) -> Color { Color(hex: UInt32(truncatingIfNeeded: v)) }
+        var c = self
+        if !isDark {
+            // The light theme has the same colour in a dark tone, with white text on it.
+            c.accent = col(a.colorLight)
+            c.accentInk = col(a.colorLight)
+            c.meter = col(a.colorLight)
+            c.onAccent = .white
+            c.okBg = col(a.okBgLight)
+            c.okLine = col(a.okLineLight)
+            c.okText = col(a.okTextLight)
+            return c
+        }
+        if setting == "lime" || setting.isEmpty { return self }
+        c.accent = col(a.color)
+        if isDark {
+            c.accentInk = col(a.color)
+            c.meter = col(a.color)
+            c.okBg = col(a.okBgDark)
+            c.okLine = col(a.okLineDark)
+            c.okText = col(a.okTextDark)
+        } else {
+            c.accentInk = col(a.inkLight)
+            c.meter = col(a.meterLight)
+            c.okBg = col(a.okBgLight)
+            c.okLine = col(a.okLineLight)
+            c.okText = col(a.okTextLight)
+        }
+        return c
+    }
 }
 
 extension Color {

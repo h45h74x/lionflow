@@ -76,7 +76,7 @@ fun main(args: Array<String>) {
                 .put("lat", d(st.lat)).put("lon", d(st.lon)).put("ignition", n(st.ignition)).put("moving", st.moving).put("updatedAtMillis", l(st.updatedAtMillis))
                 .put("kmToService", d(st.kmToService)).put("daysToService", d(st.daysToService)).put("residualKwh", d(st.residualKwh)).put("capacityKwh", d(st.capacityKwh))
                 .put("energyAtMillis", l(st.energyAtMillis)).put("chargeType", n(st.chargeType)).put("energyType", st.energyType).put("fuelPct", d(st.fuelPct))
-                .put("fuelRangeKm", d(st.fuelRangeKm)).put("isMildHybrid", st.isMildHybrid).put("heading", d(st.heading)).put("privacyState", n(st.privacyState))
+                .put("fuelRangeKm", d(st.fuelRangeKm)).put("isMildHybrid", st.isMildHybrid).put("heading", d(st.heading)).put("signalQuality", n(st.signalQuality?.toString())).put("privacyState", n(st.privacyState))
                 .put("fogLightsOn", arr(st.fogLightsOn)).put("alarmOn", n(st.alarmOn?.toString())).put("fuelTotalRaw", d(st.fuelTotalRaw))
                 .put("isCharging", st.isCharging).put("privacyOn", st.privacyOn).put("programsJson", st.programsJson().toString())
                 .put("caps", arr(listOf(Caps.battery(st), Caps.fuel(st), Caps.position(st), Caps.climate(st), Caps.lockState(st)) + listOf(Tab.Home, Tab.Charging, Tab.Map, Tab.Climate, Tab.Service, Tab.Trips, Tab.Settings).map { Caps.tab(it, st) }))
@@ -158,6 +158,8 @@ fun main(args: Array<String>) {
         o.put("toggle", arr(listOf(Triple("charging,monthCost", "charging", true), Triple("a", "b", false), Triple("a,b", "b", false), Triple("", "x", true), Triple(" a , b ,", "a", true), Triple("a,a", "a", true))
             .map { JSONArray().put(it.first).put(it.second).put(it.third).put(HomeLayout.toggle(it.first, it.second, it.third)) }))
         o.put("phoneCards", arr(listOf(AppSettings(), AppSettings(homeOrder = "cardata,parked", homeHidden = "battery,lock, fuel"), AppSettings(homeHidden = "")).map { HomeLayout.phoneCards(it).joinToString(",") }))
+        // Trips and Climate share a row only when they follow each other (an order saved before the split means both).
+        o.put("rows", arr(listOf("", "tripsClimate", "climate,battery,trips", "climate,trips", "cardata,trips").map { HomeLayout.rows(HomeLayout.phoneCards(AppSettings(homeOrder = it, homeHidden = ""))).joinToString(",") }))
         o.put("defaults", arr(listOf(HomeLayout.PHONE_HIDDEN, HomeLayout.WATCH_HIDDEN, HomeLayout.CAR_HIDDEN, HomeLayout.PHONE.joinToString(";") { "${it.id}|${it.title}|${it.note}|${it.needs}" },
             HomeLayout.WATCH.joinToString(";") { "${it.id}|${it.title}|${it.note}|${it.needs}" })))
         out("layout_expected.json", o)

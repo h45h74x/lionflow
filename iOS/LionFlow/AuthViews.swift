@@ -38,9 +38,10 @@ struct SignInView: View {
     @Environment(\.lf) private var c
     // Step 1: pick the brand. Step 2: sign in. Step 3: set up the demo (from "Try without an account").
     @State private var step = 0
+    @State private var pickingCountry = false
 
     var body: some View {
-        let shown = step == 0 ? (model.ui.signingIn ? 2 : 1) : step
+        let shown = step == 0 ? (model.ui.signingIn || model.ui.noCar != nil ? 2 : 1) : step
         AuthColumn {
             VStack(spacing: 12) {
                 LionLogo(84)
@@ -67,7 +68,10 @@ struct SignInView: View {
                 DemoSetup { step = 1 }
             } else {
                 Plain(Brand.of(model.prefs.brand).display).font(LfType.title).foregroundColor(c.text).frame(maxWidth: .infinity)
-                CountryRow()
+                if let noCar = model.ui.noCar, noCar.brand == model.prefs.brand, !model.ui.signingIn {
+                    NoCarCard(noCar: noCar) { pickingCountry = true }
+                }
+                CountryRow(picking: $pickingCountry)
                 Button(action: { model.update { $0.rememberMe.toggle() } }) {
                     HStack(spacing: 12) {
                         let on = model.prefs.rememberMe
@@ -142,11 +146,36 @@ func countryName(_ code: String) -> String {
     return name.isEmpty ? code : name
 }
 
+/// Signed in, but the carmaker found no car for the country picked. Usually the account was made in another country
+/// (it has to match the one in the carmaker's app); some cars can't be reached by other apps at all.
+struct NoCarCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    let noCar: NoCar
+    let onTryCountry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            T("No car found for \(countryName(noCar.country))").font(LfType.label).foregroundColor(c.text)
+            T("Peugeot found no car on this account for that country. If the car shows in MyPeugeot, pick the country that account is from and sign in again. Some cars can't be reached by any app other than MyPeugeot.")
+                .font(LfType.tiny).lineSpacing(2).foregroundColor(c.text2)
+            SecondaryButton("Try another country") { onTryCountry() }
+            T("Continue without a car").font(LfType.small.weight(.semibold)).foregroundColor(c.accentInk)
+                .padding(.vertical, 6)
+                .tap { model.continueWithoutCar() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(c.card))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+    }
+}
+
 /** Which country the carmaker account is from. */
 struct CountryRow: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
-    @State private var picking = false
+    @Binding var picking: Bool
 
     var body: some View {
         let s = model.prefs

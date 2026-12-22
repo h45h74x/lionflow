@@ -31,6 +31,22 @@ final class ReportsTests: XCTestCase {
         page.blocks.compactMap { if case .bars(_, _, _, let rows, _) = $0 { return rows } else { return nil } }
     }
 
+    func testMPGFuelReport() {
+        let t = Trip(id: "fuel", startMillis: start, endMillis: start + 3_600_000, distanceKm: 100,
+                     durationSec: 3600, kwh: nil, avgKwhPer100: nil, avgSpeedKmh: 100, liters: 10)
+        let input = Reports.Input(trips: [t], charges: [], tempAt: { _ in 10 }, carName: "Car", batteryKwh: nil, fuel: true, currency: "£")
+        var mpg = units
+        mpg.fuelEconomyUnit = "mpg"
+        let metric = Reports.build(input, units)
+        let imperial = Reports.build(input, mpg)
+        XCTAssertEqual(metric.pages.first?.stats[1].value, "10.0")
+        XCTAssertEqual(imperial.pages.first?.stats[1].value, "28.2")
+        XCTAssertEqual(imperial.pages.first?.stats[1].label, "MPG")
+        // The month chart of consumption (the first chart is the distance per month).
+        XCTAssertTrue(bars(imperial.pages[0]).joined().contains { $0.texts == ["28.2"] })
+        XCTAssertFalse(bars(metric.pages[0]).joined().contains { $0.texts == ["28.2"] })
+    }
+
     func testOverviewAddsUp() {
         let r = Reports.build(input(), units)
         XCTAssertEqual(r.head, "MY PEUGEOT / 73 kWh")

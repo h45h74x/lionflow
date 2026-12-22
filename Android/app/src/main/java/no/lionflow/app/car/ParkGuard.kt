@@ -29,7 +29,11 @@ class ParkGuard(private val ctx: CarContext) {
     var reason: String = "Checking whether the car is parked…"
         private set
 
-    /** How fast the car goes now, in m/s: from the car when it says, else from the phone's GPS. Null when unknown. */
+    /**
+     * How fast the car goes now, in m/s: from the phone's GPS while it has a good, fresh fix, else from the car. Some
+     * cars hand Android Auto a speed that is far off (about half the real one), so the GPS comes first here. Whether
+     * the car is parked is still decided from the car's own reading first.
+     */
     private val _speed = MutableStateFlow<Float?>(null)
     val speed: StateFlow<Float?> = _speed
 
@@ -37,6 +41,7 @@ class ParkGuard(private val ctx: CarContext) {
     private val _fix = MutableStateFlow<Location?>(null)
     val fix: StateFlow<Location?> = _fix
     private var gpsSpeed: Float? = null
+    private var gpsGood = false
 
     private var carSpeed: Float? = null
     private var carSpeedAt = 0L
@@ -58,6 +63,7 @@ class ParkGuard(private val ctx: CarContext) {
             val now = System.currentTimeMillis()
             gpsAt = now
             gpsSpeed = if (l.hasSpeed()) l.speed else null
+            gpsGood = l.hasSpeed() && l.accuracy < 25f && (!l.hasSpeedAccuracy() || l.speedAccuracyMetersPerSecond < 2f)
             if (l.accuracy < 100f) _fix.value = l
             val still = l.hasSpeed() && l.speed < 1f && l.accuracy < 50f
             if (still) { if (gpsStillSince == 0L) gpsStillSince = now } else gpsStillSince = 0L
@@ -125,7 +131,8 @@ class ParkGuard(private val ctx: CarContext) {
             reason = if (now - gpsAt < 10_000) "Video is only available while parked" else "Can't confirm the car is parked (no speed from the car or GPS yet)"
         }
         _parked.value = p
-        _speed.value = car ?: gpsSpeed?.takeIf { now - gpsAt < 5_000 }
+        val gps = gpsSpeed?.takeIf { now - gpsAt < 5_000 }
+        _speed.value = gps?.takeIf { gpsGood && now - gpsAt < 3_000 } ?: car ?: gps
         if (now - gpsAt > 30_000) _fix.value = null
     }
 }

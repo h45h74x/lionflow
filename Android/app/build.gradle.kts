@@ -20,6 +20,8 @@ android {
         versionName = System.getenv("APP_VERSION_NAME") ?: "1.1.0-dev"
         // NOBIL charger API key, from GitHub Secrets (NOBIL_API_KEY); empty in local builds.
         buildConfigField("String", "NOBIL_KEY", "\"${System.getenv("NOBIL_API_KEY") ?: ""}\"")
+        // MapTiler key for the satellite pictures, from GitHub Secrets (MAPTILER_KEY); empty in local builds (Esri's then).
+        buildConfigField("String", "MAPTILER_KEY", "\"${System.getenv("MAPTILER_KEY") ?: ""}\"")
     }
 
     signingConfigs {
@@ -41,8 +43,16 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
+        }
+        // Same as release (R8 on), but signed with the debug key and installed next to the real app, for testing.
+        create("r8test") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".r8test"
+            matchingFallbacks += listOf("release")
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -122,7 +132,7 @@ dependencies {
     // TLS 1.3 on Android 8/9 (see LionFlowApp.onCreate)
     implementation("org.conscrypt:conscrypt-android:2.5.3")
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
-    implementation("org.maplibre.gl:android-sdk:11.5.2")
+    implementation("org.maplibre.gl:android-sdk:11.13.1")
 
     // Android Auto
     implementation("com.google.android.gms:play-services-wearable:19.0.0")

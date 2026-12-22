@@ -32,10 +32,12 @@ object MypImport {
             val a = JSONArray(json)
             for (i in 0 until a.length()) a.getJSONObject(i).let { merged[it.optString("id")] = it }
         }
+        val known = old?.tripsJson?.let { j -> JSONArray(j).let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("id") } } }.orEmpty().toSet()
         val oldAt = old?.syncedAtMillis
         val newer = v.syncMillis != null && (oldAt == null || v.syncMillis > oldAt)
         val status = if (newer) v.statusJson else old?.statusJson
         store.saveSnapshot(v.vin, status, JSONArray(merged.values.toList()).toString(), maxOf(oldAt ?: 0, v.syncMillis ?: 0))
+        BtSession.imported(v.vin.uppercase(), merged.keys - known) // after saving: only what is really stored counts
         return v.tripCount
     }
 

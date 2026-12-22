@@ -138,11 +138,12 @@ struct Vehicle: Equatable {
         return motorization.allSatisfy({ $0.isWhitespace }) ? "Car" : motorization
     }
 
-    func parseStatus(_ status: JSONObject, _ maintenance: JSONObject?, _ manualOverride: Bool?) -> VehicleStatus {
+    /// `plugInSeen`: this car has been seen plugged in or charging before, so it is a plug-in hybrid even when unplugged now.
+    func parseStatus(_ status: JSONObject, _ maintenance: JSONObject?, _ manualOverride: Bool?, _ plugInSeen: Bool = false) -> VehicleStatus {
         // Off opts out of mild-hybrid handling and restores the standard status parser.
         let p = powertrain
         let hasFuel = status.optJSONArray("energies")?.objects().contains { $0.optString("type") == "Fuel" } ?? false
-        let needsEvidence = manualOverride == nil && !reportsPlugInHybrid &&
+        let needsEvidence = manualOverride == nil && !reportsPlugInHybrid && !plugInSeen &&
             (Vehicle.genericHybridMotorizations.contains(p) || (Vehicle.ambiguousMotorizations.contains(p) && hasFuel))
         return VehicleStatus.parse(status, maintenance, mildHybrid: isMildHybrid(manualOverride), requireChargingEvidence: needsEvidence)
     }

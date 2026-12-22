@@ -187,8 +187,11 @@ object ChargeCurve {
         val f = when {
             soc < 8 -> 0.9
             soc < 20 -> 1.0
-            soc < 80 -> 1.0 - (soc - 20) / 60 * 0.65
-            else -> 0.35 - (soc - 80) / 20 * 0.27
+            soc < 75 -> 1.0 - (soc - 20) / 60 * 0.65
+            // Above about 75 % the power falls off fast: 80–85 % takes about twice as long as 60–65 %.
+            soc < 80 -> 0.404 - (soc - 75) / 5 * 0.124
+            soc < 90 -> 0.28 - (soc - 80) / 10 * 0.12
+            else -> 0.16 - (soc - 90) / 10 * 0.10
         }
         return min(chargerKw, carMaxKw * f).coerceAtLeast(3.0)
     }

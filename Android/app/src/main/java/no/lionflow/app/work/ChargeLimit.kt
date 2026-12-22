@@ -118,7 +118,7 @@ object ChargeLimit {
         val pct = st.batteryPct ?: return null
         if (!st.plugged) { app.settings.setRaw(K_STOPPED, ""); return null }
         if (st.isCharging || pct >= s.chargeLimitPct - 3 || pct > stoppedPct - 3 || restarts >= 2) return null
-        if (s.chargeWindowOn && !ChargeWindow.inside(ChargeWindow.minutesNow(), s.chargeWindowFrom, s.chargeWindowTo)) return null
+        if (!ChargeWindow.allowedNow(s)) return null
         sending = true
         try {
             app.settings.setRaw(K_STOPPED, "$stoppedPct,$at,${restarts + 1}")
@@ -141,7 +141,7 @@ object ChargeLimit {
         if (!s.chargeLimitOn || !s.chargeForce || !app.remote.isSetUp || sending) return null
         val pct = st.batteryPct ?: return null
         if (!st.plugged || pct >= s.chargeLimitPct - 1) { app.settings.setRaw(K_FORCE, ""); return null }
-        val windowOk = !s.chargeWindowOn || ChargeWindow.inside(ChargeWindow.minutesNow(), s.chargeWindowFrom, s.chargeWindowTo)
+        val windowOk = ChargeWindow.allowedNow(s)
         val what = when {
             st.chargeType != "Full" && (st.isCharging || st.chargingStatus == "Finished") -> "full"
             st.chargeType == "Full" && st.chargingStatus == "Finished" && !st.isCharging && windowOk -> "start"

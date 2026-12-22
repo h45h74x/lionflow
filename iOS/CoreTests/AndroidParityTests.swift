@@ -265,6 +265,7 @@ final class AndroidParityTests: ParityTestCase {
             sameNumber(at("fuelRangeKm"), st.fuelRangeKm, w["fuelRangeKm"])
             same(at("isMildHybrid"), st.isMildHybrid, w["isMildHybrid"])
             sameNumber(at("heading"), st.heading, w["heading"])
+            same(at("signalQuality"), st.signalQuality.map { String($0) }, w["signalQuality"] as? String)
             same(at("privacyState"), st.privacyState, w["privacyState"] as? String)
             sameList(at("fogLightsOn"), st.fogLightsOn, w["fogLightsOn"])
             same(at("alarmOn"), st.alarmOn.map { String($0) }, w["alarmOn"] as? String)
@@ -459,6 +460,13 @@ final class AndroidParityTests: ParityTestCase {
         var nothingHidden = AppSettings()
         nothingHidden.homeHidden = ""
         sameList("phoneCards", [AppSettings(), custom, nothingHidden].map { HomeLayout.phoneCards($0).joined(separator: ",") }, w["phoneCards"])
+        let rowOrders = ["", "tripsClimate", "climate,battery,trips", "climate,trips", "cardata,trips"]
+        sameList("rows", rowOrders.map { order -> String in
+            var s = AppSettings()
+            s.homeOrder = order
+            s.homeHidden = ""
+            return HomeLayout.rows(HomeLayout.phoneCards(s)).joined(separator: ",")
+        }, w["rows"])
         func describe(_ items: [HomeLayout.Item]) -> String { items.map { "\($0.id)|\($0.title)|\($0.note)|\($0.needs)" }.joined(separator: ";") }
         sameList("defaults", [HomeLayout.phoneHidden, HomeLayout.watchHidden, HomeLayout.carHidden, describe(HomeLayout.phone), describe(HomeLayout.watch)], w["defaults"])
     }
@@ -509,6 +517,16 @@ final class AndroidParityTests: ParityTestCase {
             same("fields(\(brand.id))", "\(brand.id)|\(brand.jsonKey)|\(brand.display)|\(brand.app)|\(brand.workshopQuery)|\(brand.eRemotePack)|\(brand.doorsPack)", wb["fields"] as? String)
         }
         Brands.current = .peugeot
+
+        // A failed command's reason with its code is shown whole in the app's language (seen in Danish with a Citroën).
+        if case .failed(let reason) = RemoteControl.mapCode("502", nil, "duplicate.message.key") {
+            Brands.current = .citroen
+            L10n.setPreference("da")
+            XCTAssertEqual(L10n.tr(reason), "Bilen er stadig i gang med en tidligere anmodning, som venter hos Citroën, til bilen vågner. Vent et par minutter, før du prøver igen (kode 502 · Citroën siger: duplicate.message.key)")
+            Brands.current = .peugeot
+        } else {
+            XCTFail("code 502 is a failure")
+        }
         for r in try XCTUnwrap(w["fromCar"] as? [[Any]]) {
             let input = r[0] as? String
             same("fromCar(\(input ?? "nil"))", Brand.fromCar(input)?.id, r[1] as? String)

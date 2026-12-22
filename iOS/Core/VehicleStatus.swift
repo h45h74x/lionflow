@@ -47,6 +47,7 @@ struct VehicleStatus: Equatable {
     var fuelRangeKm: Double? = nil
     var isMildHybrid: Bool = false
     var heading: Double? = nil            // the way the car points, in degrees (0 = north)
+    var signalQuality: Int? = nil         // the car's mobile signal with its last position, 0 to 31 (see `Signal`)
     var privacyState: String? = nil       // None | Geolocation | Full
     var fogLightsOn: [String] = []        // "Front", "Rear" … for each fog light that is on
     var alarmOn: Bool? = nil
@@ -88,17 +89,32 @@ struct VehicleStatus: Equatable {
         return level
     }
 
+    /// The battery size the car itself reports (before any size set in Settings), in kWh.
+    static func reportedCapacityKwh(_ j: JSONObject) -> Double? {
+        let energies = (j.optJSONArray("energies") ?? j.optJSONArray("energy"))?.objects() ?? []
+        let load = energies.first { $0.optString("type") == "Electric" }?.obj("extension", "electric", "battery", "load")
+        guard let c = load?.num("capacity"), c >= 1 else { return nil }
+        let kwh = c / 1000.0
+        return kwh >= 5 && kwh <= 130 ? kwh : nil
+    }
+
+    /// The status shows that the car is charged from a plug: plugged in, charging, or with a charge target (Stellantis
+    /// can report a full or partial charge target even when the car is unplugged). A 48 V mild hybrid never does.
+    static func showsExternalCharging(_ j: JSONObject) -> Bool {
+        let energies = (j.optJSONArray("energies") ?? j.optJSONArray("energy"))?.objects() ?? []
+        let reportedCharging = energies.first { $0.optString("type") == "Electric" }?.obj("extension", "electric", "charging")
+        let rcStatus = reportedCharging?.str("status")
+        let rcType = reportedCharging?.str("type")
+        return reportedCharging?.optBoolean("plugged") == true ||
+            (rcStatus == "InProgress" || rcStatus == "Finished") ||
+            (rcType == "Full" || rcType == "Partial")
+    }
+
     static func parse(_ j: JSONObject, _ maintenance: JSONObject?, mildHybrid: Bool = false, requireChargingEvidence: Bool = false) -> VehicleStatus {
         // "energy" is the older name, still seen from some cars.
         let energies = (j.optJSONArray("energies") ?? j.optJSONArray("energy"))?.objects() ?? []
         let reportedElectric = energies.first { $0.optString("type") == "Electric" }
-        let reportedCharging = reportedElectric?.obj("extension", "electric", "charging")
-        // Stellantis can report a full or partial charge target even when the car is unplugged.
-        let rcStatus = reportedCharging?.str("status")
-        let rcType = reportedCharging?.str("type")
-        let supportsExternalCharging = reportedCharging?.optBoolean("plugged") == true ||
-            (rcStatus == "InProgress" || rcStatus == "Finished") ||
-            (rcType == "Full" || rcType == "Partial")
+        let supportsExternalCharging = showsExternalCharging(j)
         let fuelOnly = mildHybrid || (requireChargingEvidence && !supportsExternalCharging)
         let electric: JSONObject? = fuelOnly ? nil : reportedElectric
         let fuel = energies.first { $0.optString("type") == "Fuel" }
@@ -188,6 +204,7 @@ struct VehicleStatus: Equatable {
             fuelRangeKm: fuel?.num("autonomy"),
             isMildHybrid: mildHybrid,
             heading: heading,
+            signalQuality: Signal.quality(j.obj("lastPosition", "properties")),
             privacyState: j.optJSONObject("privacy")?.str("state"),
             fogLightsOn: fog,
             alarmOn: j.obj("alarm", "status")?.str("activation").map { $0 == "Active" },

@@ -114,7 +114,7 @@ class CarWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_REFRESH) refresh(context, wake = true)
+        if (intent.action == ACTION_REFRESH) refresh(context)  // reads the server only; the widget never wakes the car (12 V battery)
         if (intent.action == ACTION_NEXT_CAR) {
             val app = context.applicationContext as LionFlowApp
             no.lionflow.app.model.Garage.next(app)?.let { no.lionflow.app.model.Garage.activate(app, it); refresh(context) }

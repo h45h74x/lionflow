@@ -27,10 +27,10 @@ struct ChargingView: View {
         let s = model.prefs
         ScreenColumn(wide: wide, refreshing: model.ui.refreshing, onRefresh: { model.refresh() }) {
             if st?.energyType == "Fuel" {
-                ScreenHeader(kicker: ui.vehicle.map { model.vehicleKind($0) } ?? s.carName, title: "Charging")
+                ScreenHeader(kicker: ui.vehicle.map { model.vehicleKind($0) } ?? s.carName, title: "Battery")
                 LfCard { T("Charging controls are unavailable. Fuel level and range are on the Home screen.").font(LfType.body).foregroundColor(c.text2) }
             } else {
-                ScreenHeader(kicker: s.carName, title: "Charging")
+                ScreenHeader(kicker: s.carName, title: "Battery")
                 gauge(st, s)
                 HStack(spacing: 10) {
                     LfIcon(LfIcons.bolt, c.accentInk, 20)
@@ -75,7 +75,8 @@ struct ChargingView: View {
         var health = "—"
         if let h = st?.batteryHealthPct { health = pct(h) + " %" }
         // The car waits for the scheduled time (like the timer button in the car); set or turned off here.
-        let canChange = model.remoteReady && ui.commandInProgress == nil
+        // Not while LionFlow's own charging times use it (like the Android app).
+        let canChange = model.remoteReady && ui.commandInProgress == nil && !s.chargeWindowOn
         return LfCard {
             DetailRow(label: "Charging power", value: power)
             LfDivider()
@@ -102,7 +103,7 @@ struct ChargingView: View {
                         },
                         onCancel: { pickStart = false })
                 }
-            if model.remoteReady {
+            if model.remoteReady && !s.chargeWindowOn {
                 ToggleRow(title: "Always charge right away",
                           subtitle: "If the car turns its own scheduled start back on and waits when you plug in, LionFlow starts charging when you open the app. Once each time you plug in, and not after you stop charging yourself.",
                           on: s.chargeRightAway) { v in model.update { $0.chargeRightAway = v } }
@@ -152,7 +153,7 @@ struct EstimatedHealth: View {
     var body: some View {
         if let st = model.ui.status, st.residualKwh != nil {
             let newKwh: Double? = model.prefs.batteryKwh > 0 ? model.prefs.batteryKwh : st.capacityKwh
-            let est = ChargeSession.healthEstimate(ChargeLog.sessions, newKwh)
+            let est = ChargeSession.healthEstimate(ChargeLog.healthSessions(newKwh), newKwh)
             let value = est.map { "≈ \(pct($0.0)) %" }
             if compact {
                 if let value = value { T("Estimated: \(value)").font(LfType.tiny).foregroundColor(c.muted) }
@@ -166,6 +167,11 @@ struct EstimatedHealth: View {
                     }
                     T(est != nil ? "(not an official number) · from \(est!.1) sessions" : "(not an official number) · needs 3 charging sessions of 15 % or more")
                         .font(LfType.tiny).foregroundColor(c.muted)
+                    // Start over, e.g. after sessions counted with a wrong battery size.
+                    if est != nil {
+                        T("Start the estimate over").font(LfType.tiny).foregroundColor(c.accentInk).padding(.vertical, 4)
+                            .tap { ChargeLog.resetHealth() }
+                    }
                 }
                 .padding(.vertical, 2)
             }
@@ -187,53 +193,99 @@ struct RemoteSetupHint: View {
     }
 }
 
-/// When the battery reaches 80 %, with a reminder for it. Worked out from the car's time to 100 %: AC charging is
-/// steady, so the time to 80 % is that time scaled by how much of the climb is left.
+/// When the battery reaches the user's % (Settings' charge limit, 80 % at first), and a notification for it with a
+/// "Stop charging" button (see ChargeStop). Worked out from the car's time to 100 %: AC charging is steady, so the
+/// time to the % is that time scaled by how much of the climb is left.
 private struct TimeToTarget: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var platform: Platform
     @Environment(\.lf) private var c
-    private let target = 80
+    @ObservedObject private var stop = ChargeStop.shared
 
-    private func remind(_ at: Int64, _ clock: String) {
-        let center = UNUserNotificationCenter.current()
-        let title = tr("LionFlow: car at \(target) %")
-        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
-        center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
-            guard ok else {
-                Task { @MainActor in model.toastText("Allow notifications for LionFlow in the iPhone's Settings to get the reminder") }
-                return
-            }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.sound = .default
-            let request = UNNotificationRequest(identifier: "charge-target", content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
-            center.add(request) { error in
-                Task { @MainActor in model.toastText(error == nil ? "Reminder set for \(clock)" : "Couldn't set the reminder") }
-            }
+    private func setTarget(_ pct: Int) {
+        let p = min(max(pct, 50), 100)
+        if p != model.prefs.chargeLimitPct { model.update { $0.chargeLimitPct = p } }
+    }
+
+    private func turn(_ on: Bool) {
+        model.update { $0.chargeLimitOn = on }
+        if on {
+            // Asked only now, when the user turns it on.
+            CarNotifier.ask { Task { @MainActor in stop.checkPermission(); stop.sync(model) } }
+        } else if let vin = model.ui.vehicle?.vin {
+            stop.cancel(vin)
         }
     }
 
     var body: some View {
         let ui = model.ui
-        if let st = ui.status, st.isCharging, let soc = st.batteryPct, let rem = st.remainingMinutes {
-            if soc >= Double(target) {
-                LfCard { T("Already past \(target) %").font(LfType.body).foregroundColor(c.text2) }
-            } else {
-                let minutes = Double(rem) * (Double(target) - soc) / max(100 - soc, 1.0)
-                let now = nowMillis()
-                let fresh = st.updatedAtMillis.flatMap { now - $0 < 30 * 60_000 ? $0 : nil }
-                let at = max((fresh ?? now) + JSONValue.javaLong(minutes * 60_000), now + 60_000)
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
-                let clock = TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)
-                let left = Int((at - now) / 60_000)
-                LfCard {
+        let s = model.prefs
+        let target = s.chargeLimitPct
+        // Charging and the car's battery %: only then is there a time to show and a notification to set.
+        let charging: VehicleStatus? = (ui.status?.isCharging == true && ui.status?.batteryPct != nil) ? ui.status : nil
+        let soc = charging?.batteryPct
+        // Always shown (also when the car isn't charging), so the limit can be set before plugging in.
+        LfCard {
+            if let st = charging, let soc = soc, st.remainingMinutes != nil {
+                if soc >= Double(target) {
+                    T("Already past \(target) %").font(LfType.body).foregroundColor(c.text2)
+                } else if let at = ChargeStop.reachAt(st, target) {
+                    let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
+                    let clock = TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)
+                    let left = Int((at - nowMillis()) / 60_000)
                     T("Reaches \(target) % at \(clock)").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text)
                     T("In " + (left >= 60 ? "\(left / 60) h \(left % 60) min" : "\(left) min")).font(LfType.small).foregroundColor(c.muted)
-                    SecondaryButton("Remind me at \(clock)") { remind(at, clock) }.padding(.top, 10)
-                    T("Worked out from the car's time to 100 %. Stop charging yourself when the reminder comes.").font(LfType.tiny).foregroundColor(c.muted).padding(.top, 8)
+                }
+            }
+            HStack(spacing: 12) {
+                T("LionFlow charge limit").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                LfToggle(on: s.chargeLimitOn, label: "LionFlow charge limit") { turn($0) }
+            }
+            HStack(spacing: 0) {
+                TargetStep(icon: "minus", label: "Less") { setTarget(target - 5) }
+                Plain("\(target) %").font(LfType.label).foregroundColor(c.text).frame(minWidth: 56)
+                TargetStep(icon: LfIcons.plus, label: "More") { setTarget(target + 5) }
+                Spacer(minLength: 0)
+            }
+            if let line = note(soc, target, s.chargeLimitOn) {
+                line.font(LfType.tiny).foregroundColor(c.muted)
+            }
+            if s.chargeLimitOn && (soc ?? 0) < Double(target) && stop.scheduled[ui.vehicle?.vin ?? ""] == nil {
+                if stop.permission == .denied {
+                    SecondaryButton("Allow notifications") { platform.openAppSettings() }.padding(.top, 10)
+                } else if stop.permission == .notDetermined {
+                    SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in stop.checkPermission(); stop.sync(model) } } }.padding(.top, 10)
                 }
             }
         }
+        .onAppear { stop.checkPermission() }
+    }
+
+    /** What happens at the %: the notification is set, can't come, or LionFlow hasn't set it (yet). `soc` is nil when
+     *  the car isn't charging: the notification is then set once LionFlow sees it charging. */
+    private func note(_ soc: Double?, _ target: Int, _ on: Bool) -> Text? {
+        if !on { return T("Turn on for a notification with a Stop charging button when the battery gets there.") }
+        if let soc = soc, soc >= Double(target) { return T("Stop charging yourself, or set a higher %.") }
+        if let at = stop.scheduled[model.ui.vehicle?.vin ?? ""] {
+            let parts = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: Double(at) / 1000))
+            return T("A notification with a Stop charging button comes at \(TimeFmt.hm(parts.hour ?? 0, parts.minute ?? 0)). LionFlow reads the car again before it stops charging.")
+        }
+        if stop.permission == .denied { return T("Allow notifications for LionFlow in the iPhone's Settings to get the reminder") }
+        if stop.permission == .notDetermined || soc == nil { return nil }
+        return T("No notification is set for this charging session: it started while LionFlow was closed. It is set the next time LionFlow reads the car.")
+    }
+}
+
+/** − and + beside the charge-stop %. */
+private struct TargetStep: View {
+    @Environment(\.lf) private var c
+    let icon: String
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { LfIcon(icon, c.accentInk, 16).frame(width: 40, height: 44).contentShape(Rectangle()) }
+            .buttonStyle(LfPress())
+            .accessibilityLabel(Text(verbatim: tr(label)))
     }
 }
 
@@ -246,23 +298,126 @@ private struct CarLimitCard: View {
     var body: some View {
         let ui = model.ui
         let st = ui.status
+        let _ = model.dataVersion
+        let carLimit = model.supports(RemoteControl.limit)
         let current = st?.chargeType == "Partial" ? "daily" : (st?.chargeType == "Full" ? "trip" : "")
         let about = st?.chargeType == "Partial" ? "The car stops at the daily limit set in the car's own settings."
             : (st?.chargeType == "Full" ? "The car charges to 100 %. Switch back to Daily limit after the trip." : "The car hasn't reported which limit is active.")
         LfCard {
             T("Charge limit").font(LfType.label).foregroundColor(c.text)
             T("Car's limit").font(LfType.small).foregroundColor(c.muted)
-            Segmented(options: [("daily", "Daily limit"), ("trip", "Full (trip)")], selected: current, fill: true) { v in
-                if v != current && ui.commandInProgress == nil && st != nil {
-                    confirm(v == "daily" ? "Use the car's daily charge limit" : "Charge to 100 % for a trip") { model.setCarChargeLimit(v == "daily") }
+            // Hidden for cars that don't take it from an app.
+            if carLimit {
+                Segmented(options: [("daily", "Daily limit"), ("trip", "Full (trip)")], selected: current, fill: true) { v in
+                    if v != current && ui.commandInProgress == nil && st != nil {
+                        confirm(v == "daily" ? "Use the car's daily charge limit" : "Charge to 100 % for a trip") { model.setCarChargeLimit(v == "daily") }
+                    }
                 }
+            } else {
+                T("Your car doesn't let apps change this. Switch between the daily limit and 100 % in the car.").font(LfType.small).foregroundColor(c.text)
             }
             T(about + " The % for the daily limit can only be changed in the car.").font(LfType.tiny).foregroundColor(c.muted)
-            LfDivider()
-            T("LionFlow's own charge limit and charging times are only in the Android app: they need the phone to check on the car while the app is closed, and an iPhone doesn't let an app do that.")
-                .font(LfType.tiny).foregroundColor(c.muted)
+        }
+        ChargeTimesCard()
+    }
+}
+
+/// "Only charge between set times", one or two (e.g. cheap hours at midday and at night). The car starts by itself
+/// when one opens; when one ends a notification with a Stop charging button comes (an iPhone app can't stop it in
+/// the background), and LionFlow stops it by itself whenever it reads the car outside the charging times.
+private struct ChargeTimesCard: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    @ObservedObject private var stop = ChargeStop.shared
+    @EnvironmentObject private var platform: Platform
+    @State private var editing: String?   // "from" | "to" | "from2" | "to2"
+
+    private func value(_ key: String, _ s: AppSettings) -> Int {
+        switch key {
+        case "from": return s.chargeWindowFrom
+        case "to": return s.chargeWindowTo
+        case "from2": return s.chargeWindow2From
+        default: return s.chargeWindow2To
         }
     }
+
+    private func set(_ key: String, _ m: Int) {
+        let s = model.prefs
+        if key.hasSuffix("2") {
+            model.setChargeWindow2(true, key == "from2" ? m : s.chargeWindow2From, key == "to2" ? m : s.chargeWindow2To)
+        } else {
+            // Picking a time also turns the option on.
+            model.setChargeWindow(true, key == "from" ? m : s.chargeWindowFrom, key == "to" ? m : s.chargeWindowTo)
+        }
+        if !s.chargeWindowOn { CarNotifier.ask { Task { @MainActor in stop.checkPermission() } } }
+    }
+
+    private func hm(_ m: Int) -> String { TimeFmt.hm(m / 60, m % 60) }
+
+    private func pair(_ fromKey: String, _ toKey: String, _ s: AppSettings) -> some View {
+        HStack(spacing: 10) {
+            ForEach([fromKey, toKey], id: \.self) { key in
+                VStack(alignment: .leading, spacing: 2) {
+                    T(key.hasPrefix("from") ? "From" : "To").font(LfType.tiny).foregroundColor(c.muted)
+                    Plain(hm(value(key, s))).font(.system(size: 26, weight: .semibold)).foregroundColor(s.chargeWindowOn ? c.text : c.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.raised))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(s.chargeWindowOn ? c.line2 : c.line, lineWidth: 1))
+                .tap { editing = key }
+            }
+        }
+    }
+
+    var body: some View {
+        let s = model.prefs
+        let two = s.chargeWindowOn && s.chargeWindow2On
+        LfCard {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    T("Only charge between set times").font(LfType.label).foregroundColor(s.chargeWindowOn ? c.text : c.muted)
+                    T("For example when power is cheapest").font(LfType.tiny).foregroundColor(c.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LfToggle(on: s.chargeWindowOn, label: "Only charge between set times") { on in
+                    model.setChargeWindow(on, s.chargeWindowFrom, s.chargeWindowTo)
+                    if on { CarNotifier.ask { Task { @MainActor in stop.checkPermission() } } }
+                }
+            }
+            pair("from", "to", s)
+            if two {
+                HStack {
+                    T("And between").font(LfType.tiny).foregroundColor(c.muted).frame(maxWidth: .infinity, alignment: .leading)
+                    T("Remove").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 6)
+                        .tap { model.setChargeWindow2(false, s.chargeWindow2From, s.chargeWindow2To) }
+                }
+                pair("from2", "to2", s)
+            } else if s.chargeWindowOn {
+                T("Add a second charging time").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 6)
+                    .tap { model.setChargeWindow2(true, s.chargeWindow2From, s.chargeWindow2To) }
+            }
+            if s.chargeWindowOn {
+                T("The car waits for your charging times and starts by itself. When one ends, a notification with a Stop charging button comes; LionFlow also stops charging by itself whenever it reads the car outside them, and starts it if you plug in during one.")
+                    .font(LfType.tiny).foregroundColor(c.muted)
+                if stop.permission == .denied {
+                    SecondaryButton("Allow notifications") { platform.openAppSettings() }.padding(.top, 6)
+                } else if stop.permission == .notDetermined {
+                    SecondaryButton("Allow notifications") { CarNotifier.ask { Task { @MainActor in stop.checkPermission() } } }.padding(.top, 6)
+                }
+            }
+        }
+        .onAppear { stop.checkPermission() }
+        .sheet(item: Binding(get: { editing.map { EditKey(id: $0) } }, set: { editing = $0?.id })) { k in
+            let m = value(k.id, s)
+            ScheduledStartSheet(title: k.id.hasPrefix("from") ? "Start charging at" : "Stop charging at",
+                                hour: m / 60, minute: m % 60, canTurnOff: false,
+                                onSet: { h, mm in editing = nil; set(k.id, h * 60 + mm) },
+                                onTurnOff: {}, onCancel: { editing = nil })
+        }
+    }
+
+    private struct EditKey: Identifiable { let id: String }
 }
 
 // MARK: Charging log
@@ -440,14 +595,106 @@ private struct SheetHeader: View {
     }
 }
 
-/** One charging session in full. */
-private struct SessionSheet: View {
+/// The charging curve, from the car's reports during the session: the charging power by battery level, or the battery
+/// level over time. Only for sessions logged since the curve is kept, with at least two reports.
+private struct SessionCurve: View {
     @Environment(\.lf) private var c
     let sess: ChargeSession
-    let onClose: () -> Void
-    @State private var confirmDelete = false
+    @State private var byLevel = false
 
     var body: some View {
+        let pts = sess.points.sorted { $0.t < $1.t }
+        let power = pts.filter { $0.kw != nil }
+        let usePower = !byLevel && power.count >= 2
+        // x: battery level (power view) or minutes since the start (level view); y: kW or %.
+        let xy: [(Double, Double)] = usePower ? power.map { ($0.pct, $0.kw ?? 0) } : pts.map { (Double($0.t - sess.start) / 60_000.0, $0.pct) }
+        if pts.count >= 2, let first = xy.first {
+            let xMin = xy.map { $0.0 }.min() ?? first.0
+            let xTop = xy.map { $0.0 }.max() ?? first.0
+            let xMax = xTop - xMin < 1e-6 ? xMin + 1 : xTop
+            let yLow = xy.map { $0.1 }.min() ?? first.1
+            let yHigh = xy.map { $0.1 }.max() ?? first.1
+            let yMin = usePower ? 0 : max(yLow - 2, 0)
+            let yTop = usePower ? max(yHigh * 1.1, 1) : min(yHigh + 2, 100)
+            let yMax = yTop - yMin < 1e-6 ? yMin + 1 : yTop
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    T("Charging curve").font(LfType.label).foregroundColor(c.text)
+                    Spacer()
+                    if power.count >= 2 {
+                        HStack(spacing: 6) {
+                            ForEach([false, true], id: \.self) { level in
+                                let on = byLevel == level
+                                T(level ? "Battery" : "Charging power").font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(on ? c.blueInk : c.muted)
+                                    .padding(.horizontal, 10).padding(.vertical, 5)
+                                    .background(Capsule().fill(on ? c.raisedBlue : c.raised))
+                                    .tap { byLevel = level }
+                            }
+                        }
+                    }
+                }
+                Plain(usePower ? "\(f1(yMax)) kW" : "\(pct(yMax)) %").font(LfType.tiny).foregroundColor(c.muted)
+                GeometryReader { geo in
+                    let w = geo.size.width, h = geo.size.height
+                    let px = { (x: Double) -> CGFloat in CGFloat((x - xMin) / (xMax - xMin)) * w }
+                    let py = { (y: Double) -> CGFloat in h - CGFloat((y - yMin) / (yMax - yMin)) * h }
+                    ZStack {
+                        Path { p in
+                            for i in 0...3 {
+                                let y = h * CGFloat(i) / 3
+                                p.move(to: CGPoint(x: 0, y: y))
+                                p.addLine(to: CGPoint(x: w, y: y))
+                            }
+                        }
+                        .stroke(c.line, lineWidth: 1)
+                        Path { p in
+                            for (i, v) in xy.enumerated() {
+                                let pt = CGPoint(x: px(v.0), y: py(v.1))
+                                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                            }
+                        }
+                        .stroke(c.accentInk, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                        Path { p in
+                            for v in xy { p.addEllipse(in: CGRect(x: px(v.0) - 3, y: py(v.1) - 3, width: 6, height: 6)) }
+                        }
+                        .fill(c.accentInk)
+                    }
+                }
+                .frame(height: 140)
+                HStack {
+                    Plain(usePower ? "\(pct(xMin)) %" : "0 min").font(LfType.tiny).foregroundColor(c.muted)
+                    Spacer()
+                    Plain(usePower ? "\(pct(xTop)) %" : durText(xTop / 60)).font(LfType.tiny).foregroundColor(c.muted)
+                }
+                T("From the car's reports during the charge").font(LfType.tiny).foregroundColor(c.muted)
+            }
+            .padding(18)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(c.card))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        }
+    }
+}
+
+/** One charging session in full. */
+private struct SessionSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    let shown: ChargeSession
+    let onClose: () -> Void
+    @State private var confirmDelete = false
+    @State private var pickPlace = false
+    @State private var editPrice = false
+
+    init(sess: ChargeSession, onClose: @escaping () -> Void) {
+        shown = sess
+        self.onClose = onClose
+    }
+
+    var body: some View {
+        // The session as it is now: changing its place or price shows at once.
+        let _ = model.dataVersion
+        let sess = ChargeLog.sessions.first { $0.id == shown.id } ?? shown
         let cfg = ChargeLog.places
         let m = ChargeLog.match(sess, cfg)
         let home = m.kind == "home"
@@ -489,7 +736,7 @@ private struct SessionSheet: View {
                         Spacer()
                         Plain("\(pct(sess.endPct)) %").font(LfType.small).foregroundColor(c.text)
                     }
-                    if let p = m.price, p > 0 { Plain("\(JSONValue.javaDouble(p)) \(cfg.currency)/kWh").font(LfType.tiny).foregroundColor(c.muted) }
+                    if let p = m.price, p > 0 { Plain(Fmt.fixed(p, 2) + " \(cfg.currency)/kWh").font(LfType.tiny).foregroundColor(c.muted) }
                 }
                 .padding(18)
                 .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(c.card))
@@ -502,17 +749,38 @@ private struct SessionSheet: View {
                     StatTile(label: "Average", value: sess.avgKw.map { "\(f1($0)) kW" } ?? "—")
                     StatTile(label: "Peak", value: sess.peakKw.map { "\(f1($0)) kW" } ?? "—")
                 }
+                SessionCurve(sess: sess)
+                // Where: tap to set it by hand (GPS can drift a little, or the car didn't say where it was).
                 HStack(spacing: 12) {
                     LfIcon(LfIcons.pin, c.muted, 20)
                     VStack(alignment: .leading, spacing: 0) {
                         T(whereTitle).font(LfType.label).foregroundColor(c.text)
                         T(whereText).font(LfType.small).foregroundColor(c.muted)
+                        if sess.placeId != nil { T("Set by hand").font(LfType.tiny).foregroundColor(c.muted) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    T("Change").font(.system(size: 13, weight: .semibold)).foregroundColor(c.accentInk)
                 }
                 .padding(16)
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(c.card))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                .tap { pickPlace = true }
+                // Price: set by hand, per kWh or as the total.
+                HStack(spacing: 12) {
+                    LfIcon(LfIcons.bolt, c.muted, 20)
+                    VStack(alignment: .leading, spacing: 0) {
+                        T("Price").font(LfType.label).foregroundColor(c.text)
+                        Plain((m.price.map { $0 == 0 ? tr("Free") : Fmt.fixed($0, 2) + " \(cfg.currency)/kWh" } ?? tr("No price"))
+                              + (sess.price != nil ? " · " + tr("Set by hand") : ""))
+                            .font(LfType.small).foregroundColor(c.muted)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    T("Change").font(.system(size: 13, weight: .semibold)).foregroundColor(c.accentInk)
+                }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(c.card))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                .tap { editPrice = true }
                 HStack {
                     T(confirmDelete ? "Tap again to delete" : "Delete session").font(LfType.label).foregroundColor(c.danger).padding(.vertical, 12).tap {
                         if confirmDelete {
@@ -531,6 +799,93 @@ private struct SessionSheet: View {
             .padding(.bottom, 24)
         }
         .background(c.bg.ignoresSafeArea())
+        .sheet(isPresented: $pickPlace) {
+            PickerSheet(title: "Where was this?", options: placeOptions(cfg), selected: sess.placeId ?? "auto", translate: false) { id in
+                ChargeLog.edit(sess.id, placeId: id == "auto" ? nil : id, price: sess.price)
+                pickPlace = false
+            }
+            .environment(\.lf, c)
+        }
+        .sheet(isPresented: $editPrice) {
+            SessionPriceSheet(sess: sess, currency: cfg.currency) { editPrice = false }.environment(\.lf, c)
+        }
+    }
+
+    /// Automatic (from the position), Home, each known charger, or somewhere else.
+    private func placeOptions(_ cfg: PlacesConfig) -> [(String, String)] {
+        var out: [(String, String)] = [("auto", tr("Automatic (from the car's position)"))]
+        if cfg.home != nil { out.append(("home", tr("Home"))) }
+        for k in cfg.known { out.append((k.id, k.name.allSatisfy({ $0.isWhitespace }) ? tr("Known charger") : k.name)) }
+        out.append(("public", tr("Public / other")))
+        return out
+    }
+}
+
+/** The price of one charging session, per kWh or as the total, set by hand. */
+private struct SessionPriceSheet: View {
+    @Environment(\.lf) private var c
+    let sess: ChargeSession
+    let currency: String
+    let onClose: () -> Void
+    @State private var perKwh = ""
+    @State private var total = ""
+    @State private var loaded = false
+    /** The field typed in last ("perKwh" or "total"): it decides what is saved. */
+    @State private var last = "perKwh"
+
+    private func num(_ t: String) -> Double? {
+        guard let v = Double(t.replacingOccurrences(of: ",", with: ".")), v >= 0 else { return nil }
+        return v
+    }
+
+    /// The price per kWh to save: the total over the kWh when the total was typed last, else the price typed.
+    private var price: Double? {
+        if last == "total", let t = num(total), sess.kwh > 0 { return t / sess.kwh }
+        return num(perKwh) ?? (sess.kwh > 0 ? num(total).map { $0 / sess.kwh } : nil)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                T("Price of this session").font(LfType.stat).foregroundColor(c.text).padding(.bottom, 4)
+                T("Enter the price per kWh, or what the whole session cost. \(kwhText(sess.kwh)) went into the battery.")
+                    .font(LfType.small).foregroundColor(c.muted)
+                LfField(label: "Price per kWh (\(currency))", text: $perKwh, keyboard: .decimalPad)
+                    .onChange(of: perKwh) { _ in if loaded { last = "perKwh" } }
+                LfField(label: "Total cost (\(currency))", text: $total, keyboard: .decimalPad)
+                    .onChange(of: total) { _ in if loaded { last = "total" } }
+                if let p = price {
+                    Plain("= " + Fmt.fixed(p, 2) + " \(currency)/kWh · " + money(p * sess.kwh, currency))
+                        .font(LfType.tiny).foregroundColor(c.muted)
+                }
+                if sess.price != nil {
+                    T("Use the place's price").font(.system(size: 13, weight: .semibold)).foregroundColor(c.accentInk).padding(.vertical, 6).tap {
+                        ChargeLog.edit(sess.id, placeId: sess.placeId, price: nil)
+                        onClose()
+                    }
+                }
+                HStack {
+                    Spacer()
+                    T("Cancel").font(LfType.label).foregroundColor(c.muted).padding(12).tap(onClose)
+                    T("Save").font(LfType.label).foregroundColor(c.accentInk).padding(12).tap {
+                        // The total is kept exactly: as a price per kWh that gives that total.
+                        if let p = price { ChargeLog.edit(sess.id, placeId: sess.placeId, price: p) }
+                        onClose()
+                    }
+                }
+            }
+            .padding(24)
+        }
+        .background(c.card.ignoresSafeArea())
+        .onAppear {
+            if loaded { return }
+            if let p = sess.price {
+                perKwh = Fmt.fixed(p, 2)
+                total = Fmt.fixed(p * sess.kwh, 2)
+                last = "total"
+            }
+            DispatchQueue.main.async { loaded = true }
+        }
     }
 }
 
@@ -783,6 +1138,11 @@ private struct PlaceEditor: View {
     @State private var name = ""
     @State private var address = ""
     @State private var cost = ""
+    // Cheaper hours (a night rate): their price, and from when to when.
+    @State private var offOn = false
+    @State private var offCost = ""
+    @State private var offFrom = Date()
+    @State private var offTo = Date()
     @State private var lat: Double?
     @State private var lon: Double?
     @State private var status: String?
@@ -793,6 +1153,15 @@ private struct PlaceEditor: View {
 
     private var isHome: Bool { place.id == "home" }
 
+    private static func clock(_ minutes: Int) -> Date {
+        Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+    }
+
+    private static func minutes(_ d: Date) -> Int {
+        let p = Calendar.current.dateComponents([.hour, .minute], from: d)
+        return (p.hour ?? 0) * 60 + (p.minute ?? 0)
+    }
+
     private func store(_ la: Double?, _ lo: Double?) {
         var cfg = ChargeLog.places
         var np = place
@@ -802,6 +1171,9 @@ private struct PlaceEditor: View {
         np.lat = la
         np.lon = lo
         np.price = price(cost)
+        np.offPrice = offOn ? price(offCost) : nil
+        np.offFrom = Self.minutes(offFrom)
+        np.offTo = Self.minutes(offTo)
         if isHome { cfg.home = np } else { cfg.known = Array((cfg.known.filter { $0.id != place.id } + [np]).prefix(5)) }
         ChargeLog.savePlaces(cfg)
         onClose()
@@ -867,6 +1239,30 @@ private struct PlaceEditor: View {
                         let clean = onlyPrice(v)
                         if clean != v { cost = clean }
                     }
+                HStack {
+                    T("Cheaper hours (night rate)").font(LfType.body).foregroundColor(c.text)
+                    Spacer()
+                    LfToggle(on: offOn, label: "Cheaper hours (night rate)") { offOn = $0 }
+                }
+                if offOn {
+                    LfField(label: "Price per kWh in those hours", text: $offCost, keyboard: .decimalPad)
+                        .onChange(of: offCost) { v in
+                            let clean = onlyPrice(v)
+                            if clean != v { offCost = clean }
+                        }
+                    HStack(spacing: 8) {
+                        T("From").font(LfType.small).foregroundColor(c.muted)
+                        DatePicker("", selection: $offFrom, displayedComponents: .hourAndMinute)
+                            .labelsHidden()
+                            .environment(\.locale, Locale(identifier: TimeFmt.use24 ? "en_GB" : "en_US"))
+                        T("to").font(LfType.small).foregroundColor(c.muted)
+                        DatePicker("", selection: $offTo, displayedComponents: .hourAndMinute)
+                            .labelsHidden()
+                            .environment(\.locale, Locale(identifier: TimeFmt.use24 ? "en_GB" : "en_US"))
+                    }
+                    T("A session that runs into these hours is priced by how much of it fell in them.")
+                        .font(LfType.tiny).foregroundColor(c.muted)
+                }
                 T(isHome ? "Sessions within 50 m of this spot count as home." : "Sessions within 75 m of this spot use this charger's price.")
                     .font(LfType.tiny).foregroundColor(c.muted)
                 if let status = status { T(status).font(LfType.tiny).foregroundColor(c.text2) }
@@ -894,6 +1290,10 @@ private struct PlaceEditor: View {
             filledIn = place.address
             address = place.address
             cost = place.price > 0 ? JSONValue.javaDouble(place.price) : ""
+            offOn = place.offPrice != nil
+            offCost = (place.offPrice ?? 0) > 0 ? JSONValue.javaDouble(place.offPrice ?? 0) : ""
+            offFrom = Self.clock(place.offFrom)
+            offTo = Self.clock(place.offTo)
             lat = place.lat
             lon = place.lon
         }
@@ -903,13 +1303,15 @@ private struct PlaceEditor: View {
 /// Picks the car's scheduled start time, like the timer button in the car.
 private struct ScheduledStartSheet: View {
     @Environment(\.lf) private var c
+    let title: String
     let canTurnOff: Bool
     let onSet: (Int, Int) -> Void
     let onTurnOff: () -> Void
     let onCancel: () -> Void
     @State private var time: Date
 
-    init(hour: Int, minute: Int, canTurnOff: Bool, onSet: @escaping (Int, Int) -> Void, onTurnOff: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    init(title: String = "Scheduled start", hour: Int, minute: Int, canTurnOff: Bool, onSet: @escaping (Int, Int) -> Void, onTurnOff: @escaping () -> Void, onCancel: @escaping () -> Void) {
+        self.title = title
         self.canTurnOff = canTurnOff
         self.onSet = onSet
         self.onTurnOff = onTurnOff
@@ -919,7 +1321,7 @@ private struct ScheduledStartSheet: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            T("Scheduled start").font(LfType.stat).foregroundColor(c.text)
+            T(title).font(LfType.stat).foregroundColor(c.text)
             DatePicker("", selection: $time, displayedComponents: .hourAndMinute)
                 .datePickerStyle(WheelDatePickerStyle())
                 .labelsHidden()

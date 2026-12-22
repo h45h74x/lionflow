@@ -24,14 +24,17 @@ enum TripEnergy {
         return (p >= 0.003 && p <= 0.06) ? v * 1000 : v
     }
 
-    static func fill(_ trips: [Trip], batteryKwh: Double?, logged: [Trip] = []) -> [Trip] {
-        trips.map { fill($0, batteryKwh: batteryKwh, logged: logged) }
+    /// `carScale`: the car's own figures are multiplied by this. Cars that report a battery far smaller than the real
+    /// one (some early e-208 and Corsa-e: 31 kWh for 42) work out the energy of a trip from that small size, so with
+    /// the battery size set in Settings their figures are scaled up to it (see `ChargePower.tripEnergyScale`).
+    static func fill(_ trips: [Trip], batteryKwh: Double?, logged: [Trip] = [], carScale: Double = 1.0) -> [Trip] {
+        trips.map { fill($0, batteryKwh: batteryKwh, logged: logged, carScale: carScale) }
     }
 
-    static func fill(_ t: Trip, batteryKwh: Double?, logged: [Trip] = []) -> Trip {
+    static func fill(_ t: Trip, batteryKwh: Double?, logged: [Trip] = [], carScale: Double = 1.0) -> Trip {
         let km = t.distanceKm
-        let own = rescaled(t.kwh, km, per100: false).flatMap { sane($0, km) ? $0 : nil }
-        let avg = rescaled(t.avgKwhPer100, km, per100: true).flatMap { ($0 >= 3.0 && $0 <= 60.0) ? $0 : nil }
+        let own = rescaled(t.kwh, km, per100: false).map { $0 * carScale }.flatMap { sane($0, km) ? $0 : nil }
+        let avg = rescaled(t.avgKwhPer100, km, per100: true).map { $0 * carScale }.flatMap { ($0 >= 3.0 && $0 <= 60.0) ? $0 : nil }
         var estimate: Double? = nil
         if own == nil {
             if let a = avg {
@@ -50,7 +53,7 @@ enum TripEnergy {
         }
         out.kwh = kwh
         out.avgKwhPer100 = avg ?? kwh / km * 100
-        out.energyEstimated = own == nil
+        out.energyEstimated = own == nil || carScale != 1.0
         return out
     }
 

@@ -1,9 +1,9 @@
 {
  "ordered": [
-  "warnings,battery,lock,actions,parked,tripsClimate,service,fuel,charging,monthCost,cardata",
-  "parked,battery,warnings,lock,actions,tripsClimate,service,fuel,charging,monthCost,cardata",
-  "cardata,service,warnings,battery,lock,actions,parked,tripsClimate,fuel,charging,monthCost",
-  "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings"
+  "warnings,battery,lock,actions,parked,trips,climate,service,fuel,charging,monthCost,cardata",
+  "parked,battery,warnings,lock,actions,trips,climate,service,fuel,charging,monthCost,cardata",
+  "cardata,service,warnings,battery,lock,actions,parked,trips,climate,fuel,charging,monthCost",
+  "fuel,charging,monthCost,cardata,service,trips,climate,parked,actions,lock,battery,warnings"
  ],
  "orderedWatch": "service,doors,distance,lock,flash,preheat,place,odometer,outside",
  "moves": [
@@ -17,37 +17,37 @@
    "",
    "warnings",
    false,
-   "battery,warnings,lock,actions,parked,tripsClimate,service,fuel,charging,monthCost,cardata"
+   "battery,warnings,lock,actions,parked,trips,climate,service,fuel,charging,monthCost,cardata"
   ],
   [
    "",
    "parked",
    true,
-   "warnings,battery,lock,parked,actions,tripsClimate,service,fuel,charging,monthCost,cardata"
+   "warnings,battery,lock,parked,actions,trips,climate,service,fuel,charging,monthCost,cardata"
   ],
   [
    "",
    "parked",
    false,
-   "warnings,battery,lock,actions,tripsClimate,parked,service,fuel,charging,monthCost,cardata"
+   "warnings,battery,lock,actions,trips,parked,climate,service,fuel,charging,monthCost,cardata"
   ],
   [
    "",
    "service",
    true,
-   "warnings,battery,lock,actions,parked,service,tripsClimate,fuel,charging,monthCost,cardata"
+   "warnings,battery,lock,actions,parked,trips,service,climate,fuel,charging,monthCost,cardata"
   ],
   [
    "",
    "service",
    false,
-   "warnings,battery,lock,actions,parked,tripsClimate,fuel,charging,service,monthCost,cardata"
+   "warnings,battery,lock,actions,parked,trips,climate,fuel,charging,service,monthCost,cardata"
   ],
   [
    "",
    "cardata",
    true,
-   "warnings,battery,lock,actions,parked,tripsClimate,service,fuel,charging,cardata,monthCost"
+   "warnings,battery,lock,actions,parked,trips,climate,service,fuel,charging,cardata,monthCost"
   ],
   [
    "",
@@ -59,13 +59,13 @@
    "",
    "fuel",
    true,
-   "warnings,battery,lock,actions,parked,tripsClimate,fuel,service,charging,monthCost,cardata"
+   "warnings,battery,lock,actions,parked,trips,climate,fuel,service,charging,monthCost,cardata"
   ],
   [
    "",
    "fuel",
    false,
-   "warnings,battery,lock,actions,parked,tripsClimate,service,charging,fuel,monthCost,cardata"
+   "warnings,battery,lock,actions,parked,trips,climate,service,charging,fuel,monthCost,cardata"
   ],
   [
    "",
@@ -83,13 +83,13 @@
    "parked,battery",
    "warnings",
    true,
-   "parked,warnings,battery,lock,actions,tripsClimate,service,fuel,charging,monthCost,cardata"
+   "parked,warnings,battery,lock,actions,trips,climate,service,fuel,charging,monthCost,cardata"
   ],
   [
    "parked,battery",
    "warnings",
    false,
-   "parked,battery,lock,warnings,actions,tripsClimate,service,fuel,charging,monthCost,cardata"
+   "parked,battery,lock,warnings,actions,trips,climate,service,fuel,charging,monthCost,cardata"
   ],
   [
    "parked,battery",
@@ -101,25 +101,25 @@
    "parked,battery",
    "parked",
    false,
-   "battery,parked,warnings,lock,actions,tripsClimate,service,fuel,charging,monthCost,cardata"
+   "battery,parked,warnings,lock,actions,trips,climate,service,fuel,charging,monthCost,cardata"
   ],
   [
    "parked,battery",
    "service",
    true,
-   "parked,battery,warnings,lock,actions,service,tripsClimate,fuel,charging,monthCost,cardata"
+   "parked,battery,warnings,lock,actions,trips,service,climate,fuel,charging,monthCost,cardata"
   ],
   [
    "parked,battery",
    "service",
    false,
-   "parked,battery,warnings,lock,actions,tripsClimate,fuel,charging,service,monthCost,cardata"
+   "parked,battery,warnings,lock,actions,trips,climate,fuel,charging,service,monthCost,cardata"
   ],
   [
    "parked,battery",
    "cardata",
    true,
-   "parked,battery,warnings,lock,actions,tripsClimate,service,fuel,charging,cardata,monthCost"
+   "parked,battery,warnings,lock,actions,trips,climate,service,fuel,charging,cardata,monthCost"
   ],
   [
    "parked,battery",
@@ -131,13 +131,13 @@
    "parked,battery",
    "fuel",
    true,
-   "parked,battery,warnings,lock,actions,tripsClimate,fuel,service,charging,monthCost,cardata"
+   "parked,battery,warnings,lock,actions,trips,climate,fuel,service,charging,monthCost,cardata"
   ],
   [
    "parked,battery",
    "fuel",
    false,
-   "parked,battery,warnings,lock,actions,tripsClimate,service,charging,fuel,monthCost,cardata"
+   "parked,battery,warnings,lock,actions,trips,climate,service,charging,fuel,monthCost,cardata"
   ],
   [
    "parked,battery",
@@ -155,37 +155,37 @@
    "cardata,unknown, service ,warnings",
    "warnings",
    true,
-   "cardata,warnings,service,battery,lock,actions,parked,tripsClimate,fuel,charging,monthCost"
+   "cardata,warnings,service,battery,lock,actions,parked,trips,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "warnings",
    false,
-   "cardata,service,battery,warnings,lock,actions,parked,tripsClimate,fuel,charging,monthCost"
+   "cardata,service,battery,warnings,lock,actions,parked,trips,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "parked",
    true,
-   "cardata,service,warnings,battery,lock,parked,actions,tripsClimate,fuel,charging,monthCost"
+   "cardata,service,warnings,battery,lock,parked,actions,trips,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "parked",
    false,
-   "cardata,service,warnings,battery,lock,actions,tripsClimate,parked,fuel,charging,monthCost"
+   "cardata,service,warnings,battery,lock,actions,trips,parked,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "service",
    true,
-   "service,cardata,warnings,battery,lock,actions,parked,tripsClimate,fuel,charging,monthCost"
+   "service,cardata,warnings,battery,lock,actions,parked,trips,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "service",
    false,
-   "cardata,warnings,service,battery,lock,actions,parked,tripsClimate,fuel,charging,monthCost"
+   "cardata,warnings,service,battery,lock,actions,parked,trips,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
@@ -197,19 +197,19 @@
    "cardata,unknown, service ,warnings",
    "cardata",
    false,
-   "service,cardata,warnings,battery,lock,actions,parked,tripsClimate,fuel,charging,monthCost"
+   "service,cardata,warnings,battery,lock,actions,parked,trips,climate,fuel,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "fuel",
    true,
-   "cardata,service,warnings,battery,lock,actions,parked,fuel,tripsClimate,charging,monthCost"
+   "cardata,service,warnings,battery,lock,actions,parked,trips,fuel,climate,charging,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
    "fuel",
    false,
-   "cardata,service,warnings,battery,lock,actions,parked,tripsClimate,charging,fuel,monthCost"
+   "cardata,service,warnings,battery,lock,actions,parked,trips,climate,charging,fuel,monthCost"
   ],
   [
    "cardata,unknown, service ,warnings",
@@ -227,7 +227,7 @@
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "warnings",
    true,
-   "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,warnings,battery"
+   "fuel,charging,monthCost,cardata,service,trips,climate,parked,actions,lock,warnings,battery"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
@@ -239,37 +239,37 @@
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "parked",
    true,
-   "fuel,charging,monthCost,cardata,service,parked,tripsClimate,actions,lock,battery,warnings"
+   "fuel,charging,monthCost,cardata,service,trips,parked,climate,actions,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "parked",
    false,
-   "fuel,charging,monthCost,cardata,service,tripsClimate,actions,parked,lock,battery,warnings"
+   "fuel,charging,monthCost,cardata,service,trips,climate,actions,parked,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "service",
    true,
-   "fuel,charging,monthCost,service,cardata,tripsClimate,parked,actions,lock,battery,warnings"
+   "fuel,charging,monthCost,service,cardata,trips,climate,parked,actions,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "service",
    false,
-   "fuel,charging,monthCost,cardata,tripsClimate,service,parked,actions,lock,battery,warnings"
+   "fuel,charging,monthCost,cardata,trips,service,climate,parked,actions,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "cardata",
    true,
-   "fuel,charging,cardata,monthCost,service,tripsClimate,parked,actions,lock,battery,warnings"
+   "fuel,charging,cardata,monthCost,service,trips,climate,parked,actions,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "cardata",
    false,
-   "fuel,charging,monthCost,service,cardata,tripsClimate,parked,actions,lock,battery,warnings"
+   "fuel,charging,monthCost,service,cardata,trips,climate,parked,actions,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
@@ -281,7 +281,7 @@
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
    "fuel",
    false,
-   "charging,fuel,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings"
+   "charging,fuel,monthCost,cardata,service,trips,climate,parked,actions,lock,battery,warnings"
   ],
   [
    "fuel,charging,monthCost,cardata,service,tripsClimate,parked,actions,lock,battery,warnings",
@@ -335,15 +335,22 @@
   ]
  ],
  "phoneCards": [
-  "warnings,battery,lock,actions,parked,tripsClimate,service,fuel,cardata",
-  "cardata,parked,warnings,actions,tripsClimate,service,charging,monthCost",
-  "warnings,battery,lock,actions,parked,tripsClimate,service,fuel,charging,monthCost,cardata"
+  "warnings,battery,lock,actions,parked,trips,climate,service,fuel,cardata",
+  "cardata,parked,warnings,actions,trips,climate,service,charging,monthCost",
+  "warnings,battery,lock,actions,parked,trips,climate,service,fuel,charging,monthCost,cardata"
+ ],
+ "rows": [
+  "warnings,battery,lock,actions,parked,trips+climate,service,fuel,charging,monthCost,cardata",
+  "trips+climate,warnings,battery,lock,actions,parked,service,fuel,charging,monthCost,cardata",
+  "climate,battery,trips,warnings,lock,actions,parked,service,fuel,charging,monthCost,cardata",
+  "climate+trips,warnings,battery,lock,actions,parked,service,fuel,charging,monthCost,cardata",
+  "cardata,trips,warnings,battery,lock,actions,parked,climate,service,fuel,charging,monthCost"
  ],
  "defaults": [
   "charging,monthCost",
   "doors,odometer,outside,service",
   "odometer,service",
-  "warnings|Warnings from the car|Only there when the car reports one|;battery|Battery or fuel level||;lock|Locked or unlocked||;actions|Lock, lights, horn and Find car||;parked|Where the car is parked|Address, which way it faces, walking directions|;tripsClimate|Trips and climate||;service|Next service||;fuel|Fuel this month|Distance, litres and cost|fuel;charging|Charging|State, speed and limit|battery;monthCost|Charging this month|Energy and cost, home and away|battery;cardata|Car data|Odometer, outside temperature, 12 V battery and all the rest|",
+  "warnings|Warnings from the car|Only there when the car reports one|;battery|Battery or fuel level||;lock|Locked or unlocked||;actions|Lock, lights, horn and Find car||;parked|Where the car is parked|Address, which way it faces, walking directions|;trips|Trips||;climate|Climate||climate;service|Next service||;fuel|Fuel this month|Distance, litres and cost|fuel;charging|Charging|State, speed and limit|battery;monthCost|Charging this month|Energy and cost, home and away|battery;cardata|Car data|Odometer, outside temperature, 12 V battery and all the rest|",
   "distance|Distance today and yesterday||;lock|Lock and unlock||;flash|Flash the lights||;preheat|Pre-heating||battery;place|Where the car is||;doors|Doors and windows||;odometer|Odometer||;outside|Outside temperature||;service|Next service||"
  ]
 }

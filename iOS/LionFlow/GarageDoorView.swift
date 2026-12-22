@@ -3,12 +3,14 @@ import SwiftUI
 // The garage door on the iPhone: setting it up (Settings → Integrations), the card on Home and the question before
 // anything moves. The same as in the Android app.
 
-/** Redraws the screens when the garage door changes (it can change on any thread). */
+/** Redraws the screens when a garage door changes (it can change on any thread). */
 final class GarageObserver: ObservableObject {
     static let shared = GarageObserver()
     private init() {
-        GarageDoor.shared.onChange = { [weak self] in
-            DispatchQueue.main.async { self?.objectWillChange.send() }
+        for door in GarageDoor.all {
+            door.onChange = { [weak self] in
+                DispatchQueue.main.async { self?.objectWillChange.send() }
+            }
         }
     }
 }
@@ -20,20 +22,25 @@ var garageIcon: String {
 }
 
 /** The line in Settings: what is set up, and the way into setting it up. */
-func garageSummary() -> String {
-    guard let c = GarageDoor.shared.config else { return tr("Not set up · ismartgate, Home Assistant and more") }
+func garageSummary(_ door: GarageDoor = .shared) -> String {
+    guard let c = door.config else { return tr("Not set up · ismartgate, Home Assistant and more") }
     let name = c.kind != "links" && !c.doorName.isEmpty ? " · " + c.doorName : ""
     return tr(GarageDoor.kindName(c.kind)) + name
 }
 
-/// Setting up the garage door: choose the opener, sign in, check it answers, choose the door, and whether there is a
-/// card on Home and a menu on the watch.
+/// Setting up the garage door (`door`: the first or the second): its name, choose the opener, sign in, check it
+/// answers, choose the door, and whether there is a card on Home (shared by both doors) and a menu on the watch (the
+/// first door only).
 struct GarageSetupSheet: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var platform: Platform
     @Environment(\.lf) private var c
     @ObservedObject private var observer = GarageObserver.shared
+    var door: GarageDoor = .shared
     let onClose: () -> Void
+
+    private var first: Bool { door === GarageDoor.shared }
+    @State private var name = ""
 
     @State private var kind = "ismartgate"
     @State private var host = ""
@@ -42,7 +49,7 @@ struct GarageSetupSheet: View {
     @State private var openUrl = ""
     @State private var closeUrl = ""
     @State private var doors: [Door]? = nil
-    @State private var door: String? = nil
+    @State private var picked: String? = nil
     @State private var connecting = false
     @State private var error: String? = nil
     @State private var homeCard = false
@@ -50,7 +57,7 @@ struct GarageSetupSheet: View {
     @State private var confirmRemove = false
     @State private var loaded = false
 
-    private var saved: GarageDoor.Config? { GarageDoor.shared.config }
+    private var saved: GarageDoor.Config? { door.config }
 
     private var filled: Bool {
         switch kind {
@@ -61,7 +68,8 @@ struct GarageSetupSheet: View {
     }
 
     private func config() -> GarageDoor.Config {
-        GarageDoor.Config(kind: kind, host: host, user: user, door: door ?? "1", doorName: doors?.first { $0.id == door }?.name ?? "")
+        GarageDoor.Config(kind: kind, host: host, user: user, door: picked ?? "1", doorName: doors?.first { $0.id == picked }?.name ?? "",
+                          name: name.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func secrets() -> GarageDoor.Secrets { GarageDoor.Secrets(secret: secret, openUrl: openUrl, closeUrl: closeUrl) }
@@ -69,7 +77,7 @@ struct GarageSetupSheet: View {
     /** Anything changed in the login means connecting again. */
     private func edited() {
         doors = nil
-        door = nil
+        picked = nil
         error = nil
     }
 
@@ -77,15 +85,17 @@ struct GarageSetupSheet: View {
         if loaded { return }
         loaded = true
         let s = model.prefs
-        let keep = GarageDoor.shared.savedSecrets()
+        let keep = door.savedSecrets()
         if let c = saved {
+            name = c.name
             kind = c.kind
             host = c.host
             user = c.user
             doors = [Door(id: c.door, name: c.doorName, state: .unknown)]
-            door = c.door
-            homeCard = !HomeLayout.hidden(s.homeHidden).contains("garage")
+            picked = c.door
         }
+        // The card is shared by both doors, so what it is now counts once either door is set up.
+        if saved != nil || GarageDoor.anyConfigured { homeCard = !HomeLayout.hidden(s.homeHidden).contains("garage") }
         secret = keep.secret
         openUrl = keep.openUrl
         closeUrl = keep.closeUrl
@@ -111,7 +121,7 @@ struct GarageSetupSheet: View {
                 let found = try await svc.doors()
                 if found.isEmpty { error = tr("No doors are set up on the opener") } else {
                     doors = found
-                    door = found.first?.id
+                    picked = found.first?.id
                 }
             } catch let e as DoorError {
                 error = tr(e.message)
@@ -125,7 +135,8 @@ struct GarageSetupSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                T("Garage door").font(LfType.stat).foregroundColor(c.text)
+                T(door.defaultName).font(LfType.stat).foregroundColor(c.text)
+                LfField(label: "Name", text: $name)
                 T("Open and close your garage door from LionFlow and the watch. Choose your opener:").font(LfType.small).foregroundColor(c.muted)
                 ForEach(0..<2, id: \.self) { row in
                     HStack(spacing: 8) {
@@ -164,14 +175,14 @@ struct GarageSetupSheet: View {
                         T("Which door?").font(LfType.label).foregroundColor(c.text)
                         ForEach(list, id: \.id) { d in
                             HStack(spacing: 10) {
-                                Circle().fill(d.id == door ? c.accent : c.line2).frame(width: 20, height: 20)
-                                    .overlay(Circle().fill(c.onAccent).frame(width: 8, height: 8).opacity(d.id == door ? 1 : 0))
+                                Circle().fill(d.id == picked ? c.accent : c.line2).frame(width: 20, height: 20)
+                                    .overlay(Circle().fill(c.onAccent).frame(width: 8, height: 8).opacity(d.id == picked ? 1 : 0))
                                 Plain(d.name).font(LfType.body).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
                                 let st = GarageDoor.label(d.state)
                                 if !st.isEmpty { T(st).font(LfType.tiny).foregroundColor(c.muted) }
                             }
                             .padding(.vertical, 6)
-                            .tap { door = d.id }
+                            .tap { picked = d.id }
                         }
                     } else if kind != "links" {
                         HStack(spacing: 8) {
@@ -180,28 +191,29 @@ struct GarageSetupSheet: View {
                         }
                     }
                     VStack(spacing: 0) {
-                        ToggleRow(title: "Card on Home", subtitle: "Shows whether the door is open, and opens or closes it", on: homeCard, showDivider: platform.watchPossible) { homeCard = $0 }
-                        if platform.watchPossible {
+                        ToggleRow(title: "Card on Home", subtitle: "Shows whether the door is open, and opens or closes it", on: homeCard, showDivider: first && platform.watchPossible) { homeCard = $0 }
+                        // The watch has the first door only.
+                        if first && platform.watchPossible {
                             ToggleRow(title: "Menu on the watch", subtitle: "Open or close it from the watch. It asks before anything moves", on: watchMenu, showDivider: false) { watchMenu = $0 }
                         }
                     }
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.raised))
                 }
                 if saved != nil {
-                    T("Remove the garage door").font(.system(size: 13, weight: .semibold)).foregroundColor(c.danger).padding(.vertical, 8)
+                    T(first ? "Remove the garage door" : "Remove the second door").font(.system(size: 13, weight: .semibold)).foregroundColor(c.danger).padding(.vertical, 8)
                         .tap { confirmRemove = true }
                 }
                 HStack {
                     Spacer()
                     T("Cancel").font(LfType.label).foregroundColor(c.muted).padding(12).tap(onClose)
-                    T("Save").font(LfType.label).foregroundColor(doors != nil && door != nil ? c.accentInk : c.muted).padding(12)
+                    T("Save").font(LfType.label).foregroundColor(doors != nil && picked != nil ? c.accentInk : c.muted).padding(12)
                         .tap {
-                            guard doors != nil, door != nil else { return }
-                            GarageDoor.shared.save(config(), secrets())
-                            let card = homeCard, menu = watchMenu
+                            guard doors != nil, picked != nil else { return }
+                            door.save(config(), secrets())
+                            let card = homeCard, menu = watchMenu, both = first
                             model.update {
                                 $0.homeHidden = HomeLayout.toggle($0.homeHidden, "garage", show: card)
-                                $0.watchHidden = HomeLayout.toggle($0.watchHidden, "garage", show: menu)
+                                if both { $0.watchHidden = HomeLayout.toggle($0.watchHidden, "garage", show: menu) }
                             }
                             onClose()
                         }
@@ -212,23 +224,24 @@ struct GarageSetupSheet: View {
         .background(c.card.ignoresSafeArea())
         .onAppear { load() }
         .alert(isPresented: $confirmRemove) {
-            Alert(title: Text(verbatim: tr("Remove the garage door?")),
-                  message: Text(verbatim: tr("The login is deleted from the phone. The card on Home and the menu on the watch go away.")),
-                  primaryButton: .destructive(Text(verbatim: tr("Remove"))) { GarageDoor.shared.remove(); onClose() },
+            Alert(title: Text(verbatim: tr(first ? "Remove the garage door?" : "Remove the second door?")),
+                  message: Text(verbatim: tr(first && !GarageDoor.second.configured ? "The login is deleted from the phone. The card on Home and the menu on the watch go away." : "The login is deleted from the phone.")),
+                  primaryButton: .destructive(Text(verbatim: tr("Remove"))) { door.remove(); onClose() },
                   secondaryButton: .cancel(Text(verbatim: tr("Cancel"))))
         }
     }
 }
 
-/** The card on Home: where the door stands, and a button that asks whether to open or close it. */
+/** The card on Home: where the door (`door`) stands, and a button that asks whether to open or close it. */
 struct GarageCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
     @ObservedObject private var observer = GarageObserver.shared
+    var door: GarageDoor = .shared
     @State private var ask = false
 
     var body: some View {
-        let door = GarageDoor.shared
+        let door = self.door
         if let cfg = door.config {
             let state = door.state
             let lit = state == .open || state == .opening || state == .closing
@@ -238,7 +251,7 @@ struct GarageCard: View {
                         .frame(width: 44, height: 44)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(lit ? c.accent : c.raised))
                     VStack(alignment: .leading, spacing: 0) {
-                        T("Garage door").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
+                        Plain(door.title).font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                         let label = GarageDoor.label(state)
                         T(label.isEmpty ? GarageDoor.kindName(cfg.kind) : label).font(LfType.small).foregroundColor(state == .open ? c.orangeInk : c.muted)
                     }
@@ -253,7 +266,7 @@ struct GarageCard: View {
                     try? await Task.sleep(nanoseconds: 30_000_000_000)
                 }
             }
-            .confirmationDialog(Text(verbatim: tr("Garage door")), isPresented: $ask, titleVisibility: .visible) {
+            .confirmationDialog(Text(verbatim: door.title), isPresented: $ask, titleVisibility: .visible) {
                 if door.oneButton {
                     // ismartgate and Gogogate 2: one button, like their remote.
                     Button(tr("Open / close")) { run { await door.toggle() } }

@@ -2,7 +2,9 @@ import Foundation
 
 struct AppSettings: Equatable {
     var theme = "dark"                // dark | light | system
+    var accent = "lime"               // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     var distanceUnit = "km"           // km | mi
+    var fuelEconomyUnit = "l100"     // l100 | mpg (imperial gallons)
     var tempUnit = "c"                // c | f
     var autoRefresh = true
     /** Tag trips like ones the user tagged before (same distance and speed). */
@@ -12,6 +14,8 @@ struct AppSettings: Equatable {
     var bioUnlock = true
     var remoteConfirm = true
     var remoteBioOnly = true
+    /** Allow Siri/Shortcuts to command the car without Face ID (that UI is impossible in an intent). */
+    var allowIntentsWithoutConfirm = false
     var rememberMe = true
     var country = "NO"
     var brand = "peugeot"             // peugeot | citroen | ds | opel | vauxhall
@@ -47,6 +51,10 @@ struct AppSettings: Equatable {
     var chargeRightAway = false       // start charging when the car is plugged in and waits for its own scheduled start
     var chargeWindowFrom = 22 * 60
     var chargeWindowTo = 6 * 60
+    /** A second "only charge between" window (e.g. cheap hours at midday and at night), used with the first. */
+    var chargeWindow2On = false
+    var chargeWindow2From = 12 * 60
+    var chargeWindow2To = 14 * 60
     var oilChangeMillis: Int64 = 0    // when the engine oil was last changed (plug-in hybrids): counts engine km since
     var serviceKm = 0                 // service interval in km; 0 = default for the car type
     var serviceMonths = 0             // service interval in months; 0 = default
@@ -70,22 +78,22 @@ struct AppSettings: Equatable {
 
     // Each setting once, by the name it is saved under.
     private static let strings: [(String, WritableKeyPath<AppSettings, String>)] = [
-        ("theme", \.theme), ("dist", \.distanceUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
+        ("theme", \.theme), ("accent", \.accent), ("dist", \.distanceUnit), ("fuelEconomyUnit", \.fuelEconomyUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
         ("carName", \.carName), ("smartMode", \.smartMode), ("chargerSource", \.chargerSource), ("language", \.language), ("timeFormat", \.timeFormat), ("chargeSpeed", \.chargeSpeed),
         ("routeBtAddr", \.routeBtAddr), ("routeBtName", \.routeBtName), ("homeOrder", \.homeOrder), ("homeHidden", \.homeHidden),
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
     ]
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
         ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
-        ("remoteBio", \.remoteBioOnly), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
+        ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
         ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),
-        ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
+        ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeWindow2On", \.chargeWindow2On), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
         ("bannerDriving", \.bannerDriving), ("bannerPrivacy", \.bannerPrivacy), ("bannerFog", \.bannerFog),
     ]
     private static let ints: [(String, WritableKeyPath<AppSettings, Int>)] = [
         ("smartTemp", \.smartTemp), ("bgWakeHours", \.bgWakeHours), ("chargeLimitPct", \.chargeLimitPct), ("chargeWindowFrom", \.chargeWindowFrom),
-        ("chargeWindowTo", \.chargeWindowTo), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
+        ("chargeWindowTo", \.chargeWindowTo), ("chargeWindow2From", \.chargeWindow2From), ("chargeWindow2To", \.chargeWindow2To), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
     ]
     private static let doubles: [(String, WritableKeyPath<AppSettings, Double>)] = [
         ("batteryKwh", \.batteryKwh), ("fuelPrice", \.fuelPrice), ("tankLiters", \.tankLiters),
@@ -120,14 +128,31 @@ final class SettingsStore {
     private var state: AppSettings
     var onChange: ((AppSettings) -> Void)?
 
-    init(_ defaults: UserDefaults = .standard) {
+    /// `firstCountry`: the country picked before anything is saved (the app hands in the phone's region).
+    init(_ defaults: UserDefaults = .standard, firstCountry: String = "NO") {
         p = defaults
         let saved = defaults.string(forKey: "settings").flatMap { try? JSONObject($0) }
-        state = Self.withBrandName(saved.map { AppSettings($0) } ?? AppSettings())
+        var fresh = AppSettings()
+        fresh.country = firstCountry
+        state = Self.withBrandName(saved.map { AppSettings($0) } ?? fresh)
         Brands.current = Brand.of(state.brand)
     }
 
     var value: AppSettings { lock.lock(); defer { lock.unlock() }; return state }
+
+    /** Where everything here is kept (the backup reads and writes it, see Backup). */
+    var defaults: UserDefaults { p }
+
+    /** Reads the saved settings again (after a backup was put back), and tells the app. */
+    func reload() {
+        let saved = p.string(forKey: "settings").flatMap { try? JSONObject($0) }
+        lock.lock()
+        if let j = saved { state = Self.withBrandName(AppSettings(j)) }
+        let s = state
+        lock.unlock()
+        Brands.current = Brand.of(s.brand)
+        onChange?(s)
+    }
 
     func update(_ change: (inout AppSettings) -> Void) {
         lock.lock()
@@ -149,6 +174,8 @@ final class SettingsStore {
 
     /** The user's own car name, kept while demo mode shows the sample car. */
     var demoPrevName: String { get { string("demoPrevName") } set { p.set(newValue, forKey: "demoPrevName") } }
+    /** The brand the app had before the demo, which may show another brand: put back when the demo ends. */
+    var demoPrevBrand: String { get { string("demoPrevBrand") } set { p.set(newValue, forKey: "demoPrevBrand") } }
     var lastRefresh: Int64 { get { long("lastRefresh") } set { setLong("lastRefresh", newValue) } }
 
     /** One photo per car. */
@@ -160,6 +187,8 @@ final class SettingsStore {
     /** Trip tags and which trip has which (see TripTags). */
     var tripTagsJson: String { get { string("tripTags") } set { p.set(newValue, forKey: "tripTags") } }
     /** Trips imported from a CSV file. */
+    /// Trips deleted or corrected by hand (see TripEdits).
+    var tripEditsJson: String { get { string("tripEdits", "") } set { p.set(newValue, forKey: "tripEdits") } }
     var importedTripsJson: String { get { string("importedTrips", "[]") } set { p.set(newValue, forKey: "importedTrips") } }
 
     func raw(_ key: String) -> String { string(key) }
@@ -183,6 +212,10 @@ final class SettingsStore {
     func setMildHybridOverride(_ vin: String, _ enabled: Bool?) {
         p.set(enabled.map { $0 ? "true" : "false" }, forKey: "mildHybridOverride_" + vin)
     }
+
+    /// The car has been seen plugged in or charging (so it is not a 48 V mild hybrid).
+    func plugInSeen(_ vin: String) -> Bool { p.bool(forKey: "plugInSeen_" + vin) }
+    func setPlugInSeen(_ vin: String) { p.set(true, forKey: "plugInSeen_" + vin) }
 
     func nameFor(_ vin: String) -> String? { p.string(forKey: "carName_" + vin).map { Self.brandName($0, Brands.current) } }
 

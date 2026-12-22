@@ -34,7 +34,11 @@ func nextSchedule(_ st: VehicleStatus?) -> String? {
             guard let di = days.firstIndex(of: d) else { continue }
             var offset = (di - today + 7) % 7 * 1440 + p.hour * 60 + p.minute - nowMin
             if offset < 0 { offset += 7 * 1440 }
-            let label = ((offset < 1440 && di == today) ? "today" : d) + " " + TimeFmt.hm(p.hour, p.minute)
+            let weekday: String = {
+                let f = DateFormatter(); f.locale = L10n.locale
+                return f.shortWeekdaySymbols[di == 6 ? 0 : di + 1]
+            }()
+            let label = ((offset < 1440 && di == today) ? L10n.tr("Today") : weekday) + " " + TimeFmt.hm(p.hour, p.minute)
             if best == nil || offset < best!.0 { best = (offset, label) }
         }
     }
@@ -146,20 +150,28 @@ struct HomeView: View {
     /// left, the rest on the right.
     @ViewBuilder private func cards(left: Bool?) -> some View {
         let leftIds: Set<String> = ["battery", "lock", "actions", "parked", "charging"]
-        ForEach(HomeLayout.phoneCardsAll(model.prefs).filter { left == nil || leftIds.contains($0) == left! }, id: \.self) { id in
+        let cards = HomeLayout.phoneCardsAll(model.prefs)
+            .filter { left == nil || leftIds.contains($0) == left! }
+            .filter { $0 != "climate" || Caps.climate(model.ui.status) }
+        ForEach(HomeLayout.rows(cards), id: \.self) { id in
             switch id {
             case "warnings": WarningsCard()
             case "battery": BatteryCard()
             case "lock": LockLine()
             case "actions": QuickActions()
             case "parked": ParkedCard()
-            case "tripsClimate": TripsClimateRow()
+            case "trips": TripsCard()
+            case "climate": ClimateTile()
+            case "trips+climate", "climate+trips": TripsClimateRow(climateFirst: id.hasPrefix("climate"))
             case "service": ServiceCard()
             case "fuel": FuelMonthCard()
             case "charging": if Caps.battery(model.ui.status) { ChargingSummary() }
             case "monthCost": if Caps.battery(model.ui.status) { MonthCostCard() }
             case "cardata": CarDataCard()
-            case "garage": GarageCard()
+            case "garage":
+                // A card for each door that is set up.
+                GarageCard(door: .shared)
+                GarageCard(door: .second)
             default: EmptyView()
             }
         }
@@ -268,6 +280,20 @@ private struct Hero: View {
         .sheet(isPresented: $picking) { PhotoPicker { data in model.savePhoto(data) }.ignoresSafeArea() }
     }
 
+    /** A dot that shows how recent the car's last report is: green within the hour, orange within the day, red after that. */
+    @ViewBuilder
+    private func linkDot(_ ui: UiState, _ st: VehicleStatus?) -> some View {
+        if !model.isDemo, let level = CarLink.level(updatedAt: st?.updatedAtMillis, now: ui.now, moving: st?.moving == true,
+                                                     unreachable: ui.carUnreachable, statusMissing: ui.statusMissing) {
+            Circle()
+                .fill(level == .fresh ? c.accent : level == .old ? c.orange : c.danger)
+                .overlay(Circle().stroke(Color.black.opacity(0.25), lineWidth: 1))
+                .frame(width: 9, height: 9)
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: tr(CarLink.label(level))))
+        }
+    }
+
     /** Brand, car name, last update and the refresh button. */
     private func top(_ ui: UiState, _ st: VehicleStatus?) -> some View {
         HStack(alignment: .top) {
@@ -281,8 +307,11 @@ private struct Hero: View {
                     Plain(model.prefs.carName).font(.system(size: 40, weight: .heavy)).tracking(-1).foregroundColor(onPhoto)
                         .fitLine(0.6).photoShadow()
                 }
-                T(ui.refreshing ? "Waking car…" : "Updated \(minutesAgo(st?.updatedAtMillis ?? ui.lastRefresh, ui.now))")
-                    .font(.system(size: 13, weight: .medium)).foregroundColor(onPhoto).photoShadow()
+                HStack(spacing: 6) {
+                    linkDot(ui, st)
+                    T(ui.refreshing ? "Waking car…" : "Updated \(minutesAgo(st?.updatedAtMillis ?? ui.lastRefresh, ui.now))")
+                        .font(.system(size: 13, weight: .medium)).foregroundColor(onPhoto).photoShadow()
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: {
@@ -308,12 +337,12 @@ private struct Hero: View {
     private func bottom(_ ui: UiState, _ st: VehicleStatus?) -> some View {
         VStack(alignment: .trailing, spacing: 14) {
             if photo != nil {
-                HStack(spacing: 8) {
-                    LfIcon(LfIcons.camera, onPhoto, 16)
-                    T("Change photo").font(.system(size: 13, weight: .medium)).foregroundColor(onPhoto)
+                HStack(spacing: 5) {
+                    LfIcon(LfIcons.camera, onPhoto, 13)
+                    T("Change photo").font(.system(size: 11, weight: .medium)).foregroundColor(onPhoto)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .background(Capsule().fill(Color(hex: 0xB30D0E10)))
                 .tap { picking = true }
             }
@@ -360,12 +389,19 @@ struct DemoBanner: View {
     }
 }
 
-/** Older petrol/diesel cars often have no live status from the carmaker; say so instead of failing. */
+/// Older petrol/diesel cars often have no live status from the carmaker; say so instead of failing. And when the
+/// carmaker can't find a car it knew a moment ago, say that the data on screen is the last that came.
 private struct NoStatusCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
     var body: some View {
-        if model.ui.statusMissing {
+        if model.ui.carUnreachable && !model.ui.statusMissing {
+            LfCard(radius: 20, padding: 14) {
+                T("Peugeot can't find the car right now").font(LfType.label).foregroundColor(c.text)
+                T("This is on Peugeot's side and usually passes by itself. LionFlow shows the last data it got and tries again by itself.")
+                    .font(LfType.tiny).foregroundColor(c.muted)
+            }
+        } else if model.ui.statusMissing {
             LfCard(radius: 20, padding: 14) {
                 T("No live status for this car").font(LfType.label).foregroundColor(c.text)
                 T("The carmaker doesn't send live data (battery, doors, position) for this model. Trips, fuel economy and service info still work.")
@@ -386,7 +422,7 @@ private struct QuietCarCard: View {
     var body: some View {
         let ui = model.ui
         Group {
-            if let st = ui.status, let at = st.updatedAtMillis, !model.isDemo, !ui.statusMissing, !st.moving,
+            if let st = ui.status, let at = st.updatedAtMillis, !model.isDemo, !ui.statusMissing, !ui.carUnreachable, !st.moving,
                // With remote control the app wakes the car on open, so 6 h means it didn't answer; without it, a parked car can be quiet overnight.
                ui.now - at >= Int64(model.remoteReady ? 6 : 24) * 3_600_000, settled, hiddenFor != at, !ui.refreshing {
                 LfCard(radius: 20, padding: 14) {
@@ -491,6 +527,36 @@ extension EnvironmentValues {
     }
 }
 
+/// The range at the consumption of the owner's own driving (see `RealRange`).
+func realRange(_ ui: UiState) -> RealRange.Estimate? {
+    guard let st = ui.status else { return nil }
+    return RealRange.estimate(ui.trips, batteryPct: st.batteryPct, energyType: st.energyType, usableKwh: ChargePower.usableKwh(st))
+}
+
+/// A range in a box: the distance large, what it is under it.
+private struct RangeBox: View {
+    let distance: String
+    let label: String
+    let fill: Color
+    let ink: Color
+    let narrow: Bool
+    var body: some View {
+        let parts = distance.components(separatedBy: " ")
+        let long = (parts.first ?? "").count >= 5
+        VStack(spacing: 0) {
+            (Text(verbatim: "≈").font(.system(size: narrow ? 16 : 20, weight: .bold))
+                + Text(verbatim: parts.first ?? "—").font(.system(size: (narrow ? 26 : 30) - (long ? 6 : 0), weight: .bold))
+                + Text(verbatim: parts.count > 1 ? " " + parts.dropFirst().joined(separator: " ") : "").font(.system(size: narrow ? 14 : 16, weight: .semibold)))
+                .foregroundColor(ink).lineLimit(1).fixedSize()
+            T(label).font(.system(size: 13, weight: .medium)).foregroundColor(ink).lineLimit(1).fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, narrow ? 14 : 18)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill))
+    }
+}
+
 private struct BatteryCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
@@ -499,34 +565,49 @@ private struct BatteryCard: View {
     var body: some View {
         let st = model.ui.status
         let battery = Caps.battery(st)
-        let parts = fmtDistance(st?.rangeKm, model.prefs).components(separatedBy: " ")
-        // The level and the range stand side by side and are never cut short or squeezed: on a narrow card, and for
+        // The level and the ranges stand side by side and are never cut short or squeezed: on a narrow card, and for
         // a range with four figures, the letters are simply set smaller.
-        let long = (parts.first ?? "").count >= 5
         let levelSize: CGFloat = narrow ? 52 : 64
-        let rangeSize: CGFloat = (narrow ? 28 : 34) - (long ? 6 : 0)
         LfCard(radius: 28, padding: 22, onTap: battery ? { model.setTab(.charging) } : nil) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 0) {
                     T(st?.energyType == "Fuel" ? "Fuel" : "Battery").font(LfType.body).foregroundColor(c.muted)
                     (Text(verbatim: wholeNumber(st?.batteryPct)).font(.system(size: levelSize, weight: .bold))
                         + Text(verbatim: " %").font(.system(size: narrow ? 24 : 30, weight: .bold)))
-                        .foregroundColor(c.text).lineLimit(1).fixedSize()
+                        .foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.65)
+                    // The 12 V battery under the level, as a percentage (worked out from the volts on most cars).
+                    if let st = st, let v = Battery12.reading(st.raw) {
+                        HStack(spacing: 6) {
+                            Plain("12 V").font(LfType.small).foregroundColor(c.muted)
+                            Plain("\(Battery12.percent(v)) %").font(LfType.label)
+                                .foregroundColor(Battery12.isLow(v) ? c.orangeInk : c.text)
+                        }
+                        .lineLimit(1).fixedSize()
+                        .accessibilityElement(children: .combine)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(spacing: 0) {
-                    (Text(verbatim: "≈").font(.system(size: narrow ? 18 : 22, weight: .bold))
-                        + Text(verbatim: parts.first ?? "—").font(.system(size: rangeSize, weight: .bold))
-                        + Text(verbatim: parts.count > 1 ? " " + parts.dropFirst().joined(separator: " ") : "").font(.system(size: narrow ? 15 : 18, weight: .semibold)))
-                        .foregroundColor(c.onAccent).lineLimit(1).fixedSize()
-                    T(st?.rangeEstimated == true ? "Range (est.)" : "Range").font(.system(size: 13, weight: .medium)).foregroundColor(c.onAccent)
-                        .lineLimit(1).fixedSize()
+                // The car's own range, and under it the range from the owner's own driving, in the same kind of box.
+                VStack(spacing: 8) {
+                    RangeBox(distance: fmtDistance(st?.rangeKm, model.prefs), label: st?.rangeEstimated == true ? "Range (est.)" : "Range",
+                             fill: c.accent, ink: c.onAccent, narrow: narrow)
+                    if let real = realRange(model.ui) {
+                        RangeBox(distance: fmtDistance(real.km, model.prefs), label: "Your driving", fill: c.raised, ink: c.text, narrow: narrow)
+                    }
                 }
-                .padding(.horizontal, narrow ? 14 : 18)
-                .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(c.accent))
+                .fixedSize(horizontal: true, vertical: false)
             }
             ProgressBar(fraction: (st?.batteryPct ?? 0) / 100, color: c.meter).padding(.top, 6)
+            // A plug-in hybrid: the petrol tank too, as the car's own display shows it.
+            if let st = st, st.energyType != "Fuel", st.fuelPct != nil || st.fuelRangeKm != nil {
+                HStack {
+                    T("Fuel").font(LfType.body).foregroundColor(c.text2)
+                    Spacer()
+                    Plain([st.fuelPct.map { "\(Int($0)) %" }, st.fuelRangeKm.map { "≈ " + fmtDistance($0, model.prefs) }].compactMap { $0 }.joined(separator: " · "))
+                        .font(LfType.label).foregroundColor(c.text)
+                }
+                .padding(.top, 6)
+            }
             if battery {
                 HStack(spacing: 10) {
                     LfIcon(st?.isCharging == true ? LfIcons.bolt : LfIcons.plug, st?.isCharging == true ? c.accentInk : c.text2, 20)
@@ -600,14 +681,19 @@ private struct QuickActions: View {
         let locked = st?.locked ?? true
         HStack(spacing: 10) {
             if model.remoteReady {
-                if Caps.lockState(st) {
+                if Caps.lockState(st) && model.supports("/Doors") {
                     QuickAction(icon: locked ? LfIcons.lock : LfIcons.unlock, label: locked ? "Unlock" : "Lock", highlighted: true,
                                 busy: ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
                         confirm(locked ? "Unlock your car" : "Lock your car") { model.lockCar(!locked) }
                     }
                 }
-                QuickAction(icon: LfIcons.bulb, label: "Flash", busy: ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { model.lights() } }
-                QuickAction(icon: LfIcons.horn, label: "Horn", busy: ui.commandInProgress == "Horn") { confirm("Sound the horn") { model.horn() } }
+                // Buttons for commands the car or its subscription doesn't take are left out.
+                if model.supports("/Lights") {
+                    QuickAction(icon: LfIcons.bulb, label: "Flash", busy: ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { model.lights() } }
+                }
+                if model.supports("/Horn") {
+                    QuickAction(icon: LfIcons.horn, label: "Horn", busy: ui.commandInProgress == "Horn") { confirm("Sound the horn") { model.horn() } }
+                }
             }
             if Caps.position(st) { QuickAction(icon: LfIcons.pin, label: "Find car") { model.setTab(.map) } }
         }
@@ -618,6 +704,24 @@ private struct QuickActions: View {
                 .tap { model.openRemoteSetup() }
             NeedsPackHint(electric: false).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/** The car's mobile signal as 5 bars, like on a phone. One bar or none is shown in orange. */
+struct SignalBars: View {
+    @Environment(\.lf) private var c
+    let bars: Int
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(1...5, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(i <= bars ? (bars <= 1 ? c.orangeInk : c.text) : c.track)
+                    .frame(width: 4, height: CGFloat(4 + 3 * i))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: "\(bars) / 5"))
     }
 }
 
@@ -637,6 +741,13 @@ private struct ParkedCard: View {
                         T(parkedLabel(model, st)).font(.system(size: 20, weight: .semibold)).foregroundColor(c.text).lineLimit(2)
                         T(facing != nil ? "Facing \(CarData.compassWord(facing!))" : (st.moving ? "Where it last reported" : "Where the car last reported"))
                             .font(LfType.small).foregroundColor(c.muted)
+                        if let bars = Signal.bars(st.signalQuality) {
+                            HStack(spacing: 8) {
+                                SignalBars(bars: bars)
+                                T("Mobile signal: \(Signal.word(bars))").font(LfType.small).foregroundColor(c.muted)
+                            }
+                            .padding(.top, 4)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // A small compass: the arrow points the way the car's nose does, north is up.
@@ -665,19 +776,16 @@ private struct ParkedCard: View {
     }
 }
 
-/** Trips and Climate side by side, each half the width. Cars without climate get the full-width trips card. */
+/** Trips and Climate side by side, each half the width, in the order the user put them. */
 private struct TripsClimateRow: View {
-    @EnvironmentObject private var model: AppModel
+    let climateFirst: Bool
     var body: some View {
-        if Caps.climate(model.ui.status) {
-            HStack(alignment: .top, spacing: 12) {
-                TripsTile()
-                ClimateTile()
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        } else {
-            TripsCard()
+        HStack(alignment: .top, spacing: 12) {
+            if climateFirst { ClimateTile() }
+            TripsTile()
+            if !climateFirst { ClimateTile() }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -688,6 +796,8 @@ private struct Week {
     let perDay: [Double]
     let km: Double
     let kwh: Double
+    /// The km of the trips that have their energy, for the consumption.
+    let kmE: Double
 
     init(_ all: [Trip]) {
         let dayMs: Int64 = 86_400_000
@@ -698,6 +808,7 @@ private struct Week {
         perDay = days.map { d in week.filter { ($0.startMillis ?? 0) >= d && ($0.startMillis ?? 0) < d + dayMs }.reduce(0.0) { $0 + $1.distanceKm } }
         km = perDay.reduce(0.0, +)
         kwh = week.compactMap { $0.kwh }.reduce(0.0, +)
+        kmE = week.filter { ($0.kwh ?? 0) > 0 }.reduce(0.0) { $0 + $1.distanceKm }
     }
 }
 
@@ -729,14 +840,14 @@ private struct TripsTile: View {
         LfCard(radius: 24, padding: 16, stretch: true, onTap: { model.setTab(.trips); model.loadTrips() }) {
             HStack(spacing: 8) {
                 LfIcon(LfIcons.route, c.text, 22)
-                T("Trips").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text).fitLine(0.6).frame(maxWidth: .infinity, alignment: .leading)
+                T("History").font(.system(size: 18, weight: .semibold)).foregroundColor(c.text).fitLine(0.6).frame(maxWidth: .infinity, alignment: .leading)
                 LfIcon(LfIcons.chevron, c.muted, 18)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Plain(ui.trips.isEmpty && ui.tripsLoading ? "…" : fmtDistance(w.km, s)).font(.system(size: 28, weight: .bold)).foregroundColor(c.text)
                     .fitLine(0.7)
                 T("Last 7 days · \(w.trips.count) trips").font(LfType.small).foregroundColor(c.muted)
-                if w.km > 1 && w.kwh > 0 { Plain(consumption(w.km, w.kwh, s)).font(LfType.tiny).foregroundColor(c.muted) }
+                if w.kmE > 1 && w.kwh > 0 { Plain(consumption(w.kmE, w.kwh, s)).font(LfType.tiny).foregroundColor(c.muted) }
             }
             Spacer(minLength: 0)
             DayBars(perDay: w.perDay, width: 9, tall: 26)
@@ -761,7 +872,7 @@ private struct ClimateTile: View {
             VStack(alignment: .leading, spacing: 2) {
                 T(on ? "Pre-heating" : "Off").font(.system(size: 28, weight: .bold)).foregroundColor(c.text).fitLine(0.6)
                 T("Outside \(fmtTemp(st?.outsideTempC ?? ui.weather?.tempC, model.prefs))").font(LfType.small).foregroundColor(c.muted)
-                if let next = nextSchedule(st) { T("Next: \(next)").font(LfType.tiny).foregroundColor(c.muted) }
+                if let next = nextSchedule(st) { T("Next schedule: \(next)").font(LfType.tiny).foregroundColor(c.muted).lineLimit(2) }
             }
             Spacer(minLength: 0)
             if model.remoteReady {
@@ -780,11 +891,11 @@ private struct TripsCard: View {
 
     private func summary(_ w: Week, _ s: AppSettings) -> String {
         var parts = ["\(w.trips.count) trips"]
-        if w.km > 1 && w.kwh > 0 { parts.append(consumption(w.km, w.kwh, s)) }
+        if w.kmE > 1 && w.kwh > 0 { parts.append(consumption(w.kmE, w.kwh, s)) }
         let fuelled = w.trips.filter { $0.liters != nil }
         let liters = fuelled.reduce(0.0) { $0 + ($1.liters ?? 0) }
         let distance = fuelled.reduce(0.0) { $0 + $1.distanceKm }
-        if distance > 1 && liters > 0 { parts.append(Fmt.fixed(liters / distance * 100, 1) + " l/100 km") }
+        if distance > 1 && liters > 0 { parts.append(FuelEconomy.format(liters / distance * 100, s.fuelEconomyUnit)) }
         return parts.joined(separator: " · ")
     }
 
@@ -797,7 +908,7 @@ private struct TripsCard: View {
             HStack(spacing: 12) {
                 LfIcon(LfIcons.route, c.text, 26)
                 VStack(alignment: .leading, spacing: 0) {
-                    T("Trips").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
+                    T("History").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                     T("Last 7 days").font(LfType.small).foregroundColor(c.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -842,19 +953,19 @@ private struct ServiceCard: View {
         LfCard(radius: 24, padding: 18, onTap: { model.setTab(.service) }) {
             HStack(spacing: 12) {
                 LfIcon(LfIcons.wrench, c.text, 26)
-                VStack(alignment: .leading, spacing: 0) {
+                // One column, so a long title ("Næste service", "Prochain entretien") never gets squeezed.
+                VStack(alignment: .leading, spacing: 2) {
                     T("Next service").font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                     T(kmLeft == nil && byDate == nil ? "View service details"
                         : (kmLeft != nil ? "In \(fmtDistance(kmLeft, model.prefs))" : "In \(JSONValue.javaInt(byDate ?? 0)) days"))
                         .font(LfType.small).foregroundColor(c.muted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let soonest = soonest {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Plain("≈ " + TimeFmt.format(nowMillis() + JSONValue.javaLong(soonest * 86_400_000), "d MMM yyyy")).font(LfType.label).foregroundColor(c.text)
-                        T(byKmDays != nil && (byDate == nil || byKmDays! <= byDate!) ? "at your current driving" : "by date").font(LfType.tiny).foregroundColor(c.muted)
+                    if let soonest = soonest {
+                        Plain("≈ " + TimeFmt.format(nowMillis() + JSONValue.javaLong(soonest * 86_400_000), "d MMM yyyy") + " · "
+                            + L10n.tr(byKmDays != nil && (byDate == nil || byKmDays! <= byDate!) ? "at your current driving" : "by date"))
+                            .font(LfType.small).foregroundColor(c.text)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 LfIcon(LfIcons.chevron, c.muted, 20)
             }
         }
@@ -892,7 +1003,7 @@ private struct FuelMonthCard: View {
                 HStack {
                     Plain(fmtDistance(km, s)).font(LfType.tiny).foregroundColor(c.text2)
                     Spacer()
-                    if fuelKm > 0 && liters > 0 { Plain(Fmt.fixed(liters / fuelKm * 100, 1) + " l/100 km").font(LfType.tiny).foregroundColor(c.muted) }
+                    if fuelKm > 0 && liters > 0 { Plain(FuelEconomy.format(liters / fuelKm * 100, s.fuelEconomyUnit)).font(LfType.tiny).foregroundColor(c.muted) }
                 }
             }
         }
@@ -918,6 +1029,12 @@ struct ChargingSummary: View {
                 Spacer()
             }
             ProgressBar(fraction: (st?.batteryPct ?? 0) / 100, color: c.meter)
+            if let real = realRange(model.ui) {
+                HStack(spacing: 6) {
+                    Plain("≈ \(fmtDistance(real.km, s))").font(LfType.small.weight(.semibold)).foregroundColor(c.text)
+                    T("Your driving").font(LfType.small).foregroundColor(c.muted)
+                }
+            }
             T(chargingLine(st, s)).font(LfType.small).foregroundColor(c.text2)
             if charging, let rem = st?.remainingMinutes {
                 let done = TimeFmt.format(nowMillis() + Int64(rem) * 60_000, "HH:mm")

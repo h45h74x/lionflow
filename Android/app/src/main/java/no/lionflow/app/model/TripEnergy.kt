@@ -19,12 +19,18 @@ object TripEnergy {
         return if (p in 0.003..0.06) v * 1000 else v
     }
 
-    fun fill(trips: List<Trip>, batteryKwh: Double?, logged: List<Trip> = emptyList()): List<Trip> = trips.map { fill(it, batteryKwh, logged) }
+    /**
+     * [carScale]: the car's own figures are multiplied by this. Cars that report a battery far smaller than the real
+     * one (some early e-208 and Corsa-e: 31 kWh for 42) work out the energy of a trip from that small size, so with
+     * the battery size set in Settings their figures are scaled up to it (see [ChargePower.tripEnergyScale]).
+     */
+    fun fill(trips: List<Trip>, batteryKwh: Double?, logged: List<Trip> = emptyList(), carScale: Double = 1.0): List<Trip> =
+        trips.map { fill(it, batteryKwh, logged, carScale) }
 
-    fun fill(t: Trip, batteryKwh: Double?, logged: List<Trip> = emptyList()): Trip {
+    fun fill(t: Trip, batteryKwh: Double?, logged: List<Trip> = emptyList(), carScale: Double = 1.0): Trip {
         val km = t.distanceKm
-        val own = rescaled(t.kwh, km, false)?.takeIf { sane(it, km) }
-        val avg = rescaled(t.avgKwhPer100, km, true)?.takeIf { it in 3.0..60.0 }
+        val own = rescaled(t.kwh, km, false)?.let { it * carScale }?.takeIf { sane(it, km) }
+        val avg = rescaled(t.avgKwhPer100, km, true)?.let { it * carScale }?.takeIf { it in 3.0..60.0 }
         val drop = if (t.batteryStartPct != null && t.batteryEndPct != null) t.batteryStartPct - t.batteryEndPct else null
         val estimate = when {
             own != null -> null
@@ -33,7 +39,7 @@ object TripEnergy {
             else -> matching(t, logged)?.kwh
         }?.takeIf { sane(it, km) }
         val kwh = own ?: estimate ?: return if (avg != t.avgKwhPer100) t.copy(avgKwhPer100 = avg) else t
-        return t.copy(kwh = kwh, avgKwhPer100 = avg ?: kwh / km * 100, energyEstimated = own == null)
+        return t.copy(kwh = kwh, avgKwhPer100 = avg ?: kwh / km * 100, energyEstimated = own == null || carScale != 1.0)
     }
 
     /** A trip logged from the car's reports that overlaps [t] and covers about the same distance. */
