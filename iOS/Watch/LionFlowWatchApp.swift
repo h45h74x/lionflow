@@ -42,7 +42,7 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     /** Asks the phone for the car's status, once the connection is up. */
     func refreshWhenReady() {
         if preview || !WCSession.isSupported() { return }
-        if WCSession.default.activationState == .activated && !model.busy { model.refresh() }
+        if WCSession.default.activationState == .activated { model.cameBack() }
     }
 
     private func send(_ path: String, _ payload: String) -> Bool {
@@ -91,7 +91,11 @@ final class PhoneLink: NSObject, ObservableObject, WCSessionDelegate {
     }
 }
 
-private let lime = Color(red: 0xC6 / 255.0, green: 0xF3 / 255.0, blue: 0x6B / 255.0)
+/// The accent colour chosen on the phone.
+private var lime: Color {
+    let v = WatchAccent.argb
+    return Color(red: Double((v >> 16) & 0xFF) / 255.0, green: Double((v >> 8) & 0xFF) / 255.0, blue: Double(v & 0xFF) / 255.0)
+}
 private let ink = Color(red: 0x10 / 255.0, green: 0x11 / 255.0, blue: 0x14 / 255.0)
 private let soft = Color(red: 0xB8 / 255.0, green: 0xBC / 255.0, blue: 0xC4 / 255.0)
 private let grey = Color(red: 0x9A / 255.0, green: 0x9E / 255.0, blue: 0xA6 / 255.0)
@@ -185,7 +189,8 @@ private struct CarRows: View {
             // The rows in the order chosen on the phone (Settings → Home screens → Watch).
             ForEach(car.order, id: \.self) { id in row(id) }
             Text(WatchText.updated(car.updated)).font(.system(size: 11)).foregroundColor(grey)
-            Button(t("Refresh")) { model.refresh() }.disabled(model.busy)
+            // Never grey: it is also the way out when an answer from the phone got lost.
+            Button(t("Refresh")) { model.refresh() }
         }
     }
 }

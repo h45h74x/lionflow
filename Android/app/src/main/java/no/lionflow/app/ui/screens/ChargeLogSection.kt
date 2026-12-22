@@ -173,9 +173,14 @@ private fun SessionRow(sess: ChargeSession, cfg: PlacesConfig, onClick: () -> Un
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun SessionDialog(sess: ChargeSession, cfg: PlacesConfig, s: AppSettings, onClose: () -> Unit) {
+private fun SessionDialog(shown: ChargeSession, cfg: PlacesConfig, s: AppSettings, onClose: () -> Unit) {
     val c = LocalLf.current
+    // The session as it is now: changing its place or price shows at once.
+    val all by ChargeLog.sessions.collectAsState()
+    val sess = all.firstOrNull { it.id == shown.id } ?: shown
     val m = ChargeLog.match(sess, cfg)
+    var pickPlace by remember { mutableStateOf(false) }
+    var editPrice by remember { mutableStateOf(false) }
     val day = SimpleDateFormat("EEE d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
     val hm = SimpleDateFormat(no.lionflow.app.ui.l10n.TimeFmt.pattern("HH:mm"), no.lionflow.app.ui.l10n.L10n.locale)
     var confirmDelete by remember { mutableStateOf(false) }
@@ -223,7 +228,7 @@ private fun SessionDialog(sess: ChargeSession, cfg: PlacesConfig, s: AppSettings
                     Spacer(Modifier.weight(1f))
                     Text("${sess.endPct.toInt()} %", style = Type.small, color = c.text)
                 }
-                if (m.price != null && m.price > 0) Text("${m.price} ${cfg.currency}/kWh", style = Type.tiny, color = c.muted)
+                if (m.price != null && m.price > 0) Text(String.format(Locale.US, "%.2f", m.price) + " ${cfg.currency}/kWh", style = Type.tiny, color = c.muted)
             }
 
             // Stat grid
@@ -236,14 +241,31 @@ private fun SessionDialog(sess: ChargeSession, cfg: PlacesConfig, s: AppSettings
                 StatTile(Modifier.weight(1f), "Peak", sess.peakKw?.let { "${f1(it)} kW" } ?: "—")
             }
 
-            // Where
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(18.dp)).padding(16.dp),
+            ChargeCurve(sess)
+
+            // Where: tap to set it by hand (GPS can drift a little, or the car didn't say where it was)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(18.dp))
+                .clickable { pickPlace = true }.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LfIcon(LfIcons.Pin, c.muted, 20.dp)
                 Column(Modifier.weight(1f)) {
                     Text(when (m.kind) { "home" -> "Home"; "known" -> "${m.label} (your charger)"; else -> sess.source ?: "Public / other" }, style = Type.label, color = c.text)
                     Text(sess.address ?: if (sess.lat == null) "The car didn't report a position" else "Looking up address…", style = Type.small, color = c.muted)
+                    if (sess.placeId != null) Text("Set by hand", style = Type.tiny, color = c.muted)
                 }
+                Text("Change", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
+            }
+            // Price: set by hand, per kWh or as the total
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(18.dp))
+                .clickable { editPrice = true }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LfIcon(LfIcons.Bolt, c.muted, 20.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Price", style = Type.label, color = c.text)
+                    Text(when { m.price == null -> "No price"; m.price == 0.0 -> "Free"; else -> String.format(Locale.US, "%.2f", m.price) + " ${cfg.currency}/kWh" } +
+                        if (sess.price != null) " · " + no.lionflow.app.ui.l10n.L10n.tr("Set by hand") else "", style = Type.small, color = c.muted)
+                }
+                Text("Change", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -255,6 +277,81 @@ private fun SessionDialog(sess: ChargeSession, cfg: PlacesConfig, s: AppSettings
             }
         }
     }
+    if (pickPlace) PlaceChoice(sess, cfg) { pickPlace = false }
+    if (editPrice) PriceEdit(sess, cfg) { editPrice = false }
+}
+
+/** Where a charging session was: Home, one of the known chargers, somewhere else, or worked out from the position. */
+@Composable
+private fun PlaceChoice(sess: ChargeSession, cfg: PlacesConfig, onClose: () -> Unit) {
+    val c = LocalLf.current
+    val options = buildList {
+        add(null to no.lionflow.app.ui.l10n.L10n.tr("Automatic (from the car's position)"))
+        cfg.home?.let { add("home" to no.lionflow.app.ui.l10n.L10n.tr("Home")) }
+        cfg.known.forEach { k -> add(k.id to k.name.ifBlank { no.lionflow.app.ui.l10n.L10n.tr("Known charger") }) }
+        add("public" to no.lionflow.app.ui.l10n.L10n.tr("Public / other"))
+    }
+    AlertDialog(
+        onDismissRequest = onClose, containerColor = c.card,
+        title = { Text("Where was this?", color = c.text) },
+        text = {
+            Column {
+                if (cfg.home == null) Text("Set up Home and your chargers under Places & prices to pick them here.", style = Type.small, color = c.muted,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                options.forEach { (id, label) ->
+                    val on = id == sess.placeId
+                    androidx.compose.material3.Text(label, style = Type.body, color = if (on) c.accentInk else c.text,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.fillMaxWidth().clickable { ChargeLog.edit(sess.id, id, sess.price); onClose() }.padding(vertical = 12.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close", color = c.accentInk) } },
+    )
+}
+
+/** The price of one charging session, per kWh or as the total, set by hand. */
+@Composable
+private fun PriceEdit(sess: ChargeSession, cfg: PlacesConfig, onClose: () -> Unit) {
+    val c = LocalLf.current
+    fun fmt(v: Double) = String.format(Locale.US, "%.2f", v)
+    var perKwh by remember { mutableStateOf(sess.price?.let { fmt(it) } ?: "") }
+    var total by remember { mutableStateOf(sess.price?.let { fmt(it * sess.kwh) } ?: "") }
+    fun num(t: String) = t.replace(',', '.').toDoubleOrNull()?.takeIf { it >= 0 }
+    val colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
+        focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
+    )
+    AlertDialog(
+        onDismissRequest = onClose, containerColor = c.card,
+        title = { Text("Price of this session", color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Enter the price per kWh, or what the whole session cost. ${kwh(sess.kwh)} went into the battery.", style = Type.small, color = c.muted)
+                androidx.compose.material3.OutlinedTextField(perKwh, { v ->
+                    perKwh = v.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(8)
+                    total = num(perKwh)?.let { fmt(it * sess.kwh) } ?: ""
+                }, singleLine = true, label = { Text("Price per kWh (${cfg.currency})") }, colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                androidx.compose.material3.OutlinedTextField(total, { v ->
+                    total = v.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(10)
+                    perKwh = num(total)?.takeIf { sess.kwh > 0 }?.let { fmt(it / sess.kwh) } ?: ""
+                }, singleLine = true, label = { Text("Total cost (${cfg.currency})") }, colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                if (sess.price != null) Text("Use the place's price", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                    modifier = Modifier.clickable { ChargeLog.edit(sess.id, sess.placeId, null); onClose() }.padding(vertical = 6.dp))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                // The total is kept exactly: as a price per kWh that gives that total.
+                val p = num(total)?.takeIf { sess.kwh > 0 }?.let { it / sess.kwh } ?: num(perKwh)
+                if (p != null) ChargeLog.edit(sess.id, sess.placeId, p)
+                onClose()
+            }) { Text("Save", color = c.accentInk) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel", color = c.muted) } },
+    )
 }
 
 @Composable
@@ -406,6 +503,12 @@ private fun PlaceEditor(p: ChargePlace, ui: UiState, onClose: () -> Unit) {
     var name by remember { mutableStateOf(p.name) }
     var address by remember { mutableStateOf(p.address) }
     var price by remember { mutableStateOf(if (p.price > 0) p.price.toString() else "") }
+    // Cheaper hours (a night rate): their price, and from when to when.
+    var offOn by remember { mutableStateOf(p.offPrice != null) }
+    var offPrice by remember { mutableStateOf(p.offPrice?.let { if (it > 0) it.toString() else "" } ?: "") }
+    var offFrom by remember { mutableStateOf(p.offFrom) }
+    var offTo by remember { mutableStateOf(p.offTo) }
+    var pickClock by remember { mutableStateOf<String?>(null) }
     var lat by remember { mutableStateOf(p.lat) }
     var lon by remember { mutableStateOf(p.lon) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -416,7 +519,8 @@ private fun PlaceEditor(p: ChargePlace, ui: UiState, onClose: () -> Unit) {
     fun store(la: Double?, lo: Double?) {
         val cfg = ChargeLog.places.value
         val np = p.copy(name = if (isHome) "Home" else name.trim().ifBlank { "Charger" }, address = address.trim(), lat = la, lon = lo,
-            price = price.replace(',', '.').toDoubleOrNull() ?: 0.0)
+            price = price.replace(',', '.').toDoubleOrNull() ?: 0.0,
+            offPrice = if (offOn) offPrice.replace(',', '.').toDoubleOrNull() ?: 0.0 else null, offFrom = offFrom, offTo = offTo)
         ChargeLog.savePlaces(if (isHome) cfg.copy(home = np) else cfg.copy(known = (cfg.known.filter { it.id != p.id } + np).take(5)))
         onClose()
     }
@@ -435,6 +539,24 @@ private fun PlaceEditor(p: ChargePlace, ui: UiState, onClose: () -> Unit) {
                     }.padding(vertical = 4.dp))
                 OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = price, onValueChange = { price = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) }, singleLine = true, colors = colors,
                     label = { Text("Price per kWh (empty = free)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                Row(Modifier.fillMaxWidth().clickable { offOn = !offOn }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Cheaper hours (night rate)", style = Type.body, color = c.text, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = offOn, onCheckedChange = { offOn = it }, colors = androidx.compose.material3.SwitchDefaults.colors(
+                        checkedThumbColor = c.onAccent, checkedTrackColor = c.accent, uncheckedThumbColor = c.muted, uncheckedTrackColor = c.raised, uncheckedBorderColor = c.line2))
+                }
+                if (offOn) {
+                    OutlinedTextField(modifier = Modifier.fillMaxWidth(), value = offPrice, onValueChange = { offPrice = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' }.take(6) }, singleLine = true, colors = colors,
+                        label = { Text("Price per kWh in those hours") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("From", style = Type.small, color = c.muted)
+                        androidx.compose.material3.Text(no.lionflow.app.ui.l10n.TimeFmt.hm(offFrom / 60, offFrom % 60), style = Type.label, color = c.accentInk,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.raised).clickable { pickClock = "from" }.padding(horizontal = 12.dp, vertical = 8.dp))
+                        Text("to", style = Type.small, color = c.muted)
+                        androidx.compose.material3.Text(no.lionflow.app.ui.l10n.TimeFmt.hm(offTo / 60, offTo % 60), style = Type.label, color = c.accentInk,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.raised).clickable { pickClock = "to" }.padding(horizontal = 12.dp, vertical = 8.dp))
+                    }
+                    Text("A session that runs into these hours is priced by how much of it fell in them.", style = Type.tiny, color = c.muted)
+                }
                 Text(if (isHome) "Sessions within 50 m of this spot count as home." else "Sessions within 75 m of this spot use this charger's price.", style = Type.tiny, color = c.muted)
                 status?.let { Text(it, style = Type.tiny, color = c.text2) }
             }
@@ -463,6 +585,12 @@ private fun PlaceEditor(p: ChargePlace, ui: UiState, onClose: () -> Unit) {
             }
         },
     )
+    pickClock?.let { which ->
+        ClockDialog(if (which == "from") "Cheaper from" else "Cheaper until", if (which == "from") offFrom else offTo, onClose = { pickClock = null }) { m ->
+            if (which == "from") offFrom = m else offTo = m
+            pickClock = null
+        }
+    }
 }
 
 @Composable
@@ -514,5 +642,61 @@ private fun CostCard(sessions: List<ChargeSession>, cfg: PlacesConfig) {
                 Text(if (inP.isEmpty()) "—" else money(cost, cfg.currency), style = Type.stat.copy(fontSize = 18.sp), color = c.text)
             }
         }
+    }
+}
+
+/**
+ * The charging curve, from the car's reports during the session: the charging power by battery level, or the battery
+ * level over time. Only for sessions logged since the curve is kept, with at least two reports.
+ */
+@Composable
+private fun ChargeCurve(sess: ChargeSession) {
+    val c = LocalLf.current
+    val pts = sess.points.sortedBy { it.t }
+    val power = pts.filter { it.kw != null }
+    if (pts.size < 2) return
+    var byPower by remember(sess.id) { mutableStateOf(power.size >= 2) }
+    val usePower = byPower && power.size >= 2
+    // x: battery level (power view) or minutes since the start (level view); y: kW or %.
+    val xy: List<Pair<Double, Double>> = if (usePower) power.map { it.pct to (it.kw ?: 0.0) } else pts.map { (it.t - sess.start) / 60_000.0 to it.pct }
+    val xMin = xy.minOf { it.first }; val xMax = xy.maxOf { it.first }.let { if (it - xMin < 1e-6) xMin + 1 else it }
+    val yMin = if (usePower) 0.0 else (xy.minOf { it.second } - 2).coerceAtLeast(0.0)
+    val yMax = xy.maxOf { it.second }.let { m -> if (usePower) (m * 1.1).coerceAtLeast(1.0) else (m + 2).coerceAtMost(100.0) }.let { if (it - yMin < 1e-6) yMin + 1 else it }
+    val lineColor = c.accentInk
+    val gridColor = c.line
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(22.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Charging curve", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+            if (power.size >= 2) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(true to "Charging power", false to "Battery").forEach { (v, label) ->
+                    val on = usePower == v
+                    Box(Modifier.clip(CircleShape).background(if (on) c.raisedBlue else c.raised).clickable { byPower = v }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                        Text(label, style = Type.tiny.copy(fontWeight = FontWeight.SemiBold), color = if (on) c.blueInk else c.muted)
+                    }
+                }
+            }
+        }
+        Text(if (usePower) "${f1(yMax)} kW" else "${yMax.toInt()} %", style = Type.tiny, color = c.muted)
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(140.dp)) {
+            val w = size.width; val h = size.height
+            fun px(x: Double) = ((x - xMin) / (xMax - xMin) * w).toFloat()
+            fun py(y: Double) = (h - (y - yMin) / (yMax - yMin) * h).toFloat()
+            for (i in 0..3) {
+                val y = h * i / 3f
+                drawLine(gridColor, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(w, y), 1f)
+            }
+            val path = androidx.compose.ui.graphics.Path()
+            xy.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(px(x), py(y)) else path.lineTo(px(x), py(y)) }
+            drawPath(path, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx(),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            xy.forEach { (x, y) -> drawCircle(lineColor, 3.dp.toPx(), androidx.compose.ui.geometry.Offset(px(x), py(y))) }
+        }
+        Row {
+            Text(if (usePower) "${xMin.toInt()} %" else "0 min", style = Type.tiny, color = c.muted)
+            Spacer(Modifier.weight(1f))
+            Text(if (usePower) "${xy.maxOf { it.first }.toInt()} %" else dur(xy.maxOf { it.first } / 60.0), style = Type.tiny, color = c.muted)
+        }
+        Text("From the car's reports during the charge", style = Type.tiny, color = c.muted)
     }
 }

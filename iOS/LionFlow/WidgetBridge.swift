@@ -21,10 +21,47 @@ final class WidgetBridge {
     }
 
     func update() {
-        let snap = Self.snapshot(model)
+        // Also runs after a background read: alerts come from the same status comparison in both cases.
+        CarNotifier.shared.check(model)
+        // The charge-stop notification follows every read of the car too (see ChargeStop).
+        ChargeStop.shared.sync(model)
+        // And the notification at the end of LionFlow's charging times (see ChargeWindowAlert).
+        ChargeWindowAlert.shared.sync(model)
+        // Camp mode ends in the background too when the car is driven or the battery reaches the limit (see CampMode).
+        CampMode.shared.afterRead(model)
+        var snap = Self.snapshot(model)
+        snap.photoStamp = sharePhoto(model.ui.photoPath)
         if snap == last { return }
         last = snap
+        // A Live Activity can only be started while the app is in front; a background read may update or end it.
+        if #available(iOS 16.1, *) { LiveCharge.sync(snap, foreground: UIApplication.shared.applicationState == .active) }
         if WidgetShelf.write(snap) { WidgetCenter.shared.reloadAllTimelines() }
+    }
+
+    /// The photo last copied to the shared folder, so it is only copied again when it changes.
+    private var sharedPhoto: String?
+
+    /// Copies the car's photo to the shared folder for the CarPlay widget (at most 800 pixels wide, as a JPEG), or
+    /// removes it there when the car has no photo. Returns which photo is there.
+    private func sharePhoto(_ stamped: String?) -> String? {
+        guard let url = WidgetShelf.photoURL else { return nil }
+        if stamped == sharedPhoto, stamped == nil || FileManager.default.fileExists(atPath: url.path) { return stamped }
+        sharedPhoto = stamped
+        guard let stamped = stamped, let image = UIImage(contentsOfFile: stamped.components(separatedBy: "?")[0]) else {
+            try? FileManager.default.removeItem(at: url)
+            sharedPhoto = nil
+            return nil
+        }
+        let scale = min(1, 800 / max(image.size.width, 1))
+        let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.jpegData(compressionQuality: 0.8), (try? data.write(to: url, options: .atomic)) != nil else {
+            sharedPhoto = nil
+            return nil
+        }
+        return stamped
     }
 
     static func snapshot(_ model: AppModel) -> WidgetSnapshot {
@@ -81,6 +118,7 @@ final class WidgetBridge {
         if let p = model.parkedAt {
             w.place = p == "@Home" ? tr("Home") : (p.hasPrefix("@") ? String(p.dropFirst()) : p)
         }
+        if !w.fuel, let real = realRange(ui) { w.realRangeText = "≈ " + fmtDistance(real.km, s) + " · " + tr("Your driving") }
         w.carTime = st.updatedAtMillis ?? ui.lastRefresh
         w.fetched = ui.lastRefresh
         return w
@@ -104,14 +142,18 @@ enum BackgroundRefresh {
             Task { @MainActor in
                 await model.refreshInBackground()
                 widgets.update()
+                // While the car charges or pre-heats, ask iOS to come back sooner, so the alert at the end isn't late.
+                schedule(model.ui.status)
                 run.finish(true)
             }
         }
     }
 
-    static func schedule() {
+    /// Every 20 minutes at the earliest; 10 while `st` charges or pre-heats (iOS still decides when it really runs).
+    static func schedule(_ st: VehicleStatus? = nil) {
+        let busy = st?.isCharging == true || st?.preconditioningOn == true
         let request = BGAppRefreshTaskRequest(identifier: id)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 20 * 60)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: busy ? 10 * 60 : 20 * 60)
         try? BGTaskScheduler.shared.submit(request)
     }
 }

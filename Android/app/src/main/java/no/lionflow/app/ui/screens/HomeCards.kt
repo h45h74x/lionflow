@@ -1,5 +1,6 @@
 package no.lionflow.app.ui.screens
 
+import no.lionflow.app.model.FuelEconomy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -147,6 +148,12 @@ internal fun ParkedCard(vm: AppViewModel, ui: UiState) {
                     if (st.heading != null && !st.moving) "Facing ${compassWord(st.heading)}" else if (st.moving) "Where it last reported" else "Where the car last reported",
                     style = Type.small, color = c.muted,
                 )
+                no.lionflow.app.model.Signal.bars(st.signalQuality)?.let { bars ->
+                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SignalBars(bars)
+                        Text("Mobile signal: ${no.lionflow.app.model.Signal.word(bars)}", style = Type.small, color = c.muted)
+                    }
+                }
             }
             // A small compass: the arrow points the way the car's nose does, north is up.
             if (st.heading != null && !st.moving) Box(
@@ -164,6 +171,19 @@ internal fun ParkedCard(vm: AppViewModel, ui: UiState) {
             }
             SecondaryButton("Show on map", Modifier.weight(1f)) { vm.setTab(Tab.Map) }
         }
+    }
+}
+
+/** The car's mobile signal as 5 bars, like on a phone. One bar or none is shown in orange. */
+@Composable
+internal fun SignalBars(bars: Int, modifier: Modifier = Modifier) {
+    val c = LocalLf.current
+    val on = if (bars <= 1) c.orangeInk else c.text
+    Row(modifier.semantics { contentDescription = "$bars / 5" }, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (i in 1..5) Box(
+            Modifier.size(width = 4.dp, height = (4 + 3 * i).dp).clip(RoundedCornerShape(1.dp))
+                .background(if (i <= bars) on else c.track)
+        )
     }
 }
 
@@ -193,7 +213,7 @@ internal fun FuelMonthCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
         Row {
             androidx.compose.material3.Text(fmtDistance(km, s), style = Type.tiny, color = c.text2)
             Spacer(Modifier.weight(1f))
-            if (fuelKm > 0 && liters > 0) androidx.compose.material3.Text(String.format(Locale.US, "%.1f l/100 km", liters / fuelKm * 100), style = Type.tiny, color = c.muted)
+            if (fuelKm > 0 && liters > 0) androidx.compose.material3.Text(FuelEconomy.format(liters / fuelKm * 100, s.fuelEconomyUnit), style = Type.tiny, color = c.muted)
         }
     }
 }
@@ -260,7 +280,7 @@ private fun plainRows(st: VehicleStatus, s: AppSettings): List<Pair<String, List
         "Charging" to (if (fuelOnly) null else tr(when { st.isCharging -> "Charging"; st.chargingStatus == "Finished" -> "Charging complete"; st.plugged -> "Plugged in"; else -> "Not plugged in" })),
         "Fuel" to (st.fuelPct ?: st.batteryPct.takeIf { fuelOnly })?.let { "${it.roundToInt()} %" },
         "Fuel range" to (st.fuelRangeKm ?: st.rangeKm.takeIf { fuelOnly })?.let { fmtDistance(it, s) },
-        "Average since new" to FuelStats.lifetimeLPer100(st)?.let { "≈ ${one(it)} l/100 km" },
+        "Average since new" to FuelStats.lifetimeLPer100(st)?.let { "≈ " + FuelEconomy.format(it, s.fuelEconomyUnit) },
         "Fuel since new" to FuelStats.lifetimeLiters(st)?.let { "≈ ${it.roundToInt()} l" },
         "12 V battery" to battery12(st),
     ))
@@ -278,6 +298,7 @@ private fun plainRows(st: VehicleStatus, s: AppSettings): List<Pair<String, List
     section("Position", listOf(
         "Latitude, longitude" to (if (st.lat != null && st.lon != null) String.format(Locale.US, "%.5f, %.5f", st.lat, st.lon) else null),
         "Facing" to st.heading?.let { "${CarData.compass(it)} · ${it.roundToInt()}°" },
+        "Mobile signal" to no.lionflow.app.model.Signal.bars(st.signalQuality)?.let { "${tr(no.lionflow.app.model.Signal.word(it))} · $it/5 (${st.signalQuality})" },
     ))
     section("Service", listOf(
         "Next service" to listOfNotNull(st.kmToService?.let { fmtDistance(it, s) }, st.daysToService?.let { tr("{0} days").replace("{0}", "${it.roundToInt()}") }).joinToString(" · ").ifEmpty { null },
@@ -360,7 +381,7 @@ fun HomeEditor(vm: AppViewModel, ui: UiState, s: AppSettings, target: String, on
     val c = LocalLf.current
     val st = ui.status
     val all = when (target) { "watch" -> HomeLayout.WATCH; "car" -> HomeLayout.CAR; else -> HomeLayout.PHONE }
-    fun applies(i: HomeLayout.Item) = when (i.needs) { "battery" -> Caps.battery(st); "fuel" -> Caps.fuel(st); "garage" -> no.lionflow.app.door.GarageDoor.configured; else -> true }
+    fun applies(i: HomeLayout.Item) = when (i.needs) { "battery" -> Caps.battery(st); "fuel" -> Caps.fuel(st); "climate" -> Caps.climate(st); "garage" -> if (target == "watch") no.lionflow.app.door.GarageDoor.configured else no.lionflow.app.door.GarageDoor.anyConfigured; else -> true }
     val hiddenCsv = when (target) { "watch" -> s.watchHidden; "car" -> s.carHidden; else -> s.homeHidden }
     val hidden = HomeLayout.hidden(hiddenCsv)
     val order = when (target) { "watch" -> s.watchOrder; "car" -> s.carOrder; else -> s.homeOrder }
@@ -438,9 +459,10 @@ fun CarButtonsEditor(vm: AppViewModel, ui: UiState, s: AppSettings, onClose: () 
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val all = HomeLayout.CAR_BUTTONS
     fun applies(i: HomeLayout.Item) = when (i.needs) {
-        "garage" -> no.lionflow.app.door.GarageDoor.configured
+        "garage" -> no.lionflow.app.door.GarageDoor.anyConfigured
         "norway" -> no.lionflow.app.car.Where.inNorway(ctx)
         "battery" -> Caps.battery(ui.status)
+        "routes" -> s.routeTracking
         else -> true
     }
     val hidden = HomeLayout.hidden(s.carButtonHidden)

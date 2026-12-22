@@ -66,7 +66,7 @@ class CarScreensTest {
             val t = Probe(ctx, ui, "p", log, count, text, swipe).onGetTemplate() as NavigationTemplate
             val actions = t.actionStrip!!.actions
             assertEquals(count, actions.size)
-            assertTrue("the buttons stay on show", actions.all { (it as Action).flags and Action.FLAG_IS_PERSISTENT != 0 })
+            assertTrue("the buttons stay on show (${ui.lastLog})", actions.all { (it as Action).flags and Action.FLAG_IS_PERSISTENT != 0 })
             assertEquals(swipe, t.mapActionStrip != null)
         }
         ui.surface.close()

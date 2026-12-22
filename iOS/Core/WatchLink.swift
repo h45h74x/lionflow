@@ -117,6 +117,7 @@ final class WatchLink: @unchecked Sendable {
                 .put("hide", JSONArray(hide))
                 .put("extras", extras)
                 .put("name", s.carName)
+                .put("accent", AccentColor.of(s.accent).color)
                 .put("cars", Garage.entries(services).count)
                 .put("battery", st.batteryPct.map { "\(JSONValue.javaInt($0)) %" } ?? "—")
                 .put("range", "≈ " + fmtDistance(st.rangeKm, s) + estimated)

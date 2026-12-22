@@ -45,7 +45,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private var client: MqttClient? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<String>>()
     private val progress = ConcurrentHashMap<String, (String) -> Unit>()
-    private val wakeWaiters = ConcurrentHashMap<String, () -> Unit>()
+    private val wakeWaiters = ConcurrentHashMap<String, (String) -> Unit>()
     private val finals = ConcurrentHashMap<String, (CommandResult) -> Unit>()
     private val services = ConcurrentHashMap<String, String>()
     // First tries that the car has received (903): an answer that follows within seconds lands here too, so a "500"
@@ -56,12 +56,17 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private val wakeIds = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var wakeDone: CompletableDeferred<Unit>? = null
 
-    /** Last answers from the car, newest first — shown in Settings › Command log for troubleshooting. */
-    val log = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    /**
+     * Last answers from the car and what LionFlow did in the background (charge limit, wake-ups), newest first. Kept
+     * across restarts, so a report sent in the morning still shows what happened during the night.
+     */
+    val log = java.util.concurrent.ConcurrentLinkedDeque<String>(
+        try { secure.get(K_LOG, "")?.split('\n')?.filter { it.isNotBlank() } ?: emptyList() } catch (_: Exception) { emptyList() })
     fun addLog(line: String) {
-        val t = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        log.addFirst("$t  $line")
-        while (log.size > 40) log.pollLast()
+        val t = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date())
+        log.addFirst("$t  ${line.replace('\n', ' ')}")
+        while (log.size > LOG_LINES) log.pollLast()
+        try { secure.put(K_LOG, log.joinToString("\n"), "") } catch (_: Exception) { }
     }
     @Volatile private var lastWake = 0L
     // When the car doesn't answer wake-ups (asleep connection, or "busy with another request"), stop
@@ -81,6 +86,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         otp.activate(smsCode.trim(), pin.trim())
         secure.put(K_OTP, otp.toJson())
         secure.put(K_PIN, pin.trim())
+        // A new setup (perhaps after a new subscription): every command gets a new chance.
+        forgetUnsupported()
         // Trade a first OTP for an MQTT token so the setup is verified end-to-end.
         // Peugeot sometimes rejects the very first code right after activation, so try a few fresh codes.
         var last: Exception? = null
@@ -173,7 +180,10 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     if (code !in IN_PROGRESS) {
                         noteWakeAnswer(code)
                         wakeIds.remove(id)
-                        wakeWaiters.remove(id)?.let { cb -> if (code == "0" || code == "1") cb() }
+                        val answer = if (code == "400" && data.optString("reason").contains("no.matching.service.key")) "not_compatible" else code
+                        // Petrol cars (and some subscriptions) don't take the wake-up: stop sending it to this car.
+                        if (answer == "not_compatible") markUnsupported(WAKE)
+                        wakeWaiters.remove(id)?.invoke(answer)
                     }
                     return
                 }
@@ -189,6 +199,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 }
                 val reason = data.optString("reason")
                 var finalCode = if (code == "400" && reason.contains("no.matching.service.key")) "not_compatible" else code
+                if (finalCode == "not_compatible") services[id]?.let { markUnsupported(it) }
                 if (finalCode != "0" && finalCode != "1") {
                     describeRespData(services[id], data.optJSONObject("resp_data"))?.let { reasons[id] = it }
                     reason.trim('[', ']').ifBlank { null }?.let { peugeotReasons[id] = it }
@@ -216,12 +227,48 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         c
     }
 
+    // ---------------- commands the car doesn't take ----------------
+
+    /**
+     * Commands the car or its subscription doesn't take (Peugeot answers "no matching service"), per car, as
+     * "VIN|/Horn": their buttons are hidden. Set up remote control again to try them all once more.
+     */
+    val unsupported = kotlinx.coroutines.flow.MutableStateFlow(secure.get(K_UNSUPPORTED)?.split(',')?.filter { it.isNotBlank() }?.toSet() ?: emptySet())
+
+    // The wake-up ("/VehCharge/state") has its own key, so a car that doesn't take it keeps its charging buttons.
+    private fun serviceKey(service: String) =
+        if (service.startsWith(WAKE)) WAKE else if (service.startsWith(LIMIT)) LIMIT
+        else "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
+
+    private fun markUnsupported(service: String) {
+        val vin = api.cachedVehicle()?.vin ?: return
+        val entry = "$vin|${serviceKey(service)}"
+        if (entry in unsupported.value) return
+        val next = unsupported.value + entry
+        unsupported.value = next
+        secure.put(K_UNSUPPORTED, next.joinToString(","))
+        addLog(if (serviceKey(service) == WAKE) "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
+            else "${serviceKey(service)}: the car or its subscription doesn't take this command; its button is hidden")
+    }
+
+    /** Whether the car in use takes [service] ("/Horn", "/Lights", "/Doors", "/ThermalPrecond", "/VehCharge"), as far as is known. */
+    fun supports(service: String, known: Set<String> = unsupported.value): Boolean {
+        val vin = api.cachedVehicle()?.vin ?: return true
+        return "$vin|${serviceKey(service)}" !in known
+    }
+
+    /** Forgets which commands were refused, so every button shows again (when remote control is set up again). */
+    fun forgetUnsupported() {
+        unsupported.value = emptySet()
+        secure.put(K_UNSUPPORTED, null)
+    }
+
     private fun mapCode(code: String, reason: String? = null, peugeotReason: String? = null): CommandResult {
         if (code == "0" || code == "1") return CommandResult.Success
         val meaning = when (code) {
             "400" -> "The car refused the command"
             "not_compatible" -> "Your car or subscription doesn't support this command"
-            "502" -> "The car is still busy with another request — try again in a moment"
+            "502" -> "The car is still handling an earlier request, which waits at Peugeot until the car wakes up. Wait a few minutes before trying again"
             "300" -> "The car didn't answer in time — it may have poor coverage"
             "500" -> "Peugeot's remote-control server reported an internal error"
             "422" -> "Privacy mode is on in the car, so remote commands are blocked"
@@ -332,6 +379,13 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     outcome = CommandResult.Delivered
                     break
                 }
+                if (code == null) {
+                    // Our wait ran out, but the request stays queued at Peugeot and often reaches the car once it wakes.
+                    // Keep listening for a while, so a late answer still shows up (via tracker.onFinal).
+                    scope.launch { delay(3 * 60_000); finals.remove(correlation); services.remove(correlation); reasons.remove(correlation) }
+                    outcome = CommandResult.Failed("No answer from the car yet. The request is still waiting at Peugeot and may go through when the car wakes up")
+                    break
+                }
                 finals.remove(correlation)
                 services.remove(correlation)
                 val reason = reasons.remove(correlation)
@@ -349,10 +403,11 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                     delay(8_000)
                     continue
                 }
-                if (code == "502" && attempt == 1) {
-                    // The car was still busy with an earlier request: wait a little and send once more.
+                if (code == "502" && attempt <= 2) {
+                    // The car was still busy with an earlier request (often one still queued while the car wakes):
+                    // wait a little and send again, a bit longer the second time.
                     tracker.onProgress("Car was busy — trying again…")
-                    delay(6_000)
+                    delay(if (attempt == 1) 6_000 else 20_000)
                     continue
                 }
                 outcome = when (code) {
@@ -364,6 +419,18 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
             }
             outcome
         } catch (e: Exception) {
+            // The connection had dropped without the client noticing ("client not connected", "connection lost"):
+            // connect again and send once more.
+            if (!retried && e is org.eclipse.paho.client.mqttv3.MqttException && e.reasonCode in setOf(32104, 32109)) {
+                addLog("$service: the connection to Peugeot's server had dropped (MQTT code ${e.reasonCode}) · connecting again")
+                return@withLock null
+            }
+            // The server drops the connection again as soon as the charge limit is sent: the car doesn't take it
+            // (cars without a daily/trip limit). Hide it instead of failing every time.
+            if (retried && e is org.eclipse.paho.client.mqttv3.MqttException && e.reasonCode == 32109 && service.startsWith(LIMIT)) {
+                markUnsupported(service)
+                return@withLock CommandResult.Failed("Peugeot's server closed the connection each time LionFlow sent this, which means your car doesn't take the charge limit from an app. Change it in the car instead.")
+            }
             val msg = if (e is org.eclipse.paho.client.mqttv3.MqttException) when (e.reasonCode) {
                 // SUBACK 0x80: connected, but Peugeot won't let this account listen to the car.
                 128 -> "Peugeot refused remote control for this account (MQTT code 128). Usually remote services aren't active for this car: check in MyPeugeot that the remote service is activated and that pre-heating works there. This needs a subscription from the car brand: " + no.lionflow.app.model.Brands.current.eRemotePack + " for charging and pre-heating, " + no.lionflow.app.model.Brands.current.doorsPack + " for lock, lights and horn. If someone else added the car, they may need to share remote access."
@@ -404,8 +471,10 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
      * [onAwake] runs when the car confirms it is awake.
      * [spare12V]: skip it while the 12 V battery is low. Off when the user asked for it, or the car is on anyway.
      */
-    suspend fun preWake(minIntervalMs: Long, force: Boolean = false, spare12V: Boolean = !force, onAwake: () -> Unit = {}): Boolean {
-        if (!isSetUp) return false
+    suspend fun preWake(minIntervalMs: Long, force: Boolean = false, spare12V: Boolean = !force, onUnsupported: () -> Unit = {}, onAwake: () -> Unit = {}): Boolean {
+        if (!isSetUp || no.lionflow.app.bluetooth.CarSources.selected() != null) return false // HOOK: no wake-up for a Bluetooth car
+        // The car said it doesn't take the wake-up (petrol cars): don't keep asking. Set up remote control again to retry.
+        if (!supports(WAKE)) return false
         val now = System.currentTimeMillis()
         if (now - lastWake < minIntervalMs) return false
         // [force]: the user asked for it (the refresh button), so the pause after unanswered wake-ups doesn't apply.
@@ -425,7 +494,13 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 wakeDone = CompletableDeferred()
                 publish(c, "/VehCharge/state", JSONObject().put("action", "state")) { id ->
                     wakeIds.add(id)
-                    wakeWaiters[id] = onAwake
+                    wakeWaiters[id] = { code ->
+                        when (code) {
+                            "0", "1", "903" -> onAwake()
+                            "not_compatible" -> onUnsupported()
+                            else -> Unit
+                        }
+                    }
                 }
                 // Never let a lost answer hold up later commands.
                 val d = wakeDone
@@ -451,7 +526,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
      * (refreshed if it expires within 10 minutes) and an open connection to Peugeot.
      */
     suspend fun warmUp() {
-        if (!isSetUp) return
+        if (!isSetUp || no.lionflow.app.bluetooth.CarSources.selected() != null) return // HOOK
         try {
             lock.withLock {
                 ensureToken(force = false, marginMs = 10 * 60_000)
@@ -501,9 +576,27 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         return true
     }
 
+    /**
+     * After "start pre-heating": checks that the car really started. The car takes the command (903) even when it
+     * won't run it, e.g. some cars while they are unlocked or a door is open. Null when the car could not be asked.
+     */
+    suspend fun confirmPreconditioningStarted(sentAt: Long): Boolean? {
+        for (wait in listOf(60_000L, 60_000L)) {
+            delay(wait)
+            val v = try { api.currentVehicle() } catch (_: Exception) { null } ?: return null
+            val st = try { api.readStatus(v) } catch (_: Exception) { return null }
+            if (st.preconditioningOn) return true
+            if ((st.updatedAtMillis ?: 0L) > sentAt + 15_000L) {
+                addLog("pre-heating: the car took the command but reports it is not pre-heating")
+                return false
+            }
+        }
+        return null
+    }
+
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */
     suspend fun chargeLimit(daily: Boolean, t: Tracker = Tracker()) =
-        send("/VehCharge/limit", JSONObject().put("action", if (daily) "daily" else "trip"), t)
+        send(LIMIT, JSONObject().put("action", if (daily) "daily" else "trip"), t)
 
     /** immediate = start now; delayed = wait for the scheduled start time (i.e. stop now). */
     suspend fun charging(startNow: Boolean, hour: Int, minute: Int, t: Tracker = Tracker()) =
@@ -525,5 +618,12 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         const val K_MQTT_EXP = "mqtt_expires"
         const val K_MQTT_REFRESH = "mqtt_refresh"
         const val K_MQTT_REFRESH_EXP = "mqtt_refresh_expires"
+        const val K_UNSUPPORTED = "unsupported_commands"
+        const val K_LOG = "command_log"
+        private const val LOG_LINES = 80
+        /** The wake-up command, as kept in [unsupported]. */
+        const val WAKE = "/VehCharge/state"
+        /** The car's own charge limit (daily or 100 % for a trip); not every car takes it. */
+        const val LIMIT = "/VehCharge/limit"
     }
 }

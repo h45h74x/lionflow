@@ -74,6 +74,15 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
                 // The phone's GPS and the car's speed: the car's place on the route and the speed follow live.
                 launch { combine(ui.guard.fix, ui.guard.speed, CarHub.live) { _, _, _ -> Unit }.collect { redraw() } }
                 launch { while (true) { delay(1_000L); ui.guard.update() } }
+                // Following the car while it moves: drawn some 20 times a second, so the map glides instead of
+                // jumping once a second with each GPS fix.
+                launch {
+                    while (true) {
+                        delay(50L)
+                        val f = ui.guard.fix.value
+                        if (zoom > 0 && f != null && f.hasSpeed() && f.speed > 1.5f && System.currentTimeMillis() - f.time < 5_000L) redraw()
+                    }
+                }
                 // A saved trip deleted on the phone: nothing left to show here.
                 if (savedId != null) launch { SavedRoutes.changes.drop(1).collect { if (SavedRoutes.all(carContext).none { it.id == savedId }) goBack() } }
                 // The planner's state is watched here; while it works, a mark goes round.
@@ -94,6 +103,8 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             }
         }
     }
+
+    override fun hidden() { Car3D.release() }
 
     override fun shown() { if (mapKey != null && mapPic == null && mapJob == null) startMap() }
 
@@ -122,7 +133,15 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         return Triple(r.name, r.lat.last(), r.lon.last())
     }
 
-    override fun tapped(key: String) { if (key == TripPaint.RETRY) planner?.go() }
+    /** Google Maps or Waze, whichever is on the phone: the button on the card hands the drive to it. */
+    private val navApp by lazy { carContext.navApp() }
+
+    override fun tapped(key: String) {
+        when (key) {
+            TripPaint.RETRY -> planner?.go()
+            TripPaint.NAV -> destination()?.let { (name, la, lo) -> carContext.navigateTo(name, la, lo) }
+        }
+    }
 
     // ---------------- zoom and 3D ----------------
 
@@ -139,10 +158,51 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             Btn(R.drawable.ic_car_minus) { if (zoom > 0) { zoom--; if (zoom == 0) tilt = false; mapChanged() } },
             // 3D follows the car close up; back to 2D keeps the zoom.
             Btn(if (tilt) R.drawable.ic_car_2d else R.drawable.ic_car_3d) { tilt = !tilt; if (tilt && zoom == 0) zoom = 2; mapChanged() },
+            // Satellite pictures or the street map, the same choice as on the phone's map.
+            Btn(if (CarMap.satellite(carContext)) R.drawable.ic_car_streetmap else R.drawable.ic_car_satellite) {
+                CarMap.setSatellite(carContext, !CarMap.satellite(carContext)); mapChanged()
+            },
         )
     }
 
-    private fun mapChanged() { mapKey = null; followPic = null; invalidate(); redraw() }
+    private fun mapChanged() { mapKey = null; followPic = null; scene = null; sceneFor = null; invalidate(); redraw() }
+
+    // ---------------- real 3D ----------------
+
+    /** The map in real 3D around the car (buildings standing up), made by the map library; null until it has come. */
+    private var scene: TripModel.Scene? = null
+    private var sceneFor: String? = null
+    private var sceneHeading = 0f
+    private var sceneAsked = 0L
+    /** The map library couldn't make 3D pictures here (three times running): the laid-back map is used instead. */
+    private var sceneFailed = false
+    private var sceneFails = 0
+
+    /** Asks for a new 3D picture when the car has moved or turned a fair bit since the last one. */
+    private fun scene3d(lat: Double, lon: Double, k: Kit, satellite: Boolean): TripModel.Scene? {
+        if (sceneFailed) return null
+        val map = TripPaint.layout(k).map
+        val w = map.width().toInt(); val h = map.height().toInt()
+        val key = "$zoom:$w x $h:${k.pal.dark}:$satellite"
+        val sc = scene?.takeIf { sceneFor == key }
+        val moved = sc?.let { no.lionflow.app.model.ChargeLog.distanceM(it.lat, it.lon, lat, lon) } ?: Double.MAX_VALUE
+        val turned = kotlin.math.abs(((heading - sceneHeading + 540f) % 360f) - 180f)
+        val now = android.os.SystemClock.elapsedRealtime()
+        if ((sc == null || moved > reach[zoom] * 0.08 || turned > 12f) && now - sceneAsked > 1_500L && showing) {
+            sceneAsked = now
+            val asked = heading
+            val app = carContext.applicationContext
+            Car3D.request(app, w, h, lat, lon, asked, Car3D.zoomFor(lat, h, reach[zoom]) + 0.6, reach[zoom], k.pal.dark, satellite) { made, why ->
+                if (made == null) {
+                    sceneFails++
+                    ui.log("3D map not made (${sceneFails}): ${why ?: "no reason given"}")
+                    if (sceneFails >= 3 && scene == null) sceneFailed = true
+                } else { scene = made; sceneFor = key; sceneHeading = asked; sceneFails = 0 }
+                redraw()
+            }
+        }
+        return sc
+    }
 
     /** Which way the car drives: the GPS heading while it moves, else along the route ahead. */
     private var heading = 0f
@@ -151,6 +211,21 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         val p1 = Math.toRadians(lat1); val p2 = Math.toRadians(lat2); val dl = Math.toRadians(lon2 - lon1)
         val y = Math.sin(dl) * Math.cos(p2); val x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)
         return ((Math.toDegrees(Math.atan2(y, x)) + 360.0) % 360.0).toFloat()
+    }
+
+    /**
+     * Where the car is now: the last GPS fix moved on along its course at its speed for the time since it came (at
+     * most 1.5 s, so a lost signal doesn't run the car off).
+     */
+    private fun predicted(fix: android.location.Location): Pair<Double, Double> {
+        if (!fix.hasSpeed() || !fix.hasBearing() || fix.speed < 1.5f) return fix.latitude to fix.longitude
+        val age = (android.os.SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1e9
+        if (age <= 0.0) return fix.latitude to fix.longitude
+        val d = fix.speed * age.coerceAtMost(1.5)
+        val b = Math.toRadians(fix.bearing.toDouble())
+        val dLat = d * Math.cos(b) / 111_320.0
+        val dLon = d * Math.sin(b) / (111_320.0 * Math.cos(Math.toRadians(fix.latitude)).coerceAtLeast(0.01))
+        return (fix.latitude + dLat) to (fix.longitude + dLon)
     }
 
     private fun updateHeading(r: SavedRoutes.Saved, at: Int, fix: android.location.Location?) {
@@ -164,7 +239,7 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         // Turned a part of the way each time, so the map doesn't jump.
         var d = ((target - heading + 540f) % 360f) - 180f
         if (kotlin.math.abs(d) < 2f) d = 0f
-        heading = (heading + d * 0.5f + 360f) % 360f
+        heading = (heading + d * 0.2f + 360f) % 360f
     }
 
     /** The map picture close around the car, with the area it shows. */
@@ -187,7 +262,7 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
     private fun follow(r: SavedRoutes.Saved, lat: Double, lon: Double, k: Kit): TripModel.Follow {
         val map = TripPaint.layout(k).map
         val reachPx = TripPaint.followReach(map, tilt)
-        val key = "$zoom:$tilt:${map.width().toInt()}x${map.height().toInt()}:${k.pal.dark}"
+        val key = "$zoom:$tilt:${map.width().toInt()}x${map.height().toInt()}:${k.pal.dark}:${CarMap.satellite(carContext)}"
         var v = followView
         if (v == null || followFor != key) { v = followArea(lat, lon, reachPx, map); followView = v; followFor = key; followPic = null; fetchFollow(v, k.pal.dark, key) }
         else {
@@ -196,7 +271,9 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             if (Math.hypot(dx.toDouble(), dy.toDouble()) > reachPx * 0.25 && followJob == null) fetchFollow(followArea(lat, lon, reachPx, map), k.pal.dark, key)
         }
         val shown = followView ?: v
-        return TripModel.Follow(shown, shown.x(lon), shown.y(lat), heading, tilt)
+        // In 3D: the real 3D picture when it has come (until then, and if it can't be made, the laid-back map).
+        val sc = if (tilt) scene3d(lat, lon, k, CarMap.satellite(carContext)) else null
+        return TripModel.Follow(shown, shown.x(lon), shown.y(lat), heading, tilt, sc, lat, lon)
     }
 
     private fun fetchFollow(v: MapView, dark: Boolean, key: String) {
@@ -206,7 +283,8 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         // A big picture is fetched a bit less sharp: it is turned and laid back anyway.
         val scale = maxOf(1f, v.box.width() / 1400f)
         followJob = lifecycleScope.launch {
-            val pic = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CarMap.picture(app, v, dark, scale) } }
+            val sat = CarMap.satellite(app)
+            val pic = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CarMap.picture(app, v, dark, scale, sat) } }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Throwable) { ui.log("follow map", e); null }
             followJob = null
@@ -247,7 +325,9 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         val st = CarHub.status.value
         // Where the car is: the phone's GPS when it has a fresh fix (it rides along), else where the car last reported.
         val fix = ui.guard.fix.value?.takeIf { System.currentTimeMillis() - it.time < 30_000L }
-        val lat = fix?.latitude ?: st?.lat; val lon = fix?.longitude ?: st?.lon
+        // While driving, the car is moved on smoothly between the GPS fixes (which come about once a second).
+        val ahead = fix?.let { predicted(it) }
+        val lat = ahead?.first ?: st?.lat; val lon = ahead?.second ?: st?.lon
         val nowPct = CarHub.live.value.pct ?: st?.batteryPct
         val live = SavedRoutes.live(carContext, r, lat, lon, nowPct)
         val next = live.nextStop
@@ -278,7 +358,7 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         // The map behind the route: asked for once per route, size and look, and drawn when it has come.
         val layout = TripPaint.layout(k)
         val view = TripPaint.view(layout, r.lat, r.lon)
-        val key = "${r.id}:${layout.map.width().toInt()}x${layout.map.height().toInt()}:${k.pal.dark}"
+        val key = "${r.id}:${layout.map.width().toInt()}x${layout.map.height().toInt()}:${k.pal.dark}:${CarMap.satellite(carContext)}"
         if (key != mapKey) {
             mapKey = key; mapPic = null; mapTries = 0
             mapView = view; mapDark = k.pal.dark
@@ -301,8 +381,10 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
             stops = stops, endPct = live.pctAtEnd,
             // A round trip ends where it started: no name at the end of the line then.
             destName = if (r.name.trimEnd().endsWith("⇄")) "" else r.name.substringAfterLast("→ ").trim(), totalLabel = fmtDistance(r.totalKm, s),
-            map = if (follow != null) followPic else mapPic, credit = CarMap.CREDIT,
+            map = if (follow != null) followPic else mapPic, credit = if (CarMap.satellite(carContext)) CarMap.satelliteCredit(carContext) else CarMap.CREDIT,
             follow = follow,
+            // No button that hands the drive to another maps app: not supported.
+            navLabel = null,
         )
     }
 
@@ -325,7 +407,8 @@ internal class TripScreen private constructor(ctx: CarContext, ui: CarUi, privat
         val dark = mapDark
         val app = carContext.applicationContext
         mapJob = lifecycleScope.launch {
-            val pic = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CarMap.picture(app, v, dark) } }
+            val sat = CarMap.satellite(app)
+            val pic = try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { CarMap.picture(app, v, dark, satellite = sat) } }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Throwable) { ui.log("map picture", e); null }
             mapJob = null

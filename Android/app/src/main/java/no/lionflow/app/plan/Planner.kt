@@ -121,6 +121,9 @@ class Planner(
         private set
     var fitCount by mutableStateOf(0)
         private set
+    /** The car's top charging speed in kW as set by the user; 0 = worked out from its fast charges (or a typical figure). */
+    var userKw by mutableStateOf(app.settings.raw("planKw").toIntOrNull()?.takeIf { it in 20..350 } ?: 0)
+        private set
     /** The charger lookup, started as soon as a long route is known so it runs while the first plan is worked out. */
     private var prefetch: kotlinx.coroutines.Deferred<Result<List<RawCharger>>>? = null
     private var prefetchFor: RouteData? = null
@@ -268,8 +271,8 @@ class Planner(
             .filter { (it.mode?.contains("Quick", true) == true || (it.avgKw ?: 0.0) >= 40.0) && it.endPct - it.startPct >= 8 && it.hours * 60 >= 8 && it.kwh > 0 }
             .sortedByDescending { it.start }.take(8).map { Triple(it.startPct, it.endPct, it.hours * 60) }
         val fitted = ChargeCurve.fitMaxKw(fitSamples, kwh)
-        val maxKw = fitted ?: if (kwh >= 68) 110.0 else 80.0
-        carKw = maxKw; fitCount = if (fitted != null) fitSamples.size else 0
+        val maxKw = if (userKw > 0) userKw.toDouble() else fitted ?: if (kwh >= 68) 110.0 else 80.0
+        carKw = maxKw; fitCount = if (userKw == 0 && fitted != null) fitSamples.size else 0
         return Options(startNow().toDouble(), minPct, targetPct, kwh, maxKw) to m
     }
 
@@ -679,7 +682,8 @@ class Planner(
             val passes = passes(r, grid, c.lat, c.lon)
             if (passes.isEmpty()) continue
             seen.getOrPut(cellKey(cy, cx)) { ArrayList() }.add(c)
-            val price = prices.find(priceCountry, c.name + " " + c.operator, c.chargeTag)
+            // A route within one country uses that country; across a border each stop is priced in its own country.
+            val price = prices.find(priceCountry.ifBlank { Prices.countryAt(c.lat, c.lon) }, c.name + " " + c.operator, c.chargeTag)
             // A route that passes the same charger twice (a round trip on the same road) can use it both ways.
             passes.forEachIndexed { n, (idx, off) ->
                 out.add(PlanCharger(if (n == 0) c.id else "${c.id}@$n", c.name, c.operator, c.lat, c.lon, c.kw, c.points, idx, r.km[idx], off, price?.first, price?.second.orEmpty(), c.free))
@@ -693,6 +697,33 @@ class Planner(
     fun setStart(pct: Int?) { startPct = pct?.coerceIn(1, 100); staleAlts(); recompute() }
     fun setMin(pct: Int) { minPct = pct.coerceIn(5, 50); app.settings.setRaw("planMin", minPct.toString()); staleAlts(); recompute() }
     fun setTarget(pct: Int) { targetPct = pct.coerceIn(50, 100); app.settings.setRaw("planTarget", targetPct.toString()); staleAlts(); recompute() }
+    /** The car's top charging speed for the plan; 0 = work it out again from the car's own fast charges. */
+    fun setKw(kw: Int) { userKw = if (kw <= 0) 0 else kw.coerceIn(20, 350); app.settings.setRaw("planKw", userKw.toString()); staleAlts(); recompute() }
+    /** One step (10 kW) up or down from the top speed in use now. */
+    fun stepKw(up: Boolean) {
+        val now = if (userKw > 0) userKw else ((if (carKw > 0) carKw else 80.0) / 10).roundToInt() * 10
+        setKw(now + if (up) 10 else -10)
+    }
+
+    /**
+     * The planned trip as a Google Maps link: the charging stops and the places on the way as stops, in the order
+     * they come along the route (Google takes up to 9). Without a start chosen by hand, Google starts where the phone is.
+     */
+    fun googleMapsUrl(): String? {
+        val r = route ?: return null
+        val pl = plan ?: return null
+        val dest = planTo ?: return null
+        fun ll(lat: Double, lon: Double) = String.format(java.util.Locale.US, "%.6f,%.6f", lat, lon)
+        val points = pl.stops.map { it.charger.idx to ll(it.charger.lat, it.charger.lon) } +
+            planVias.map { Geo.project(r, it.lat, it.lon).first to ll(it.lat, it.lon) }
+        val way = points.sortedBy { it.first }.map { it.second }.take(9)
+        val from = planFrom?.takeIf { it.name != "Car's position" && it.name != "My position" }
+        val u = StringBuilder("https://www.google.com/maps/dir/?api=1&travelmode=driving")
+        if (from != null) u.append("&origin=").append(ll(from.lat, from.lon))
+        u.append("&destination=").append(ll(dest.lat, dest.lon))
+        if (way.isNotEmpty()) u.append("&waypoints=").append(java.net.URLEncoder.encode(way.joinToString("|"), "UTF-8"))
+        return u.toString()
+    }
 
     private fun put(e: StopEdit) {
         val old = edits.firstOrNull { it.chargerId == e.chargerId }
@@ -722,6 +753,24 @@ class Planner(
 
     fun addVia() { if (vias.size < 3) { vias = vias + null; stays = stays.take(vias.size - 1).let { it + List(vias.size - it.size) { 0 } } } }
     fun setVia(i: Int, place: Place?) { if (i in vias.indices) vias = vias.toMutableList().also { it[i] = place } }
+
+    /**
+     * A stop on the way that was dragged to another place on the map ([k] counts [planVias], not the destination of a
+     * round trip): the stop moves there, gets the address of that place, and the route is found again.
+     */
+    fun dragStop(k: Int, lat: Double, lon: Double) {
+        val shown = vias.indices.filter { vias[it] != null }
+        if (k !in shown.indices || k >= planVias.size - (if (planRound) 1 else 0)) return
+        val i = shown[k]
+        val old = vias[i] ?: return
+        scope.launch {
+            val found = try { PlanApi.reverse(lat, lon) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            val place = found?.copy(lat = lat, lon = lon) ?: Place(String.format(java.util.Locale.US, "%.5f, %.5f", lat, lon), "", lat, lon, old.country)
+            if (vias.getOrNull(i) !== old) return@launch
+            setVia(i, place)
+            go()
+        }
+    }
     fun removeVia(i: Int) {
         if (i !in vias.indices) return
         vias = vias.filterIndexed { j, _ -> j != i }

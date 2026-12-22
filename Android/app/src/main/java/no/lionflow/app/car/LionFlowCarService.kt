@@ -1,5 +1,6 @@
 package no.lionflow.app.car
 
+import no.lionflow.app.model.FuelEconomy
 import no.lionflow.app.ui.l10n.tr
 
 import android.content.Intent
@@ -47,6 +48,10 @@ class LionFlowCarService : CarAppService() {
     }
 
     override fun onCreateSession(): Session = MainSession()
+
+    /** The driver's display behind the steering wheel gets a session of its own, in cars that offer it (#48). */
+    override fun onCreateSession(sessionInfo: androidx.car.app.SessionInfo): Session =
+        if (sessionInfo.displayType == androidx.car.app.SessionInfo.DISPLAY_TYPE_CLUSTER) ClusterSession() else MainSession()
 }
 
 // Icons are sent to the car as bitmaps, not as resource ids: Android Auto caches icons by resource number, and after an
@@ -165,8 +170,8 @@ class MainSession : Session() {
         CarHub.loadTrips(carContext)
         if (intent.action == CarContext.ACTION_NAVIGATE) android.os.Handler(android.os.Looper.getMainLooper()).post { navigate(intent) }
         // LionFlow draws its own screens, which are tapped on. With "Plain lists in the car" on (for a car without a
-        // touch screen), and until someone has signed in, Android Auto's own tiles and lists are used.
-        return if (!ui.plain && CarHub.app(carContext).api.isSignedIn) HomeScreen(carContext, ui) else OverviewScreen(carContext, ui)
+        // touch screen), Android Auto's own tiles and lists are used. Without a car account the sample car is shown.
+        return if (!ui.plain) HomeScreen(carContext, ui) else OverviewScreen(carContext, ui)
     }
 }
 
@@ -203,14 +208,13 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { guard.parked.collect { invalidate() } }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { no.lionflow.app.route.RouteService.recording.collect { invalidate() } }
+        }
     }
 
     override fun build(): Template {
         val app = CarHub.app(carContext)
-        if (!app.api.isSignedIn) {
-            return MessageTemplate.Builder(tr("Not signed in to a car account."))
-                .setTitle(tr("LionFlow")).setHeaderAction(Action.APP_ICON).build()
-        }
         val s = app.settings.value
         val st = CarHub.status.value
         // The strip holds at most two buttons, icons only: the first two chosen on the phone (Android Auto's own look
@@ -231,6 +235,7 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
                 "plan" -> a.setIcon(carContext.icon(R.drawable.ic_car_search)).setOnClickListener { screenManager.push(TripSearchScreen(carContext, ui)) }
                 "chargers" -> a.setIcon(carContext.icon(R.drawable.ic_car_charger)).setOnClickListener { screenManager.push(ChargersScreen(carContext, ui)) }
                 "trips" -> a.setIcon(carContext.icon(R.drawable.ic_car_history)).setOnClickListener { screenManager.push(TripsScreen(carContext)) }
+                "record" -> a.setIcon(recordBadge(no.lionflow.app.route.RouteService.recording.value)).setOnClickListener { toggleRecording(carContext) }
                 else -> a.setIcon(carContext.icon(R.drawable.ic_car_refresh)).setOnClickListener { refreshAll() }
             }
             strip.addAction(a.build())
@@ -261,9 +266,13 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
         val km = week?.sumOf { it.distanceKm } ?: 0.0
         tile(1, if (trips == null) "Trips" else "7 days: ${fmtDistance(km, s)}", if (trips == null) "Loading…" else "${week?.size ?: 0} trips",
             R.drawable.ic_car_history, lion) { screenManager.push(TripsScreen(carContext)) }
-        if (no.lionflow.app.door.GarageDoor.configured && "garage" !in chosen && "garage" !in no.lionflow.app.data.HomeLayout.hidden(s.carButtonHidden)) {
-            val door = no.lionflow.app.door.GarageDoor
-            tile(2, "Garage door", door.label(door.state.value).ifEmpty { "Open or close" }, R.drawable.ic_car_garage) { screenManager.push(GarageListScreen(carContext)) }
+        if ("garage" !in chosen && "garage" !in no.lionflow.app.data.HomeLayout.hidden(s.carButtonHidden)) {
+            // A tile for each door that is set up, by its name.
+            for (door in no.lionflow.app.door.GarageDoor.configuredDoors()) {
+                tile(2, door.title(), no.lionflow.app.door.GarageDoor.label(door.state.value).ifEmpty { "Open or close" }, R.drawable.ic_car_garage) {
+                    screenManager.push(GarageListScreen(carContext, door))
+                }
+            }
         }
         if (st.energyType != "Fuel") tile(2, "Plan a trip", "Battery % on arrival", R.drawable.ic_car_search, lion) { screenManager.push(TripSearchScreen(carContext, ui)) }
         if (no.lionflow.app.plan.SavedRoutes.fromPlay(carContext)) {
@@ -422,7 +431,7 @@ class TripsScreen(ctx: CarContext) : Screen(ctx) {
         val avg = if (km > 1 && kwh > 0) kwh / km * 100 else null
         list.addItem(Row.Builder()
             .setTitle(tr("Last 7 days: ${fmtDistance(km, s)} · ${week.size} trips"))
-            .addText(tr(avg?.let { consumption(it, s) } ?: "Consumption not reported"))
+            .addText(tr(listOfNotNull(avg?.let { consumption(it, s) }, week.filter { (it.liters ?: 0.0) > 0 }.let { fuel -> val d = fuel.sumOf { it.distanceKm }; if (d > 0) FuelEconomy.format(fuel.sumOf { it.liters ?: 0.0 } / d * 100, s.fuelEconomyUnit) else null }).joinToString(" · ").ifBlank { "Consumption not reported" }))
             .setImage(carContext.icon(R.drawable.ic_car_history)).build())
 
         val day = java.text.SimpleDateFormat("EEE d MMM", no.lionflow.app.ui.l10n.L10n.locale)
@@ -433,8 +442,8 @@ class TripsScreen(ctx: CarContext) : Screen(ctx) {
             val whenTxt = start?.let { d -> (if (day.format(d) == today) "Today" else day.format(d)) + " " + time.format(d) } ?: "Trip"
             val bits = mutableListOf<String>()
             t.durationSec?.takeIf { it > 0 }?.let { sec -> val m = (sec / 60).toInt(); bits += if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" }
-            if (mildHybrid) t.avgLPer100?.let { bits += String.format(java.util.Locale.US, "%.1f l/100 km", it) }
-            else t.avgKwhPer100?.let { bits += consumption(it, s) }
+            t.avgLPer100?.let { bits += FuelEconomy.format(it, s.fuelEconomyUnit) }
+            if (!mildHybrid) t.avgKwhPer100?.let { bits += consumption(it, s) }
             t.avgSpeedKmh?.takeIf { it > 0 }?.let { v -> bits += if (s.distanceUnit == "mi") "${Math.round(v * 0.621371)} mph avg" else "${Math.round(v)} km/h avg" }
             list.addItem(Row.Builder().setTitle(tr("$whenTxt · ${fmtDistance(t.distanceKm, s)}"))
                 .addText(tr(bits.joinToString(" · ").ifBlank { "No details" })).build())

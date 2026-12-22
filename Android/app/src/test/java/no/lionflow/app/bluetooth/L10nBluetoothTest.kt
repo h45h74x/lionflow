@@ -10,13 +10,13 @@ class L10nBluetoothTest {
     private val bt get() = rows("l10n-bluetooth.tsv")
     private val ph = Regex("\\{\\d\\}")
 
-    @Test fun headerHasElevenLanguages() {
-        assertEquals(listOf("en", "fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it"), bt[0])
+    @Test fun headerMatchesL10nTsv() {
+        assertEquals(rows("l10n.tsv")[0], bt[0])
     }
 
-    @Test fun everyRowHasElevenNonBlankColumns() {
+    @Test fun everyRowHasEveryLanguage() {
         assertTrue(bt.size > 1)
-        for (r in bt) { assertEquals(r[0], 11, r.size); assertTrue(r[0], r.all { it.isNotBlank() }) }
+        for (r in bt) { assertEquals(r[0], bt[0].size, r.size); assertTrue(r[0], r.all { it.isNotBlank() }) }
     }
 
     @Test fun noDuplicateEnglishKeysAgainstL10nTsv() {

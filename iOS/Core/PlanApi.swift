@@ -191,6 +191,24 @@ final class Prices: @unchecked Sendable {
         guard let hit = c.ops.first(where: { $0.0.firstMatch(in: text, options: [], range: range) != nil }) else { return nil }
         return (hit.1, c.currency)
     }
+
+    /** Rough outlines (south, west, north, east) of the countries in the price table. */
+    private static let boxes: [(String, [Double])] = [
+        ("NO", [57.9, 4.5, 71.2, 31.1]),
+        ("DE", [47.27, 5.87, 55.06, 15.04]),
+        ("NL", [50.75, 3.36, 53.56, 7.23]),
+        ("BE", [49.5, 2.54, 51.5, 6.41]),
+        ("FR", [42.33, -4.8, 51.09, 8.23]),
+        ("LU", [49.45, 5.73, 50.18, 6.53]),
+    ]
+
+    /// The country of a charger on a route that crosses a border, or "" when it can't be told: only when exactly
+    /// one outline holds the point. Near borders the outlines overlap, and there the price stays unknown rather
+    /// than wrong. Same as the Android app.
+    static func countryAt(_ lat: Double, _ lon: Double) -> String {
+        let hits = boxes.filter { lat >= $0.1[0] && lat <= $0.1[2] && lon >= $0.1[1] && lon <= $0.1[3] }
+        return hits.count == 1 ? hits[0].0 : ""
+    }
 }
 
 enum PlanApi {

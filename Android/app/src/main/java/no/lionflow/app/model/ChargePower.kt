@@ -86,8 +86,11 @@ object ChargePower {
         if (at <= last) return
         val wasCharging = p.getBoolean(k("modeSeenCharging"), true)
         val e = p.edit().putLong(k("modeSeenAt"), at).putBoolean(k("modeSeenCharging"), st.isCharging)
+        // A start or stop LionFlow sent since the last report explains the change itself: what was sent stands
+        // (else turning the timer off and charging past its time, unseen until the next read, turned it back on).
+        val sentSince = p.getLong(k("startModeAt"), 0L) >= last
         // Fast (DC) charging doesn't wait for the timer, so it says nothing about it.
-        if (st.isCharging && !wasCharging && st.chargingMode != "Quick" && at - last < 36 * 3_600_000L) {
+        if (st.isCharging && !wasCharging && !sentSince && st.chargingMode != "Quick" && at - last < 36 * 3_600_000L) {
             val start = nextAt(last, h, m)
             e.putString(k("startMode"), if (start <= at + 5 * 60_000L) "delayed" else "immediate")
         }
@@ -165,8 +168,31 @@ object ChargePower {
         return if (doors.size == st.openDoors.size) st else st.copy(openDoors = doors)
     }
 
+    /**
+     * Some cars (early e-208 and Corsa-e) report a battery size and energy left far below the real ones. When the
+     * user has entered the battery size and the car reports clearly less, the user's size wins and the energy left
+     * is worked out from the battery %, so charging power, charged kWh and battery health are not scaled down.
+     */
+    /**
+     * What the car's own trip energy is multiplied by: the battery size set in Settings over the size the car reports,
+     * when the car reports clearly less (the same rule as for the status), else 1.
+     */
+    fun tripEnergyScale(st: VehicleStatus?): Double {
+        val own = settings?.value?.batteryKwh?.takeIf { it > 0 } ?: return 1.0
+        if (st == null || st.energyType == "Fuel") return 1.0
+        val cap = VehicleStatus.reportedCapacityKwh(st.raw) ?: return 1.0
+        return if (cap < own * 0.85) own / cap else 1.0
+    }
+
+    private fun fixCapacity(st: VehicleStatus): VehicleStatus {
+        val own = settings?.value?.batteryKwh?.takeIf { it > 0 } ?: return st
+        val cap = st.capacityKwh ?: return st
+        if (st.energyType == "Fuel" || cap >= own * 0.85) return st
+        return st.copy(capacityKwh = own, residualKwh = st.batteryPct?.let { it / 100.0 * own })
+    }
+
     fun record(raw: VehicleStatus): VehicleStatus {
-        val st = applyPendingPrograms(fixRange(fixRoof(raw)))
+        val st = applyPendingPrograms(fixRange(fixRoof(fixCapacity(raw))))
         try { ChargeLog.observe(st) } catch (_: Exception) { }
         try { CarTrips.observe(st) } catch (_: Exception) { }
         val p = prefs ?: return st

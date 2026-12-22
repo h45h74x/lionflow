@@ -57,6 +57,51 @@ internal fun nrkBadge(): CarIcon {
     return CarIcon.Builder(IconCompat.createWithBitmap(b)).build()
 }
 
+/** A garage door with its number under the roof, for the button of each door when two are set up. */
+internal fun garageBadge(number: Int): CarIcon {
+    val n = 96
+    val u = n / 24f
+    val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = 0xFFFFFFFF.toInt(); p.style = Paint.Style.STROKE; p.strokeWidth = 2f * u
+    p.strokeJoin = Paint.Join.ROUND; p.strokeCap = Paint.Cap.ROUND
+    // The same house shape as the garage icon: walls and roof.
+    val roof = android.graphics.Path().apply { moveTo(3 * u, 21 * u); lineTo(3 * u, 10 * u); lineTo(12 * u, 3.5f * u); lineTo(21 * u, 10 * u); lineTo(21 * u, 21 * u) }
+    c.drawPath(roof, p)
+    p.style = Paint.Style.FILL; p.textAlign = Paint.Align.CENTER
+    p.typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD); p.textSize = 11 * u
+    c.drawText(number.toString(), 12 * u, 19.5f * u, p)
+    return CarIcon.Builder(IconCompat.createWithBitmap(b)).build()
+}
+
+/**
+ * The record button: a ring, with a red dot inside while a route is being recorded (so it also shows that it records).
+ */
+internal fun recordBadge(on: Boolean): CarIcon {
+    val n = 96
+    val b = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = if (on) 0xFFE53935.toInt() else 0xFFFFFFFF.toInt(); p.style = Paint.Style.STROKE; p.strokeWidth = n * 0.07f
+    c.drawCircle(n / 2f, n / 2f, n / 2f - p.strokeWidth, p)
+    p.style = Paint.Style.FILL
+    c.drawCircle(n / 2f, n / 2f, if (on) n * 0.26f else n * 0.14f, p)
+    return CarIcon.Builder(IconCompat.createWithBitmap(b)).build()
+}
+
+/** Starts or stops recording this drive's route by hand, and says so on the car's screen. */
+internal fun toggleRecording(ctx: CarContext) {
+    val was = no.lionflow.app.route.RouteService.recording.value
+    val ok = no.lionflow.app.route.RouteService.toggle(ctx)
+    val text = when {
+        !ok -> "Route recording needs location access: allow it for LionFlow on the phone"
+        was -> "Route recording stopped"
+        else -> "Recording route"
+    }
+    CarToast.makeText(ctx, tr(text), CarToast.LENGTH_LONG).show()
+}
+
 /**
  * The start screen in the car: the car's name, a battery gauge with what the car is doing, and big tiles for the
  * rest. Dark or light (the sun / moon button switches; without a choice it follows the car).
@@ -67,9 +112,10 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { combine(CarHub.status, CarHub.message, CarHub.loading, CarHub.trips) { _, _, _, _ -> Unit }.collect { redraw() } }
                 launch { SavedRoutes.changes.collect { redraw() } }
-                launch { GarageDoor.config.collect { invalidate() } }
+                launch { combine(GarageDoor.config, GarageDoor.second.config) { _, _ -> Unit }.collect { invalidate() } }
                 launch { while (true) { delay(10_000L); CarHub.refresh(carContext, force = true); CarHub.askCar(carContext) } }   // fresh numbers while it shows
                 launch { CarHub.live.collect { redraw() } }   // battery and range straight from the car
+                launch { no.lionflow.app.route.RouteService.recording.collect { invalidate() } }   // the record button's dot
                 // The speed is read again every 5 seconds (that also keeps "reported … ago" right).
                 // The speed dial follows live, as on the trip screen.
                 launch { while (true) { ui.guard.update(); redraw(); delay(1_000L) } }
@@ -104,8 +150,15 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val pal = CarTheme.refresh(carContext)
         val s = CarHub.app(carContext).settings.value
         val fuelOnly = CarHub.status.value?.energyType == "Fuel"
-        return HomeLayout.carButtons(s) { carButtonFits(carContext, it) }.map { id ->
-            when (id) {
+        // With two doors set up, the garage button becomes one per door (each with its number), so either opens
+        // straight away; one button fewer is taken from the rest to keep within Android Auto's room.
+        val doors = GarageDoor.configuredDoors()
+        val split = doors.size > 1
+        val ids = HomeLayout.carButtons(s) { carButtonFits(carContext, it) }
+            .let { if (split && "garage" in it) HomeLayout.carButtons(s, HomeLayout.CAR_BUTTONS_MAX - 1) { i -> carButtonFits(carContext, i) } else it }
+        return ids.flatMap { id ->
+            if (id == "garage" && split) doors.map { d -> Btn(custom = garageBadge(d.number)) { screenManager.push(GarageScreen(carContext, ui, d)) } }
+            else listOf(when (id) {
                 // Sun in the dark look (switch to light), moon in the light look.
                 "theme" -> Btn(if (pal.dark) R.drawable.ic_car_sun else R.drawable.ic_car_moon) { CarTheme.toggle(carContext); invalidate(); redraw() }
                 "garage" -> Btn(R.drawable.ic_car_garage) { screenManager.push(GarageScreen(carContext, ui)) }
@@ -115,8 +168,9 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                 "chargers" -> Btn(if (fuelOnly) R.drawable.ic_car_fuel else R.drawable.ic_car_charger) { tapped("chargers") }
                 "trips" -> Btn(R.drawable.ic_car_history) { tapped("trips") }
                 "info" -> Btn(R.drawable.ic_car_gauge) { tapped("info") }
+                "record" -> Btn(custom = recordBadge(no.lionflow.app.route.RouteService.recording.value)) { toggleRecording(carContext) }
                 else -> Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true); CarHub.loadTrips(carContext, force = true) }
-            }
+            })
         }
     }
 
@@ -128,9 +182,31 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             "chargers" -> screenManager.push(ChargerListScreen(carContext, ui))
             "saved" -> screenManager.push(SavedListScreen(carContext, ui))
             "trips" -> screenManager.push(TripListScreen(carContext, ui))
-            "info", HomePaint.GAUGE -> screenManager.push(CarInfoScreen(carContext, ui))
+            "info", HomePaint.GAUGE, HomePaint.PHOTO -> screenManager.push(CarInfoScreen(carContext, ui))
             "switch" -> screenManager.push(CarListScreen(carContext, ui))
         }
+    }
+
+    /** The photo last read, with the file and the time it was changed, so a new photo is read again and the same one is not. */
+    private var photo: Triple<String, Long, android.graphics.Bitmap?>? = null
+    /** When the photo's file was last looked at: the screen is drawn every second, the file is looked at every 5. */
+    private var photoChecked = 0L
+
+    /** The car's photo from the phone app, if there is one and it is not turned off (Settings → Home screens → Android Auto). */
+    private fun photo(hidden: Set<String>): android.graphics.Bitmap? {
+        if ("photo" in hidden) return null
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (photo != null && now - photoChecked < 5_000L) return photo?.third
+        photoChecked = now
+        val app = CarHub.app(carContext)
+        val path = try { app.api.cachedVehicle()?.vin?.let { app.settings.photoFor(it) } } catch (_: Exception) { null }?.substringBefore("?")
+        val changed = path?.let { java.io.File(it).lastModified() } ?: 0L
+        if (path == null || changed == 0L) { photo = Triple("", 0L, null); return null }
+        photo?.let { (p, t, b) -> if (p == path && t == changed) return b }
+        // Sharp enough to fill the car's screen, small enough to keep: its longest side about 1600 pixels.
+        val b = no.lionflow.app.data.CarPhoto.load(path, maxSide = 1600)
+        photo = Triple(path, changed, b)
+        return b
     }
 
     private fun model(): HomeModel {
@@ -162,7 +238,9 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             (ui.guard.speed.value ?: 0f.takeIf { ui.guard.parked.value })?.let { v -> (v * (if (miles) 2.23694f else 3.6f)).roundToInt() },
             if (miles) "mph" else "km/h", if (miles) 80f else 130f,
         )
-        return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed)
+        // The time (some cars show no clock while Android Auto is on screen), above the speed. Redrawn every second.
+        val clock = if ("clock" in hidden) null else android.text.format.DateFormat.getTimeFormat(carContext).format(java.util.Date())
+        return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed, photo(hidden), clock)
     }
 
     private fun gauge(st: VehicleStatus, s: no.lionflow.app.data.AppSettings): HomeModel.Gauge {
@@ -215,14 +293,21 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         if ("odometer" !in hidden) st.odometerKm?.let { lines += HomeModel.Line(R.drawable.ic_car_gauge, fmtDistance(it, s), Tone.TEXT) }
         lines.id = "service"
         if ("service" !in hidden) st.kmToService?.let { lines += HomeModel.Line(R.drawable.ic_car_history, tr("Next service") + " · " + fmtDistance(it, s), Tone.TEXT) }
-        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second })
+        // The range from the owner's own driving, the same figure as on the phone's Home tab.
+        val real = no.lionflow.app.model.RealRange.estimate(CarHub.trips.value.orEmpty(), pct, st.energyType, no.lionflow.app.model.ChargePower.usableKwh(st))
+            ?.let { "≈ " + fmtDistance(it.km, s) + " · " + tr("Your driving") }
+        return HomeModel.Gauge(pct, range?.let { fmtDistance(it, s) } ?: "—", tagged.sortedBy { it.first }.map { it.second }, fuel = fuelOnly, real = real)
     }
 }
 
-/** Whether a top right button can be there for this car: the garage door once set up, NRK TV in Norway, planning for cars with a battery. */
+/**
+ * Whether a top right button can be there for this car: the garage door once set up, NRK TV in Norway, planning for
+ * cars with a battery, recording while route recording is on.
+ */
 internal fun carButtonFits(ctx: CarContext, item: HomeLayout.Item): Boolean = when (item.needs) {
-    "garage" -> GarageDoor.configured
+    "garage" -> GarageDoor.anyConfigured
     "norway" -> Where.inNorway(ctx)
     "battery" -> CarHub.status.value?.energyType != "Fuel"
+    "routes" -> CarHub.app(ctx).settings.value.routeTracking
     else -> true
 }

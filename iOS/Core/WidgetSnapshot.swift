@@ -24,6 +24,11 @@ struct WidgetSnapshot: Codable, Equatable {
     var cabinText = "—"
     var outsideText = "—"
     var place: String? = nil
+    /// The car's photo from the app, copied to the shared folder (see `WidgetShelf.photoURL`): which photo it is, so
+    /// the widget draws again when it changes. Nil when there is no photo.
+    var photoStamp: String? = nil
+    /// "≈ 268 km · Your driving", for the CarPlay widget (nil when it can't be worked out).
+    var realRangeText: String? = nil
     /// When the car last reported, and when the app last asked (milliseconds).
     var carTime: Int64 = 0
     var fetched: Int64 = 0
@@ -93,6 +98,9 @@ enum WidgetShelf {
               let ents = dict["Entitlements"] as? [String: Any] else { return nil }
         return ents["com.apple.security.application-groups"] as? [String]
     }
+
+    /// The car's photo, small enough for a widget, next to the snapshot.
+    static var photoURL: URL? { folder?.appendingPathComponent("car.jpg") }
 
     static func read() -> WidgetSnapshot? {
         guard let url = folder?.appendingPathComponent(fileName), let data = try? Data(contentsOf: url) else { return nil }

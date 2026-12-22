@@ -134,9 +134,26 @@ object CarHub {
         refresh(ctx, force = true); loadTrips(ctx, force = true)
     }
 
+    /**
+     * The sample car runs in the car too: when the phone shows the demo, and when nobody has signed in yet (so the
+     * car screens can be tried, and checked by app reviewers, without a car account).
+     */
+    fun isDemo(ctx: Context): Boolean = no.lionflow.app.demo.Demo.isOn(ctx) || !app(ctx).api.isSignedIn
+
+    private var demoSaid = false
+
+    private fun showDemo(ctx: Context) {
+        val d = no.lionflow.app.demo.Demo
+        d.load(ctx)
+        _status.value = d.status()
+        lastRefresh = System.currentTimeMillis()
+        if (!demoSaid) { demoSaid = true; say("Demo mode: a sample car. Sign in on the phone to see your own car.") }
+    }
+
     fun refresh(ctx: Context, force: Boolean = false) {
         val app = app(ctx)
-        if (!app.api.isSignedIn || refreshing) return
+        if (isDemo(ctx)) { showDemo(ctx); return }
+        if (refreshing) return
         val now = System.currentTimeMillis()
         if (!force && now - lastRefresh < 60_000 && _status.value != null) return
         refreshing = true
@@ -172,6 +189,7 @@ object CarHub {
     fun actionsAllowed(ctx: Context): String? {
         val app = app(ctx)
         return when {
+            isDemo(ctx) -> null
             !app.api.isSignedIn -> "Not signed in"
             !app.settings.value.carActions -> "Remote actions in the car are off in LionFlow settings"
             !app.remote.isSetUp -> "Remote control isn't set up"
@@ -183,6 +201,19 @@ object CarHub {
         actionsAllowed(ctx)?.let { say(it); return }
         if (_busy.value) { say("Wait — still sending the last command"); return }
         val app = app(ctx)
+        if (isDemo(ctx)) {
+            // The sample car does as it's told, after a moment, like a real one would.
+            _busy.value = true
+            say("$label…", sticky = true)
+            scope.launch {
+                delay(1500)
+                no.lionflow.app.demo.Demo.apply(label)
+                _busy.value = false
+                say("$label: done")
+                showDemo(ctx)
+            }
+            return
+        }
         _busy.value = true
         say("$label…", sticky = true)
         scope.launch {
@@ -245,7 +276,7 @@ object CarHub {
     /** Last 30 days of trips from Peugeot (newest first), at most every 5 minutes. */
     fun loadTrips(ctx: Context, force: Boolean = false) {
         val app = app(ctx)
-        if (!app.api.isSignedIn) return
+        if (isDemo(ctx)) { _trips.value = no.lionflow.app.demo.Demo.trips(); return }
         if (!force && _trips.value != null && System.currentTimeMillis() - tripsLoadedAt < 5 * 60_000) return
         tripsLoadedAt = System.currentTimeMillis()
         scope.launch {
@@ -320,7 +351,7 @@ object CarHub {
     // ---------------- text for the car screens ----------------
 
     fun batteryLine(ctx: Context): String {
-        val st = _status.value ?: return if (app(ctx).api.isSignedIn) "Getting car status…" else "Not signed in"
+        val st = _status.value ?: return "Getting car status…"
         val s = app(ctx).settings.value
         return "${st.batteryPct?.toInt() ?: "—"} %  ·  ${fmtDistance(st.rangeKm, s)}"
     }
@@ -377,7 +408,7 @@ object CarHub {
      */
     fun askCar(ctx: Context) {
         val app = app(ctx)
-        if (!app.remote.isSetUp) return
+        if (isDemo(ctx) || !app.remote.isSetUp) return
         val now = System.currentTimeMillis()
         val at = _status.value?.updatedAtMillis ?: 0L
         if (now - at < 60_000L || now - askedAt < 90_000L) return

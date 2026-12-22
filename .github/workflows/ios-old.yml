@@ -11,7 +11,7 @@ name: iOS on old systems
 on:
   workflow_dispatch:
   push:
-    branches: [ main, ios ]
+    branches: [ main, next ]
     paths: [ ".github/workflows/ios-old.yml" ]
 
 permissions:

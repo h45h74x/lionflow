@@ -74,6 +74,17 @@ val LightLf = LfColors(
 
 val LocalLf = staticCompositionLocalOf { DarkLf }
 
+/** The theme's colours with the accent colour from Settings (see [no.lionflow.app.model.AccentColor]; lime leaves them as they are). */
+fun LfColors.withAccent(setting: String): LfColors {
+    val a = no.lionflow.app.model.AccentColor.of(setting.ifBlank { "lime" })
+    // The light theme has the same colour in a dark tone, with white text on it.
+    if (!isDark) return copy(accent = Color(a.colorLight), accentInk = Color(a.colorLight), meter = Color(a.colorLight),
+        onAccent = Color.White, okBg = Color(a.okBgLight), okLine = Color(a.okLineLight), okText = Color(a.okTextLight))
+    if (setting == "lime" || setting.isBlank()) return this
+    return copy(accent = Color(a.color), accentInk = Color(a.color), meter = Color(a.color),
+        okBg = Color(a.okBgDark), okLine = Color(a.okLineDark), okText = Color(a.okTextDark))
+}
+
 object Type {
     val display = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
     val title = display.copy(fontSize = 30.sp)
@@ -86,13 +97,13 @@ object Type {
 }
 
 @Composable
-fun LionFlowTheme(themePref: String, content: @Composable () -> Unit) {
+fun LionFlowTheme(themePref: String, accent: String = "lime", content: @Composable () -> Unit) {
     val dark = when (themePref) {
         "light" -> false
         "system" -> isSystemInDarkTheme()
         else -> true
     }
-    val lf = if (dark) DarkLf else LightLf
+    val lf = (if (dark) DarkLf else LightLf).withAccent(accent)
     val scheme = if (dark) darkColorScheme(
         primary = lf.accent, onPrimary = lf.onAccent, background = lf.bg, surface = lf.card,
         onBackground = lf.text, onSurface = lf.text, surfaceVariant = lf.raised, outline = lf.line2,

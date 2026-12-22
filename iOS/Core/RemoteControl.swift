@@ -80,6 +80,13 @@ final class Deferred<T>: @unchecked Sendable {
 final class RemoteControl: @unchecked Sendable {
     static let kOtp = "otp_state"
     static let kPin = "security_code"
+    static let kUnsupported = "unsupported_commands"
+    static let kLog = "command_log"
+    static let logLimit = 80
+    /** The wake-up command, as kept with the commands the car doesn't take. */
+    static let wake = "/VehCharge/state"
+    /// The car's own charge limit (daily or 100 % for a trip); not every car takes it.
+    static let limit = "/VehCharge/limit"
     static let kMqttAccess = "mqtt_access"
     static let kMqttExp = "mqtt_expires"
     static let kMqttRefresh = "mqtt_refresh"
@@ -96,7 +103,7 @@ final class RemoteControl: @unchecked Sendable {
     private var client: MqttClient?
     private var pending: [String: Deferred<String>] = [:]
     private var progress: [String: (String) -> Void] = [:]
-    private var wakeWaiters: [String: () -> Void] = [:]
+    private var wakeWaiters: [String: (String) -> Void] = [:]
     private var finals: [String: (CommandResult) -> Void] = [:]
     private var services: [String: String] = [:]
     // First tries that the car has received (903): an answer that follows within seconds lands here too, so a "500"
@@ -117,10 +124,14 @@ final class RemoteControl: @unchecked Sendable {
     private var lowLogged: Int64 = 0
     /// The 12 V battery's last reading when it is low (see `Battery12`), else nil.
     var low12V: @Sendable () -> Double? = { nil }
+    /// Called when a command turned out not to be taken by the car, so its button can go.
+    var onUnsupported: @Sendable () -> Void = {}
 
     init(_ api: StellantisApi, _ secure: SecureStore) {
         self.api = api
         self.secure = secure
+        // Kept across restarts, so a report sent in the morning still shows what happened during the night.
+        logLines = (secure.get(Self.kLog, "") ?? "").split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
 
     private func locked<T>(_ body: () -> T) -> T {
@@ -135,15 +146,53 @@ final class RemoteControl: @unchecked Sendable {
     func addLog(_ line: String) {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm:ss"
+        f.dateFormat = "dd.MM HH:mm:ss"
         let t = f.string(from: Date())
-        locked {
-            logLines.insert("\(t)  \(line)", at: 0)
-            if logLines.count > 40 { logLines.removeLast(logLines.count - 40) }
+        let all: [String] = locked {
+            logLines.insert("\(t)  \(line.replacingOccurrences(of: "\n", with: " "))", at: 0)
+            if logLines.count > Self.logLimit { logLines.removeLast(logLines.count - Self.logLimit) }
+            return logLines
         }
+        secure.put(Self.kLog, all.joined(separator: "\n"), "")
     }
 
     var isSetUp: Bool { secure.get(Self.kOtp) != nil }
+
+    // MARK: commands the car doesn't take
+
+    /// Commands the car or its subscription doesn't take (the carmaker answers "no matching service"), per car, as
+    /// "VIN|/Horn": their buttons are hidden. Setting up remote control again gives them all a new chance.
+    private var unsupported: Set<String> {
+        Set((secure.get(Self.kUnsupported) ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty })
+    }
+
+    private func serviceKey(_ service: String) -> String {
+        // The wake-up has its own key, so a car that doesn't take it keeps its charging buttons.
+        if service.hasPrefix(Self.wake) { return Self.wake }
+        if service.hasPrefix(Self.limit) { return Self.limit }
+        let trimmed = service.drop(while: { $0 == "/" })
+        let first = trimmed.split(whereSeparator: { $0 == "/" || $0 == " " }).first.map(String.init) ?? String(trimmed)
+        return "/" + first
+    }
+
+    private func markUnsupported(_ service: String) {
+        guard let vin = api.cachedVehicle()?.vin else { return }
+        let entry = "\(vin)|\(serviceKey(service))"
+        var set = unsupported
+        guard !set.contains(entry) else { return }
+        set.insert(entry)
+        secure.put(Self.kUnsupported, set.sorted().joined(separator: ","))
+        addLog(serviceKey(service) == Self.wake
+            ? "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
+            : "\(serviceKey(service)): the car or its subscription doesn't take this command; its button is hidden")
+        onUnsupported()
+    }
+
+    /// Whether the car in use takes `service` ("/Horn", "/Lights", "/Doors", "/ThermalPrecond", "/VehCharge"), as far as is known.
+    func supports(_ service: String) -> Bool {
+        guard let vin = api.cachedVehicle()?.vin else { return true }
+        return !unsupported.contains("\(vin)|\(serviceKey(service))")
+    }
 
     /** Activate remote control with the SMS code and the security code of the carmaker's app. */
     func activate(_ smsCode: String, _ pin: String) async throws {
@@ -153,6 +202,8 @@ final class RemoteControl: @unchecked Sendable {
         try await otp.activate(smsCode.trimmingCharacters(in: .whitespacesAndNewlines), code)
         secure.put(Self.kOtp, otp.toJson())
         secure.put(Self.kPin, code)
+        // A new setup (perhaps after a new subscription): every command gets a new chance.
+        secure.put(Self.kUnsupported, nil)
         // Trade a first one-time password for a token, so the setup is verified end to end.
         // The server sometimes rejects the very first code right after activation, so try a few fresh codes.
         var last: Error? = nil
@@ -249,11 +300,14 @@ final class RemoteControl: @unchecked Sendable {
             if code == "903" || !Self.inProgress.contains(code) { locked { wakeDone }?.complete(true) }
             if !Self.inProgress.contains(code) {
                 noteWakeAnswer(code)
-                let cb: (() -> Void)? = locked {
+                let cb: ((String) -> Void)? = locked {
                     wakeIds.remove(id)
                     return wakeWaiters.removeValue(forKey: id)
                 }
-                if code == "0" || code == "1" { cb?() }
+                let answer = code == "400" && data.optString("reason").contains("no.matching.service.key") ? "not_compatible" : code
+                // Petrol cars (and some subscriptions) don't take the wake-up: stop sending it to this car.
+                if answer == "not_compatible" { markUnsupported(Self.wake) }
+                cb?(answer)
             }
             return
         }
@@ -272,6 +326,7 @@ final class RemoteControl: @unchecked Sendable {
         }
         let reason = data.optString("reason")
         var finalCode = (code == "400" && reason.contains("no.matching.service.key")) ? "not_compatible" : code
+        if finalCode == "not_compatible", let service = locked({ services[id] }) { markUnsupported(service) }
         if finalCode != "0" && finalCode != "1" {
             let service = locked { services[id] }
             if let d = Self.describeRespData(service, data.optJSONObject("resp_data")) { locked { reasons[id] = d } }
@@ -321,7 +376,7 @@ final class RemoteControl: @unchecked Sendable {
         switch code {
         case "400": meaning = "The car refused the command"
         case "not_compatible": meaning = "Your car or subscription doesn't support this command"
-        case "502": meaning = "The car is still busy with another request — try again in a moment"
+        case "502": meaning = "The car is still handling an earlier request, which waits at Peugeot until the car wakes up. Wait a few minutes before trying again"
         case "300": meaning = "The car didn't answer in time — it may have poor coverage"
         case "500": meaning = "Peugeot's remote-control server reported an internal error"
         case "422": meaning = "Privacy mode is on in the car, so remote commands are blocked"
@@ -450,6 +505,18 @@ final class RemoteControl: @unchecked Sendable {
                 }
                 return .delivered
             }
+            if code == nil {
+                // Our wait ran out, but the request stays queued at Peugeot and often reaches the car once it wakes.
+                // Keep listening for a while, so a late answer still shows up (via tracker.onFinal).
+                DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(180)) { [weak self] in
+                    self?.locked {
+                        self?.finals[correlation] = nil
+                        self?.services[correlation] = nil
+                        self?.reasons[correlation] = nil
+                    }
+                }
+                return .failed("No answer from the car yet. The request is still waiting at Peugeot and may go through when the car wakes up")
+            }
             let (reason, pReason): (String?, String?) = locked {
                 finals[correlation] = nil
                 services[correlation] = nil
@@ -468,10 +535,11 @@ final class RemoteControl: @unchecked Sendable {
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
                 continue
             }
-            if code == "502" && attempt == 1 {
-                // The car was still busy with an earlier request: wait a little and send once more.
+            if code == "502" && attempt <= 2 {
+                // The car was still busy with an earlier request (often one still queued while the car wakes):
+                // wait a little and send again, a bit longer the second time.
                 tracker.onProgress("Car was busy — trying again…")
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                try? await Task.sleep(nanoseconds: attempt == 1 ? 6_000_000_000 : 20_000_000_000)
                 continue
             }
             guard let answered = code else { return .failed("No answer from the car yet — it may be asleep or out of coverage") }
@@ -487,6 +555,18 @@ final class RemoteControl: @unchecked Sendable {
                 do {
                     return try await self.sendOnce(service, params, tracker, retried: retried)
                 } catch {
+                    // The connection had dropped without the client noticing ("not connected", "connection lost"):
+                    // connect again and send once more.
+                    if !retried, let e = error as? MqttClient.MqttError, e.reasonCode == 32104 || e.reasonCode == 32109 {
+                        self.addLog("\(service): the connection to Peugeot's server had dropped (MQTT code \(e.reasonCode)) · connecting again")
+                        return nil
+                    }
+                    // The server drops the connection again as soon as the charge limit is sent: the car doesn't take
+                    // it (cars without a daily/trip limit). Hide it instead of failing every time.
+                    if retried, let e = error as? MqttClient.MqttError, e.reasonCode == 32109, service.hasPrefix(Self.limit) {
+                        self.markUnsupported(service)
+                        return .failed("Peugeot's server closed the connection each time LionFlow sent this, which means your car doesn't take the charge limit from an app. Change it in the car instead.")
+                    }
                     let msg = self.describe(error)
                     self.addLog("error: \(msg)")
                     return .failed(msg)
@@ -536,8 +616,10 @@ final class RemoteControl: @unchecked Sendable {
     /// Skipped if a wake-up (or any command) went out within `minIntervalMs`. `onAwake` runs when the car confirms
     /// it is awake. `spare12V`: skip it while the 12 V battery is low. Off when the user asked for it.
     @discardableResult
-    func preWake(minIntervalMs: Int64, force: Bool = false, spare12V: Bool? = nil, onAwake: @escaping () -> Void = {}) async -> Bool {
+    func preWake(minIntervalMs: Int64, force: Bool = false, spare12V: Bool? = nil, onUnsupported: @escaping () -> Void = {}, onAwake: @escaping () -> Void = {}) async -> Bool {
         if !isSetUp { return false }
+        // The car said it doesn't take the wake-up (petrol cars): don't keep asking. Set up remote control again to retry.
+        if !supports(Self.wake) { return false }
         let now = nowMillis()
         let low = (spare12V ?? !force) ? low12V() : nil
         var logLow = false
@@ -563,7 +645,10 @@ final class RemoteControl: @unchecked Sendable {
                 _ = try await self.publish(c, "/VehCharge/state", JSONObject().put("action", "state")) { id in
                     self.locked {
                         self.wakeIds.insert(id)
-                        self.wakeWaiters[id] = onAwake
+                        self.wakeWaiters[id] = { code in
+                            if code == "0" || code == "1" || code == "903" { onAwake() }
+                            else if code == "not_compatible" { onUnsupported() }
+                        }
                     }
                 }
                 // Never let a lost answer hold up later commands.
@@ -656,9 +741,25 @@ final class RemoteControl: @unchecked Sendable {
         return true
     }
 
+    /// After "start pre-heating": checks that the car really started. The car takes the command (903) even when it
+    /// won't run it, e.g. some cars while they are unlocked or a door is open. Nil when the car could not be asked.
+    func confirmPreconditioningStarted(sentAt: Int64) async -> Bool? {
+        for _ in 0...1 {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            guard let v = try? await api.currentVehicle() else { return nil }
+            guard let st = try? await api.readStatus(v) else { return nil }
+            if st.preconditioningOn { return true }
+            if (st.updatedAtMillis ?? 0) > sentAt + 15_000 {
+                addLog("pre-heating: the car took the command but reports it is not pre-heating")
+                return false
+            }
+        }
+        return nil
+    }
+
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */
     func chargeLimit(_ daily: Bool, _ t: Tracker = Tracker()) async -> CommandResult {
-        await send("/VehCharge/limit", JSONObject().put("action", daily ? "daily" : "trip"), t)
+        await send(Self.limit, JSONObject().put("action", daily ? "daily" : "trip"), t)
     }
 
     /** immediate = start now; delayed = wait for the scheduled start time (that is: stop now). */

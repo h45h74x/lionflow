@@ -90,7 +90,8 @@ private struct PlanPinData: Equatable {
 
 private final class PlanPin: NSObject, MKAnnotation {
     let data: PlanPinData
-    let coordinate: CLLocationCoordinate2D
+    /** Settable: a stop on the way can be dragged on the map. */
+    @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String? { data.title }
     init(_ d: PlanPinData) {
         data = d
@@ -113,6 +114,12 @@ private struct CarMap: UIViewRepresentable {
     var pins: [PlanPinData] = []
     var fit = UIEdgeInsets(top: 110, left: 40, bottom: 40, right: 40)
     var onSelectPlan: (String?) -> Void = { _ in }
+    /** A stop on the way (its number in the plan's stops on the way) was dragged to this position. */
+    var onDragVia: (Int, Double, Double) -> Void = { _, _, _ in }
+    /** The map stopped moving, zoomed in enough: the part on show (south, west, north, east), to load its chargers. */
+    var onRegion: (Double, Double, Double, Double) -> Void = { _, _, _, _ in }
+    /** Satellite pictures with the roads and names on top, instead of the street map. */
+    var satellite = false
     let onSelect: (Charger?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -133,6 +140,8 @@ private struct CarMap: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         map.overrideUserInterfaceStyle = dark ? .dark : .light
+        let type: MKMapType = satellite ? .hybridFlyover : .standard
+        if map.mapType != type { map.mapType = type }
         map.showsUserLocation = showsUser
         // Apple's logo and legal link, the compass and the scale stay clear of the app's own buttons and card.
         let margins = UIEdgeInsets(top: 68, left: 4, bottom: covered, right: 4)
@@ -232,6 +241,7 @@ private struct CarMap: UIViewRepresentable {
                 view?.glyphTintColor = Coordinator.ink
                 view?.displayPriority = .required
                 view?.zPriority = .defaultUnselected
+                view?.isDraggable = pin.data.kind == .via
                 switch pin.data.kind {
                 case .start:
                     view?.markerTintColor = Coordinator.amber
@@ -283,6 +293,21 @@ private struct CarMap: UIViewRepresentable {
             for case let pin as CarPin in mapView.annotations {
                 (mapView.view(for: pin) as? CarTopView)?.point(pin.heading, mapHeading: mapView.camera.heading)
             }
+            // Chargers follow the map: wherever it is moved to (zoomed in about as far as zoom 10 on Android), its chargers are loaded.
+            let r = mapView.region
+            let width = Double(mapView.bounds.width)
+            if parent.route == nil, width > 0, r.span.longitudeDelta > 0, r.span.longitudeDelta <= 360 * width / (512 * 1024) {
+                parent.onRegion(r.center.latitude - r.span.latitudeDelta / 2, r.center.longitude - r.span.longitudeDelta / 2,
+                                r.center.latitude + r.span.latitudeDelta / 2, r.center.longitude + r.span.longitudeDelta / 2)
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView, didChange newState: MKAnnotationView.DragState, fromOldState oldState: MKAnnotationView.DragState) {
+            guard let pin = view.annotation as? PlanPin, pin.data.kind == .via else { return }
+            if newState == .ending || newState == .canceling {
+                view.dragState = .none
+                if newState == .ending { parent.onDragVia(pin.data.number, pin.coordinate.latitude, pin.coordinate.longitude) }
+            }
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
@@ -329,6 +354,8 @@ private struct MapScreen: View {
     @State private var selPlan: String?
     /** The list of saved trips, opened from its chip on the map. */
     @State private var showSaved = false
+    /** Satellite pictures on the map (remembered). */
+    @AppStorage("mapSatellite") private var satellite = false
     /** The plan's sheet on a phone: tall, or small so the map shows. */
     @State private var tall = true
 
@@ -439,7 +466,8 @@ private struct MapScreen: View {
         return ZStack(alignment: .topLeading) {
             CarMap(car: car, carHeading: st?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus,
                    covered: p.open ? (showSheet ? sheetH : 0) : cardHeight + 20,
-                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil }) { selected = $0 }
+                   route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil }, onDragVia: { p.dragStop($0, $1, $2) },
+                   onRegion: { model.loadChargersInView($0, $1, $2, $3) }, satellite: satellite) { selected = $0 }
                 .ignoresSafeArea(edges: .top)
             if !p.open {
                 browse(st)
@@ -474,6 +502,15 @@ private struct MapScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Satellite pictures or the street map.
+                Button(action: { satellite.toggle() }) {
+                    LfIcon(satellite ? "map.fill" : "globe.europe.africa.fill", c.text, 20).frame(width: 48, height: 48)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.card))
+                        .softShadow(c, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(LfPress())
+                .accessibilityLabel(Text(verbatim: tr(satellite ? "Map" : "Satellite")))
                 Button(action: showMe) {
                     LfIcon("location.fill", Color(hex: 0xFF3D7BE0), 20).frame(width: 48, height: 48)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(c.card))
@@ -683,7 +720,7 @@ private struct MapScreen: View {
                     }
                 }
             }
-            T(model.ui.chargers.isEmpty ? "Map: Apple Maps" : "Map: Apple Maps · Chargers: OpenStreetMap").font(.system(size: 10)).foregroundColor(c.muted)
+            T(model.ui.chargers.isEmpty ? "Map: Apple Maps" : model.ui.chargers.contains { $0.id.hasPrefix("irve-") } ? "Map: Apple Maps · Chargers: IRVE (data.gouv.fr)" : "Map: Apple Maps · Chargers: OpenStreetMap").font(.system(size: 10)).foregroundColor(c.muted)
                 .tap { platform.openUrl("https://www.openstreetmap.org/copyright") }
         }
         .padding(16)
@@ -695,7 +732,6 @@ private struct MapScreen: View {
     }
 
     @ViewBuilder private func chargerCard(_ sel: Charger) -> some View {
-        let name = sel.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         let place = "\(Fmt.fixed(sel.lat, 6)),\(Fmt.fixed(sel.lon, 6))"
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
@@ -709,7 +745,8 @@ private struct MapScreen: View {
         }
         HStack(spacing: 10) {
             PrimaryButton("Navigate", icon: "location.fill") { platform.openUrl("https://maps.apple.com/?daddr=\(place)&dirflg=d") }
-            SecondaryButton("Open in Maps", fill: false) { platform.openUrl("https://maps.apple.com/?ll=\(place)&q=\(name)") }
+            // Google Maps opens in its app when it is installed, else in the browser.
+            SecondaryButton("Google Maps") { platform.openUrl("https://www.google.com/maps/dir/?api=1&destination=\(place)&travelmode=driving") }
         }
     }
 

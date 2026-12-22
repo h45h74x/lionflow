@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
@@ -164,7 +165,7 @@ fun PlanForm(p: Planner, ui: UiState, s: AppSettings) {
                     style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
                     modifier = Modifier.clickable(role = Role.Button) { p.startAtCar() }.padding(horizontal = 4.dp, vertical = 6.dp),
                 )
-                // Stops on the way and the destination: hold one and drag it to change the order.
+                // Stops on the way and the destination: hold one (or take its handle) and drag it to change the order.
                 val count = p.vias.size + 1
                 var dragging by remember { mutableStateOf(-1) }
                 var dragY by remember { mutableStateOf(0f) }
@@ -196,7 +197,17 @@ fun PlanForm(p: Planner, ui: UiState, s: AppSettings) {
                                 onDragCancel = { dragging = -1; dragY = 0f },
                             )
                         })
-                    Box(mod) {
+                    Row(mod, verticalAlignment = Alignment.CenterVertically) {
+                        // The handle drags at once, no need to hold first.
+                        if (canDrag) LfIcon(LfIcons.Menu, c.muted, 18.dp, "Drag to change the order", Modifier.pointerInput(count, p.to) {
+                            detectDragGestures(
+                                onDragStart = { dragging = pos; dragY = 0f },
+                                onDrag = { ch, d -> ch.consume(); dragY += d.y },
+                                onDragEnd = { val to = target(); val from = dragging; dragging = -1; dragY = 0f; if (to >= 0 && to != from) p.moveStop(from, to) },
+                                onDragCancel = { dragging = -1; dragY = 0f },
+                            )
+                        }.padding(start = 2.dp, end = 8.dp, top = 12.dp, bottom = 12.dp))
+                    Box(Modifier.weight(1f)) {
                         if (pos < p.vias.size) {
                             val i = pos; val v = p.vias[i]
                             AddressRow(LfIcons.Pin, c.muted, "Via", v?.name, field == i + 2, query, requester, { query = it; p.search(it) }, { open(i + 2) },
@@ -204,6 +215,7 @@ fun PlanForm(p: Planner, ui: UiState, s: AppSettings) {
                         } else {
                             AddressRow(LfIcons.Pin, c.accentInk, "Where to?", p.to?.name, field == 1, query, requester, { query = it; p.search(it) }, { open(1) }, { if (p.to != null) done() else { query = ""; p.clearSearch() } })
                         }
+                    }
                     }
                 }
                 if (canDrag) Text("Hold and drag a stop to change the order", style = Type.tiny, color = c.muted, modifier = Modifier.padding(horizontal = 4.dp))
@@ -405,6 +417,13 @@ private fun BatteryOptions(p: Planner) {
         )
         OptionRow("Never below", "${p.minPct} %", { p.setMin(p.minPct - 5) }, { p.setMin(p.minPct + 5) })
         OptionRow("Charge to", "${p.targetPct} %", { p.setTarget(p.targetPct - 5) }, { p.setTarget(p.targetPct + 5) })
+        // The car's top charging speed: worked out from its fast charges, or set by hand (e.g. "my car does 100 kW").
+        OptionRow("Top charging speed", if (p.userKw > 0) "${p.userKw} kW" else if (p.carKw > 0) L10n.tr("Auto ({0} kW)").replace("{0}", p.carKw.roundToInt().toString()) else L10n.tr("Auto"),
+            { p.stepKw(false) }, { p.stepKw(true) })
+        if (p.userKw > 0) Text(
+            "Work it out from my fast charges", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+            modifier = Modifier.clickable(role = Role.Button) { p.setKw(0) }.padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+        )
     }
 }
 
@@ -514,6 +533,7 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
                 plan.cost?.let { Tag("≈ " + money(it, plan.currency) + if (plan.unpriced > 0) " +" else "", c.card, c.text2, c.line2) }
             }
         }
+        if (p.planVias.size > (if (p.planRound) 1 else 0)) Text("Drag a stop on the way on the map to move it", style = Type.tiny, color = c.muted)
         if (p.alts.size > 1) AltChooser(p, s)
         if (p.ferryInfo.isNotEmpty()) FerryRows(p)
         if (!plan.ok) Text(
@@ -546,16 +566,6 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
         }
 
         if (options) { ViaStays(p); BatteryOptions(p) }
-        if (plan.ok && from != null && to != null) PrimaryButton("Open in Google Maps", Modifier.fillMaxWidth(), icon = LfIcons.Locate) {
-            val rt2 = p.route
-            val along = plan.stops.map { it.charger.km to "${it.charger.lat},${it.charger.lon}" } +
-                (if (rt2 == null) emptyList() else p.planVias.map { v -> rt2.km[no.lionflow.app.plan.Geo.project(rt2, v.lat, v.lon).first] to "${v.lat},${v.lon}" })
-            val stops = along.sortedBy { it.first }.take(9).joinToString("%7C") { it.second }
-            platform.openUrl(
-                "https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${from.lat},${from.lon}&destination=${to.lat},${to.lon}" +
-                    if (stops.isNotEmpty()) "&waypoints=$stops" else "",
-            )
-        }
         if (plan.ok) {
             var saved by remember(plan) { mutableStateOf(false) }
             var ask by remember { mutableStateOf(false) }
@@ -572,6 +582,10 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
                 confirmButton = {},
                 dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = false }) { Text("Cancel", color = c.muted) } },
             )
+        }
+        if (plan.ok) p.googleMapsUrl()?.let { url ->
+            // Navigation with the charging stops (and the places on the way) as stops, in Google Maps.
+            no.lionflow.app.ui.components.SecondaryButton("Navigate in Google Maps", Modifier.fillMaxWidth()) { platform.openUrl(url) }
         }
         if (p.changed) Text("Undo my changes to the stops", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk, modifier = Modifier.clickable { p.resetStops() })
 
@@ -594,7 +608,8 @@ fun PlanResult(p: Planner, s: AppSettings, options: Boolean, onShow: (Double, Do
             for (l in lines) Text(L10n.tr(l), style = Type.tiny, color = c.muted)
         }
         Text(
-            if (p.fitCount > 0) "Charging time matches your last ${p.fitCount} fast charges (top speed about ${p.carKw.roundToInt()} kW)."
+            if (p.userKw > 0) "Charging time uses the top speed you set (${p.userKw} kW)."
+            else if (p.fitCount > 0) "Charging time matches your last ${p.fitCount} fast charges (top speed about ${p.carKw.roundToInt()} kW)."
             else "Charging time is a typical figure until LionFlow has seen your fast charges.",
             style = Type.tiny, color = c.muted,
         )
@@ -649,7 +664,9 @@ private fun StopCard(n: Int, st: Stop, p: Planner, s: AppSettings, onShow: (Doub
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Plain("$arrive % → $leave %", Type.stat.copy(fontSize = 18.sp), c.text, Modifier.weight(1f))
-            st.cost?.takeIf { it > 0.5 }?.let { Plain("≈ " + money(it, ch.currency), Type.small, c.text2) }
+            val cost = st.cost
+            if (cost != null) { if (cost > 0.5) Plain("≈ " + money(cost, ch.currency), Type.small, c.text2) }
+            else if (st.kwh > 0.01) Text("Price unknown", style = Type.small, color = c.muted)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Stepper("Charge to", "$leave %", Modifier.weight(1f),

@@ -1,5 +1,6 @@
 package no.lionflow.app.ui.screens
 
+import no.lionflow.app.model.FuelEconomy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
@@ -93,7 +94,9 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     val km = list.sumOf { it.distanceKm }
     val mildHybrid = ui.status?.isMildHybrid == true
     val kwh = if (mildHybrid) 0.0 else list.mapNotNull { it.kwh }.sum()
-    val avg = if (km > 0 && kwh > 0) kwh / km * 100 else null
+    // Over the trips that have their energy: trips without it would make the average look too low.
+    val kmE = list.filter { (it.kwh ?: 0.0) > 0 }.sumOf { it.distanceKm }
+    val avg = if (kmE > 0 && kwh > 0) kwh / kmE * 100 else null
     val liters = list.mapNotNull { it.liters }.sum()
     val fuelKm = list.filter { it.liters != null }.sumOf { it.distanceKm }
     val avgL = if (fuelKm > 0 && liters > 0) liters / fuelKm * 100 else null
@@ -127,7 +130,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         LfCard {
             Row(Modifier.fillMaxWidth()) {
                 Stat(Modifier.weight(1f), fmtDistance(km, s).substringBefore(" "), if (s.distanceUnit == "mi") "mi driven" else "km driven")
-                if (showFuel) Stat(Modifier.weight(1f), avgL?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "l/100 km")
+                if (showFuel) Stat(Modifier.weight(1f), avgL?.let { FuelEconomy.number(it, s.fuelEconomyUnit) } ?: "—", FuelEconomy.unit(s.fuelEconomyUnit))
                 if (!showFuel || (avg != null && no.lionflow.app.ui.Caps.battery(ui.status))) Stat(Modifier.weight(1f), avg?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "kWh/100 km")
                 Stat(Modifier.weight(1f), "${list.size}", "trips")
             }
@@ -222,7 +225,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                             val battery = ui.status?.takeUnless { mildHybrid }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
                             if (used != null && battery != null && battery > 0) androidx.compose.material3.Text(
                                 String.format(Locale.US, "−%.0f %% · %s%.1f kWh", used / battery * 100, if (t.energyEstimated) "≈ " else "", used), style = Type.tiny, color = c.muted)
-                            t.avgLPer100?.let { Text(String.format(Locale.US, "%.1f l/100", it), style = Type.tiny, color = c.muted) }
+                            t.avgLPer100?.let { Text(FuelEconomy.format(it, s.fuelEconomyUnit), style = Type.tiny, color = c.muted) }
                             if (s.fuelPrice > 0) t.liters?.let { androidx.compose.material3.Text("≈ " + fuelMoney(it * s.fuelPrice, fuelCurrency), style = Type.tiny, color = c.muted) }
                         }
                     }
@@ -349,6 +352,8 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
     // Average speed from distance and time (the car's own figure isn't reliable on every model).
     val speed = minutes?.takeIf { it >= 1 && km > 0 }?.let { km / (it / 60) } ?: trip?.avgSpeedKmh
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmTripDelete by remember { mutableStateOf(false) }
+    var editTrip by remember { mutableStateOf(false) }
     val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val shape = RoundedCornerShape(18.dp)
     @Composable fun tile(m: Modifier, label: String, value: String) =
@@ -401,7 +406,7 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
                 tile(Modifier.weight(1f), "Average speed", speed?.let { if (s.distanceUnit == "mi") "${Math.round(it * 0.621371)} mph" else "${Math.round(it)} km/h" } ?: "—")
                 when {
                     !mildHybrid && trip?.avgKwhPer100 != null -> tile(Modifier.weight(1f), "Consumption", (if (trip.energyEstimated) "≈ " else "") + String.format(Locale.US, "%.1f kWh/100", trip.avgKwhPer100))
-                    trip?.avgLPer100 != null -> tile(Modifier.weight(1f), "Fuel", String.format(Locale.US, "%.1f l/100", trip.avgLPer100))
+                    trip?.avgLPer100 != null -> tile(Modifier.weight(1f), "Fuel", FuelEconomy.format(trip.avgLPer100, s.fuelEconomyUnit))
                     else -> tile(Modifier.weight(1f), "Consumption", "—")
                 }
             }
@@ -418,7 +423,29 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
                 tile(Modifier.weight(1f), "Fuel cost", fuelCost)
                 Spacer(Modifier.weight(1f))
             }
+            // The battery at the start and the end, and what the energy used costs at the home price (Charging log →
+            // places), when both are known.
+            val battery = trip?.takeIf { !mildHybrid }?.let { t ->
+                val a = t.batteryStartPct ?: return@let null
+                val b = t.batteryEndPct ?: return@let null
+                "${Math.round(a)} → ${Math.round(b)} %"
+            }
+            val homePrice = no.lionflow.app.model.ChargeLog.places.value.home?.price?.takeIf { it > 0 }
+            val energyCost = trip?.kwh?.takeIf { !mildHybrid && it > 0 }?.let { k -> homePrice?.let { "≈ " + fuelMoney(k * it, no.lionflow.app.model.ChargeLog.places.value.currency) } }
+            if (battery != null || energyCost != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (battery != null) tile(Modifier.weight(1f), "Battery", battery)
+                if (energyCost != null) tile(Modifier.weight(1f), "Cost at home price", energyCost)
+                if (battery == null || energyCost == null) Spacer(Modifier.weight(1f))
+            }
 
+            // Every trip can be corrected or deleted: the server sometimes sends wrong times or two drives as one.
+            if (trip != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { editTrip = true }) { Text("Edit trip", color = c.accentInk) }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { if (confirmTripDelete) { vm.deleteTrip(trip); onDismiss() } else confirmTripDelete = true }) {
+                    Text(if (confirmTripDelete) "Tap again to delete" else "Delete trip", color = c.danger)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (route != null) TextButton(onClick = { if (confirmDelete) { vm.deleteRoute(route); onDismiss() } else confirmDelete = true }) {
                     Text(if (confirmDelete) "Tap again to delete" else "Delete route", color = c.danger)
@@ -428,6 +455,67 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
             }
         }
     }
+    if (editTrip && trip != null) TripEditDialog(trip, s, onClose = { editTrip = false }) { e -> vm.editTrip(trip, e); editTrip = false; onDismiss() }
+}
+
+/** Correct a trip by hand: when it started and ended, the distance and the energy used. */
+@Composable
+private fun TripEditDialog(trip: no.lionflow.app.model.Trip, s: AppSettings, onClose: () -> Unit, onSave: (no.lionflow.app.model.TripEdits.Edit) -> Unit) {
+    val c = LocalLf.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val now = System.currentTimeMillis()
+    var start by remember { mutableStateOf(trip.startMillis ?: now) }
+    var end by remember { mutableStateOf(trip.endMillis ?: (trip.startMillis ?: now)) }
+    val mi = s.distanceUnit == "mi"
+    fun one(v: Double) = String.format(Locale.US, "%.1f", v)
+    var dist by remember { mutableStateOf(one(if (mi) trip.distanceKm * 0.621371 else trip.distanceKm)) }
+    var kwh by remember { mutableStateOf(trip.kwh?.takeIf { it > 0 }?.let { String.format(Locale.US, "%.2f", it) } ?: "") }
+    val fmt = SimpleDateFormat("d MMM yyyy · " + no.lionflow.app.ui.l10n.TimeFmt.pattern("HH:mm"), no.lionflow.app.ui.l10n.L10n.locale)
+    val colors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
+        focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
+    )
+    fun pick(at: Long, set: (Long) -> Unit) {
+        val cal = Calendar.getInstance().apply { timeInMillis = at }
+        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+            android.app.TimePickerDialog(ctx, { _, h, min ->
+                set(Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis)
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
+        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+    }
+    fun num(t: String) = t.trim().replace(',', '.').toDoubleOrNull()
+    val distKm = num(dist)?.let { if (mi) it / 0.621371 else it }
+    val ok = end >= start && distKm != null && distKm >= 0 && (kwh.isBlank() || (num(kwh) ?: -1.0) >= 0)
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = c.card,
+        title = { Text("Edit trip", color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("${no.lionflow.app.ui.l10n.L10n.tr("Start")}: ${fmt.format(Date(start))}", Modifier.fillMaxWidth()) { pick(start) { start = it; if (end < it) end = it } }
+                SecondaryButton("${no.lionflow.app.ui.l10n.L10n.tr("End")}: ${fmt.format(Date(end))}", Modifier.fillMaxWidth()) { pick(end) { end = it } }
+                if (end < start) Text("The end is before the start.", style = Type.small, color = c.danger)
+                OutlinedTextField(dist, { dist = it }, label = { Text(if (mi) "Distance (mi)" else "Distance (km)") }, singleLine = true, colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                OutlinedTextField(kwh, { kwh = it }, label = { Text("Energy used (kWh)") }, singleLine = true, colors = colors,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                Text("Your changes are kept, also when Peugeot sends the trip again.", style = Type.tiny, color = c.muted)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ok, onClick = {
+                val km = distKm ?: trip.distanceKm
+                val energy = num(kwh)
+                onSave(no.lionflow.app.model.TripEdits.Edit(
+                    start = start.takeIf { it != trip.startMillis },
+                    end = end.takeIf { it != trip.endMillis },
+                    km = km.takeIf { Math.abs(it - trip.distanceKm) >= 0.05 },
+                    kwh = energy?.takeIf { Math.abs(it - (trip.kwh ?: 0.0)) >= 0.005 },
+                ))
+            }) { Text("Save", color = if (ok) c.accentInk else c.muted) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel", color = c.muted) } },
+    )
 }
 
 private fun startOfToday(): Long = Calendar.getInstance().apply {
@@ -449,6 +537,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
     val st = ui.status
     val platform = LocalPlatform.current
     var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ServiceEntry?>(null) }
     var toDelete by remember { mutableStateOf<ServiceEntry?>(null) }
 
     ScreenColumn(wide) {
@@ -467,7 +556,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
 
         // Timeline: next service (top), today, last logged service (bottom)
         LaunchedEffect(Unit) { if (ui.trips.isEmpty() && !ui.tripsLoading) vm.loadTrips() }
-        ServiceTimeline(vm, ui, s)
+        ServiceTimeline(vm, ui, s) { editing = it }
         SecondaryButton("Find a workshop", Modifier.fillMaxWidth()) {
             platform.openUrl("https://www.google.com/maps/search/" + no.lionflow.app.model.Brands.current.workshopQuery)
         }
@@ -497,7 +586,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
             val fmt = SimpleDateFormat("MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
             ui.serviceHistory.forEachIndexed { i, e ->
                 Divider()
-                Row(Modifier.fillMaxWidth().clickable { toDelete = e }.padding(horizontal = 18.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { editing = e }.padding(horizontal = 18.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.padding(top = 5.dp).size(10.dp).clip(CircleShape).background(if (i < 2) c.blueInk else c.bar))
                     Column(Modifier.weight(1f)) {
                         Text(e.title, style = Type.label, color = c.text)
@@ -506,28 +595,52 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
                     Text(fmt.format(Date(e.dateMillis)), style = Type.small, color = c.muted)
                 }
             }
+            if (ui.serviceHistory.isNotEmpty()) {
+                Divider()
+                Text("Tap an entry to change or delete it.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
+            }
         }
     }
 
-    if (adding) {
-        var title by remember { mutableStateOf("") }
-        var note by remember { mutableStateOf("") }
+    if (adding || editing != null) {
+        val old = editing
+        var title by remember(old) { mutableStateOf(old?.title ?: "") }
+        var note by remember(old) { mutableStateOf(old?.note ?: "") }
+        var date by remember(old) { mutableStateOf(old?.dateMillis ?: System.currentTimeMillis()) }
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val close = { adding = false; editing = null }
         val colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
             focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
         )
         AlertDialog(
-            onDismissRequest = { adding = false },
+            onDismissRequest = close,
             containerColor = c.card,
-            title = { Text("Add to history", color = c.text) },
+            title = { Text(if (old == null) "Add to history" else "Edit entry", color = c.text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(title, { title = it }, label = { Text("What was done") }, singleLine = true, colors = colors)
                     OutlinedTextField(note, { note = it }, label = { Text("Workshop, km, notes") }, colors = colors)
+                    val dayFmt = SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale)
+                    SecondaryButton("Date: ${dayFmt.format(Date(date))}", Modifier.fillMaxWidth()) {
+                        val cal = java.util.Calendar.getInstance().apply { timeInMillis = date }
+                        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+                            date = java.util.Calendar.getInstance().apply { set(y, m, d, 12, 0, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+                        }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).show()
+                    }
+                    if (old != null) TextButton(onClick = { toDelete = old; close() }) { Text("Delete entry", color = c.danger) }
                 }
             },
-            confirmButton = { TextButton(onClick = { if (title.isNotBlank()) vm.addServiceEntry(title.trim(), note.trim()); adding = false }) { Text("Save", color = c.accentInk) } },
-            dismissButton = { TextButton(onClick = { adding = false }) { Text("Cancel", color = c.muted) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (title.isNotBlank()) {
+                        if (old == null) vm.addServiceEntry(title.trim(), note.trim(), date)
+                        else vm.updateServiceEntry(old, ServiceEntry(title.trim(), note.trim(), date))
+                    }
+                    close()
+                }) { Text("Save", color = c.accentInk) }
+            },
+            dismissButton = { TextButton(onClick = close) { Text("Cancel", color = c.muted) } },
         )
     }
     toDelete?.let { e ->
@@ -543,7 +656,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
 
 /** Next service, today and the last logged service as a vertical timeline (like the MyPeugeot app). */
 @Composable
-private fun ServiceTimeline(vm: AppViewModel, ui: UiState, s: AppSettings) {
+private fun ServiceTimeline(vm: AppViewModel, ui: UiState, s: AppSettings, onEdit: (ServiceEntry) -> Unit) {
     val c = LocalLf.current
     var editInterval by remember { mutableStateOf(false) }
     // Peugeot doesn't send the interval; default 12 500 km / 1 year (as in the MyPeugeot plan).
@@ -614,9 +727,12 @@ private fun ServiceTimeline(vm: AppViewModel, ui: UiState, s: AppSettings) {
         }
         // Last logged service
         if (last != null) TimelineRow(icon = LfIcons.Check, dotColor = c.okText, big = true, lineBelow = false) {
-            Text("Done " + SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale).format(Date(last.dateMillis)), style = Type.small, color = c.okText)
-            Text(last.title, style = Type.stat.copy(fontSize = 20.sp), color = c.text)
-            if (last.note.isNotBlank()) Text(last.note, style = Type.small, color = c.muted)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onEdit(last) }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Done " + SimpleDateFormat("d MMM yyyy", no.lionflow.app.ui.l10n.L10n.locale).format(Date(last.dateMillis)), style = Type.small, color = c.okText)
+                Text(last.title, style = Type.stat.copy(fontSize = 20.sp), color = c.text)
+                if (last.note.isNotBlank()) Text(last.note, style = Type.small, color = c.muted)
+                Text("Change", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk)
+            }
         }
     }
     if (editInterval) IntervalDialog(intKm, intMonths, onDismiss = { editInterval = false }) { km, months ->

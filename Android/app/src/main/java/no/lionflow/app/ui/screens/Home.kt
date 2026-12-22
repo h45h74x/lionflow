@@ -1,6 +1,6 @@
 package no.lionflow.app.ui.screens
 
-import android.graphics.BitmapFactory
+import no.lionflow.app.model.FuelEconomy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import no.lionflow.app.ui.l10n.Text
+import no.lionflow.app.ui.l10n.tr
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -84,15 +85,17 @@ fun HomeScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean, exp
                     Spacer(Modifier.height(4.dp))
                     // Things the left column doesn't already show. Charging stays on top; the rest follows the user's own choice and order.
                     if (no.lionflow.app.ui.Caps.battery(ui.status)) ChargingSummary(vm, ui, s)
-                    for (id in no.lionflow.app.data.HomeLayout.phoneCards(s)) {
+                    for (id in homeRows(ui, s)) {
                         when (id) {
                             "warnings" -> WarningsCard(ui)
                             "parked" -> ParkedCard(vm, ui)
-                            "tripsClimate" -> TripsClimateRow(vm, ui, s)
+                            "trips" -> TripsCard(vm, ui, s)
+                            "climate" -> ClimateTile(Modifier.fillMaxWidth(), vm, ui, s)
+                            "trips+climate", "climate+trips" -> TripsClimateRow(vm, ui, s, climateFirst = id.startsWith("climate"))
                             "service" -> ServiceCard(vm, ui, s)
                             "fuel" -> FuelMonthCard(vm, ui, s)
                             "cardata" -> CarDataCard(vm, ui, s)
-                            "garage" -> GarageCard(vm)
+                            "garage" -> GarageCards(vm)
                         }
                     }
                     if (no.lionflow.app.ui.Caps.battery(ui.status)) MonthCostCard(vm)
@@ -117,20 +120,22 @@ private fun HomePhone(vm: AppViewModel, ui: UiState, s: AppSettings) {
             NoStatusCard(ui)
             QuietCarCard(vm, ui)
             HomeBanners(ui, s)
-            for (id in no.lionflow.app.data.HomeLayout.phoneCards(s)) {
+            for (id in homeRows(ui, s)) {
                 when (id) {
                     "warnings" -> WarningsCard(ui)
                     "battery" -> BatteryCard(vm, ui, s)
                     "lock" -> LockLine(ui)
                     "actions" -> QuickActions(vm, ui)
                     "parked" -> ParkedCard(vm, ui)
-                    "tripsClimate" -> TripsClimateRow(vm, ui, s)
+                    "trips" -> TripsCard(vm, ui, s)
+                    "climate" -> ClimateTile(Modifier.fillMaxWidth(), vm, ui, s)
+                    "trips+climate", "climate+trips" -> TripsClimateRow(vm, ui, s, climateFirst = id.startsWith("climate"))
                     "service" -> ServiceCard(vm, ui, s)
                     "fuel" -> FuelMonthCard(vm, ui, s)
                     "charging" -> if (no.lionflow.app.ui.Caps.battery(ui.status)) ChargingSummary(vm, ui, s)
                     "monthCost" -> if (no.lionflow.app.ui.Caps.battery(ui.status)) MonthCostCard(vm)
                     "cardata" -> CarDataCard(vm, ui, s)
-                    "garage" -> GarageCard(vm)
+                    "garage" -> GarageCards(vm)
                 }
             }
             CustomizeLink(vm, ui, s)
@@ -211,10 +216,13 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         style = Type.display.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold, shadow = PhotoShadow), color = OnPhoto)
                 }
                 CarSwitcher(vm, ui) { Text(s.carName, style = Type.title.copy(fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, shadow = PhotoShadow), color = OnPhoto, maxLines = 1) }
-                Text(
-                    if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}",
-                    style = Type.small.copy(fontWeight = FontWeight.Medium, shadow = PhotoShadow), color = OnPhoto,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinkDot(vm, ui)
+                    Text(
+                        if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}",
+                        style = Type.small.copy(fontWeight = FontWeight.Medium, shadow = PhotoShadow), color = OnPhoto,
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.rotate(angle)) { GlassButton(LfIcons.Refresh, "Refresh car data now") { spins++; vm.refreshNow() } }
@@ -233,11 +241,11 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
         // Bottom: change photo, weather, parked/driving
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (bmp != null) Row(
-                Modifier.align(Alignment.End).clip(CircleShape).background(Color(0xB30D0E10)).clickable { pick() }.padding(horizontal = 14.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier.align(Alignment.End).clip(CircleShape).background(Color(0xB30D0E10)).clickable { pick() }.padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                LfIcon(LfIcons.Camera, OnPhoto, 16.dp)
-                Text("Change photo", style = Type.small.copy(fontWeight = FontWeight.Medium), color = OnPhoto)
+                LfIcon(LfIcons.Camera, OnPhoto, 13.dp)
+                Text("Change photo", style = Type.tiny.copy(fontWeight = FontWeight.Medium), color = OnPhoto)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val w = ui.weather
@@ -260,6 +268,22 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
     }
 }
 
+/** A dot that shows how recent the car's last report is: green within the hour, orange within the day, red after that. */
+@Composable
+private fun LinkDot(vm: AppViewModel, ui: UiState) {
+    if (vm.isDemo || no.lionflow.app.bluetooth.CarSources.selected() != null) return // HOOK: no server link to report on
+    val st = ui.status
+    val level = no.lionflow.app.model.CarLink.level(st?.updatedAtMillis, ui.now, st?.moving == true, ui.carUnreachable, ui.statusMissing) ?: return
+    val c = LocalLf.current
+    val color = when (level) {
+        no.lionflow.app.model.CarLink.Level.Fresh -> c.accent
+        no.lionflow.app.model.CarLink.Level.Old -> c.orange
+        no.lionflow.app.model.CarLink.Level.Lost -> c.danger
+    }
+    Box(Modifier.size(9.dp).clip(CircleShape).background(color).border(1.dp, Color(0x40000000), CircleShape)
+        .semantics { contentDescription = tr(no.lionflow.app.model.CarLink.label(level)) })
+}
+
 @Composable
 private fun GlassButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
@@ -270,11 +294,21 @@ private fun GlassButton(icon: ImageVector, label: String, onClick: () -> Unit) {
     ) { LfIcon(icon, OnPhoto, 24.dp) }
 }
 
-/** Older petrol/diesel cars often have no live status from the carmaker; say so instead of failing. */
+/**
+ * Older petrol/diesel cars often have no live status from the carmaker; say so instead of failing. And when the
+ * carmaker can't find a car it knew a moment ago, say that the data on screen is the last that came.
+ */
 @Composable
 private fun NoStatusCard(ui: UiState) {
-    if (!ui.statusMissing) return
     val c = LocalLf.current
+    if (ui.carUnreachable && !ui.statusMissing) {
+        LfCard(radius = 20.dp, padding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+            Text("Peugeot can't find the car right now", style = Type.label, color = c.text)
+            Text("This is on Peugeot's side and usually passes by itself. LionFlow shows the last data it got and tries again by itself.", style = Type.tiny, color = c.muted)
+        }
+        return
+    }
+    if (!ui.statusMissing) return
     LfCard(radius = 20.dp, padding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
         Text("No live status for this car", style = Type.label, color = c.text)
         Text("The carmaker doesn't send live data (battery, doors, position) for this model. Trips, fuel economy and service info still work.", style = Type.tiny, color = c.muted)
@@ -288,7 +322,7 @@ private fun NoStatusCard(ui: UiState) {
 @Composable
 private fun QuietCarCard(vm: AppViewModel, ui: UiState) {
     val st = ui.status ?: return
-    if (vm.isDemo || ui.statusMissing || st.moving) return
+    if (vm.isDemo || ui.statusMissing || ui.carUnreachable || st.moving || no.lionflow.app.bluetooth.CarSources.selected() != null) return // HOOK: a Bluetooth car never reports to the server
     val at = st.updatedAtMillis ?: return
     val quietFor = ui.now - at
     // With remote control the app wakes the car on open, so 6 h means it didn't answer; without it, a parked car can be quiet overnight.
@@ -332,6 +366,7 @@ private fun UpdateCard(vm: AppViewModel, ui: UiState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val c = LocalLf.current
@@ -344,26 +379,64 @@ private fun BatteryCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
                     withStyle(SpanStyle(fontSize = 30.sp)) { append(" %") }
                 }, style = Type.big.copy(fontSize = 64.sp, fontWeight = FontWeight.Bold), color = c.text)
+                AuxBatteryIndicator(st)
             }
-            Column(
-                Modifier.clip(RoundedCornerShape(20.dp)).background(c.accent).padding(horizontal = 18.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val parts = fmtDistance(st?.rangeKm, s).split(" ")
-                Text(buildAnnotatedString {
-                    withStyle(SpanStyle(fontSize = 22.sp)) { append("≈") }
-                    append(parts.firstOrNull() ?: "—")
-                    if (parts.size > 1) withStyle(SpanStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)) { append(" " + parts.drop(1).joinToString(" ")) }
-                }, style = Type.display.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.onAccent)
-                Text(if (st?.rangeEstimated == true) "Range (est.)" else "Range", style = Type.small.copy(fontWeight = FontWeight.Medium), color = c.onAccent)
+            // The car's own range, and under it the range from the owner's own driving, in the same kind of box.
+            val real = realRange(ui)
+            Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                RangeBox(fmtDistance(st?.rangeKm, s), if (st?.rangeEstimated == true) "Range (est.)" else "Range", c.accent, c.onAccent)
+                real?.let { RangeBox(fmtDistance(it.km, s), "Your driving", c.raised, c.text) }
             }
         }
         Spacer(Modifier.height(6.dp))
         ProgressBar(((st?.batteryPct ?: 0.0) / 100.0).toFloat(), c.meter)
+        // A plug-in hybrid: the petrol tank too, as the car's own display shows it.
+        if (st != null && st.energyType != "Fuel" && (st.fuelPct != null || st.fuelRangeKm != null)) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Fuel", style = Type.body, color = c.text2, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Text(listOfNotNull(st.fuelPct?.let { "${it.toInt()} %" }, st.fuelRangeKm?.let { "≈ " + fmtDistance(it, s) }).joinToString(" · "),
+                    style = Type.label, color = c.text)
+            }
+        }
         if (no.lionflow.app.ui.Caps.battery(st)) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LfIcon(if (st?.isCharging == true) LfIcons.Bolt else LfIcons.Plug, if (st?.isCharging == true) c.accentInk else c.text2, 20.dp)
             Text(chargingLine(st, s), style = Type.body, color = c.text2, modifier = Modifier.weight(1f))
         }
+    }
+}
+
+/** The range at the consumption of the owner's own driving (see [no.lionflow.app.model.RealRange]). */
+private fun realRange(ui: UiState): no.lionflow.app.model.RealRange.Estimate? {
+    val st = ui.status ?: return null
+    return no.lionflow.app.model.RealRange.estimate(ui.trips, st.batteryPct, st.energyType, no.lionflow.app.model.ChargePower.usableKwh(st))
+}
+
+/** A range in a box: the distance large, what it is under it. */
+@Composable
+private fun RangeBox(distance: String, label: String, fill: androidx.compose.ui.graphics.Color, ink: androidx.compose.ui.graphics.Color) {
+    val parts = distance.split(" ")
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(fill).padding(horizontal = 18.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(buildAnnotatedString {
+            withStyle(SpanStyle(fontSize = 20.sp)) { append("≈") }
+            append(parts.firstOrNull() ?: "—")
+            if (parts.size > 1) withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold)) { append(" " + parts.drop(1).joinToString(" ")) }
+        }, style = Type.display.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold), color = ink)
+        Text(label, style = Type.small.copy(fontWeight = FontWeight.Medium), color = ink)
+    }
+}
+
+/** The 12 V battery under the main level, as a percentage (worked out from the volts on most cars). */
+@Composable
+private fun AuxBatteryIndicator(st: no.lionflow.app.model.VehicleStatus?) {
+    val reading = st?.let { no.lionflow.app.model.Battery12.reading(it.raw) } ?: return
+    val c = LocalLf.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("12 V", style = Type.small, color = c.muted)
+        androidx.compose.material3.Text("${no.lionflow.app.model.Battery12.percent(reading)} %", style = Type.label,
+            color = if (no.lionflow.app.model.Battery12.isLow(reading)) c.orangeInk else c.text)
     }
 }
 
@@ -389,12 +462,14 @@ private fun QuickActions(vm: AppViewModel, ui: UiState) {
     val confirm = LocalConfirm.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val locked = st?.locked ?: true
+        val unsupported by vm.unsupportedCommands.collectAsState()
         if (vm.remoteReady) {
-            if (no.lionflow.app.ui.Caps.lockState(st)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = true, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
+            if (no.lionflow.app.ui.Caps.lockState(st) && vm.supports("/Doors", unsupported)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = true, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
                 confirm(if (locked) "Unlock your car" else "Lock your car") { vm.lockCar(!locked) }
             }
-            QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
-            QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
+            // Buttons for commands the car or its subscription doesn't take are left out.
+            if (vm.supports("/Lights", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
+            if (vm.supports("/Horn", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
         }
         if (no.lionflow.app.ui.Caps.position(st)) QuickAction(Modifier.weight(1f), LfIcons.Pin, "Find car") { vm.setTab(Tab.Map) }
     }
@@ -405,14 +480,18 @@ private fun QuickActions(vm: AppViewModel, ui: UiState) {
     }
 }
 
-/** Trips and Climate side by side, each half the width. Cars without climate get the full-width trips card. */
+/** The cards the user chose, in their order, with Trips and Climate sharing a row when they follow each other. Cars without climate have no Climate card. */
+private fun homeRows(ui: UiState, s: AppSettings): List<String> =
+    no.lionflow.app.data.HomeLayout.rows(no.lionflow.app.data.HomeLayout.phoneCards(s).filter { it != "climate" || no.lionflow.app.ui.Caps.climate(ui.status) })
+
+/** Trips and Climate side by side, each half the width, in the order the user put them. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TripsClimateRow(vm: AppViewModel, ui: UiState, s: AppSettings) {
-    if (!no.lionflow.app.ui.Caps.climate(ui.status)) { TripsCard(vm, ui, s); return }
+private fun TripsClimateRow(vm: AppViewModel, ui: UiState, s: AppSettings, climateFirst: Boolean) {
     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (climateFirst) ClimateTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
         TripsTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
-        ClimateTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
+        if (!climateFirst) ClimateTile(Modifier.weight(1f).fillMaxHeight(), vm, ui, s)
     }
 }
 
@@ -426,17 +505,19 @@ private fun TripsTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: AppS
     val perDay = days.map { d -> week.filter { (it.startMillis ?: 0L) in d until d + dayMs }.sumOf { it.distanceKm } }
     val km = perDay.sum()
     val kwh = week.mapNotNull { it.kwh }.sum()
+    // Consumption over the trips that have their energy: trips without it would make the average look too low.
+    val kmE = week.filter { (it.kwh ?: 0.0) > 0 }.sumOf { it.distanceKm }
     val max = (perDay.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
     LfCard(modifier, radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(16.dp), onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LfIcon(LfIcons.Route, c.text, 22.dp)
-            Text("Trips", style = Type.stat.copy(fontSize = 18.sp), color = c.text, modifier = Modifier.weight(1f))
+            Text("History", style = Type.stat.copy(fontSize = 18.sp), color = c.text, modifier = Modifier.weight(1f))
             LfIcon(LfIcons.Chevron, c.muted, 18.dp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (ui.trips.isEmpty() && ui.tripsLoading) "…" else fmtDistance(km, s), style = Type.display.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text)
             Text("Last 7 days · ${week.size} trips", style = Type.small, color = c.muted)
-            if (km > 1 && kwh > 0) Text(if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", km / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / km * 100), style = Type.tiny, color = c.muted)
+            if (kmE > 1 && kwh > 0) Text(if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100), style = Type.tiny, color = c.muted)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
             perDay.forEachIndexed { i, v ->
@@ -461,7 +542,7 @@ private fun ClimateTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: Ap
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (on) "Pre-heating" else "Off", style = Type.display.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text)
             Text("Outside ${fmtTemp(st?.outsideTempC ?: ui.weather?.tempC, s)}", style = Type.small, color = c.muted)
-            nextSchedule(st)?.let { Text("Next: $it", style = Type.tiny, color = c.muted) }
+            nextSchedule(st)?.let { Text("Next schedule: $it", style = Type.tiny, color = c.muted, maxLines = 2) }
         }
         androidx.compose.foundation.layout.Spacer(Modifier.weight(1f, fill = false))
         if (vm.remoteReady) no.lionflow.app.ui.components.PrimaryButton(if (on) "Stop" else "Pre-heat", Modifier.fillMaxWidth(), color = c.orange) {
@@ -483,11 +564,13 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val perDay = days.map { d -> week.filter { (it.startMillis ?: 0L) in d until d + dayMs }.sumOf { it.distanceKm } }
     val km = perDay.sum()
     val kwh = week.mapNotNull { it.kwh }.sum()
+    // Consumption over the trips that have their energy: trips without it would make the average look too low.
+    val kmE = week.filter { (it.kwh ?: 0.0) > 0 }.sumOf { it.distanceKm }
     LfCard(radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(18.dp), onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LfIcon(LfIcons.Route, c.text, 26.dp)
             Column(Modifier.weight(1f)) {
-                Text("Trips", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
+                Text("History", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
                 Text("Last 7 days", style = Type.small, color = c.muted)
             }
             LfIcon(LfIcons.Chevron, c.muted, 20.dp)
@@ -498,8 +581,8 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 Text(
                     listOfNotNull(
                         "${week.size} trips",
-                        if (km > 1 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", km / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / km * 100)) else null,
-                        week.filter { it.liters != null }.let { f -> val l = f.sumOf { it.liters ?: 0.0 }; val d = f.sumOf { it.distanceKm }; if (d > 1 && l > 0) String.format(java.util.Locale.US, "%.1f l/100 km", l / d * 100) else null },
+                        if (kmE > 1 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100)) else null,
+                        week.filter { it.liters != null }.let { f -> val l = f.sumOf { it.liters ?: 0.0 }; val d = f.sumOf { it.distanceKm }; if (d > 1 && l > 0) FuelEconomy.format(l / d * 100, s.fuelEconomyUnit) else null },
                     ).joinToString(" · "),
                     style = Type.small, color = c.muted,
                 )
@@ -537,7 +620,8 @@ private fun ServiceCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
     LfCard(radius = 24.dp, padding = androidx.compose.foundation.layout.PaddingValues(18.dp), onClick = { vm.setTab(Tab.Service) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LfIcon(LfIcons.Wrench, c.text, 26.dp)
-            Column(Modifier.weight(1f)) {
+            // One column, so a long title ("Næste service", "Prochain entretien") never gets squeezed.
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Next service", style = Type.stat.copy(fontSize = 20.sp), color = c.text)
                 Text(
                     when {
@@ -547,10 +631,11 @@ private fun ServiceCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     },
                     style = Type.small, color = c.muted,
                 )
-            }
-            if (soonest != null) Column(horizontalAlignment = Alignment.End) {
-                Text("≈ " + dateFmt.format(java.util.Date(System.currentTimeMillis() + (soonest * 86_400_000L).toLong())), style = Type.label, color = c.text)
-                Text(if (byKmDays != null && (byDate == null || byKmDays <= byDate)) "at your current driving" else "by date", style = Type.tiny, color = c.muted)
+                if (soonest != null) Text(
+                    "≈ " + dateFmt.format(java.util.Date(System.currentTimeMillis() + (soonest * 86_400_000L).toLong())) + " · " +
+                        no.lionflow.app.ui.l10n.L10n.tr(if (byKmDays != null && (byDate == null || byKmDays <= byDate)) "at your current driving" else "by date"),
+                    style = Type.small, color = c.text,
+                )
             }
             LfIcon(LfIcons.Chevron, c.muted, 20.dp)
         }
@@ -590,10 +675,13 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
                     style = Type.display.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold), color = c.text)
             }
             CarSwitcher(vm, ui) { Text(s.carName, style = Type.title, color = c.text) }
-            Text(
-                if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}" + if (s.autoRefresh) " · auto when open" else "",
-                style = Type.tiny, color = c.muted,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LinkDot(vm, ui)
+                Text(
+                    if (ui.refreshing) "Waking car…" else "Updated ${minutesAgo(st?.updatedAtMillis ?: ui.lastRefresh, ui.now)}" + if (s.autoRefresh) " · auto when open" else "",
+                    style = Type.tiny, color = c.muted,
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.rotate(angle)) { CircleIconButton(LfIcons.Refresh, "Refresh car data now") { spins++; vm.refreshNow() } }
@@ -644,10 +732,15 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
                     append(st?.batteryPct?.let { "${it.toInt()}" } ?: "—")
                     withStyle(SpanStyle(color = c.muted, fontSize = 26.sp)) { append(" %") }
                 }, style = Type.big, color = c.text)
+                AuxBatteryIndicator(st)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text("≈ ${fmtDistance(st?.rangeKm, s)}", style = Type.display.copy(fontSize = 24.sp), color = c.text)
                 Text(if (ui.status?.rangeEstimated == true) "range (est.)" else "range", style = Type.small, color = c.muted)
+                realRange(ui)?.let {
+                    Text("≈ ${fmtDistance(it.km, s)}", style = Type.display.copy(fontSize = 20.sp), color = c.text, modifier = Modifier.padding(top = 6.dp))
+                    Text("Your driving", style = Type.small, color = c.muted)
+                }
             }
         }
         ProgressBar(((st?.batteryPct ?: 0.0) / 100.0).toFloat(), c.meter)
@@ -665,12 +758,14 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
     // Quick actions
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val locked = st?.locked ?: true
+        val unsupported by vm.unsupportedCommands.collectAsState()
         if (vm.remoteReady) {
-            if (no.lionflow.app.ui.Caps.lockState(st)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = !locked, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
+            if (no.lionflow.app.ui.Caps.lockState(st) && vm.supports("/Doors", unsupported)) QuickAction(Modifier.weight(1f), if (locked) LfIcons.Lock else LfIcons.Unlock, if (locked) "Unlock" else "Lock", highlighted = !locked, busy = ui.commandInProgress == "Lock" || ui.commandInProgress == "Unlock") {
                 confirm(if (locked) "Unlock your car" else "Lock your car") { vm.lockCar(!locked) }
             }
-            QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
-            QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
+            // Buttons for commands the car or its subscription doesn't take are left out.
+            if (vm.supports("/Lights", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Bulb, "Flash", busy = ui.commandInProgress == "Flash lights") { confirm("Flash the lights") { vm.lights() } }
+            if (vm.supports("/Horn", unsupported)) QuickAction(Modifier.weight(1f), LfIcons.Horn, "Horn", busy = ui.commandInProgress == "Horn") { confirm("Sound the horn") { vm.horn() } }
         }
         if (no.lionflow.app.ui.Caps.position(st)) QuickAction(Modifier.weight(1f), LfIcons.Pin, "Find car") { vm.setTab(Tab.Map) }
     }
@@ -829,7 +924,7 @@ fun ServiceSummary(vm: AppViewModel, ui: UiState, s: AppSettings) {
 fun TripsSummary(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val c = LocalLf.current
     LfCard(onClick = { vm.setTab(Tab.Trips); vm.loadTrips() }) {
-        Text("Trips", style = Type.label, color = c.text)
+        Text("History", style = Type.label, color = c.text)
         val week = ui.trips.filter { (it.startMillis ?: 0) > System.currentTimeMillis() - 7 * 86_400_000L }
         Text(if (ui.trips.isEmpty()) "Open to load your drives" else "${fmtDistance(week.sumOf { it.distanceKm }, s)} this week", style = Type.stat, color = c.text)
         Spacer(Modifier.width(1.dp))
@@ -849,7 +944,9 @@ private fun nextSchedule(st: no.lionflow.app.model.VehicleStatus?): String? {
         val di = days.indexOf(d); if (di < 0) continue
         var offset = (di - today + 7) % 7 * 1440 + p.hour * 60 + p.minute - nowMin
         if (offset < 0) offset += 7 * 1440
-        val label = (if (offset < 1440 && di == today) "today" else d) + " " + no.lionflow.app.ui.l10n.TimeFmt.hm(p.hour, p.minute)
+        val dayName = if (offset < 1440 && di == today) no.lionflow.app.ui.l10n.L10n.tr("Today")
+            else java.text.DateFormatSymbols(no.lionflow.app.ui.l10n.L10n.locale).shortWeekdays[if (di == 6) java.util.Calendar.SUNDAY else di + 2]
+        val label = dayName + " " + no.lionflow.app.ui.l10n.TimeFmt.hm(p.hour, p.minute)
         if (best == null || offset < best.first) best = offset to label
     }
     return best?.second
@@ -916,17 +1013,5 @@ private fun parkedLabel(vm: no.lionflow.app.ui.AppViewModel, st: no.lionflow.app
 }
 
 
-/**
- * The car photo, turned the right way: a phone camera often saves a picture on its side with a note (EXIF) saying
- * how to turn it, and BitmapFactory doesn't read that note.
- */
-internal fun carPhoto(path: String): androidx.compose.ui.graphics.ImageBitmap? = try {
-    val b = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 2 })
-    val turn = when (android.media.ExifInterface(path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
-        android.media.ExifInterface.ORIENTATION_ROTATE_90, android.media.ExifInterface.ORIENTATION_TRANSPOSE -> 90f
-        android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-        android.media.ExifInterface.ORIENTATION_ROTATE_270, android.media.ExifInterface.ORIENTATION_TRANSVERSE -> 270f
-        else -> 0f
-    }
-    (if (b != null && turn != 0f) android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(turn) }, true) else b)?.asImageBitmap()
-} catch (_: Exception) { null }
+/** The car photo, turned the right way (see [no.lionflow.app.data.CarPhoto.load]). */
+internal fun carPhoto(path: String): androidx.compose.ui.graphics.ImageBitmap? = no.lionflow.app.data.CarPhoto.load(path)?.asImageBitmap()

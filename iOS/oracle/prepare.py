@@ -28,7 +28,8 @@ write('HttpWords.kt', 'package no.lionflow.app.api\nobject HttpWords {\n' + desc
 
 # The settings' data class only.
 settings = read('data/Settings.kt')
-write('AppSettings.kt', 'package no.lionflow.app.data\n' + between(settings, 'data class AppSettings(', '/** Plain (non-secret) preferences', 'Settings.kt'))
+# Up to the phone's own country, which asks the SIM card.
+write('AppSettings.kt', 'package no.lionflow.app.data\n' + between(settings, 'data class AppSettings(', '/**\n * The country the phone is in', 'Settings.kt'))
 
 # The tabs, and what a car can do.
 vm = read('ui/AppViewModel.kt')
@@ -82,7 +83,7 @@ write('Vehicle.kt', 'package no.lionflow.app.api\nimport no.lionflow.app.model.V
 # Charging places and sessions (the data, and the two functions that need no phone), from ChargeLog.kt.
 log = read('model/ChargeLog.kt')
 models = between(log, '/** A place where you charge', '/**\n * Charging log.', 'ChargeLog.kt')
-match = swap(between(log, '    fun match(s: ChargeSession, cfg: PlacesConfig = _places.value): PlaceMatch {', '    fun savePlaces(', 'ChargeLog.kt'),
+match = swap(between(log, '    fun match(s: ChargeSession, cfg: PlacesConfig = _places.value): PlaceMatch {', '    /** Sets where a session was and its price by hand', 'ChargeLog.kt'),
              'cfg: PlacesConfig = _places.value', 'cfg: PlacesConfig')
 distance = between(log, '    fun distanceM(', None, 'ChargeLog.kt')
 write('ChargeModels.kt', 'package no.lionflow.app.model\nimport org.json.JSONObject\nimport kotlin.math.asin\nimport kotlin.math.cos\nimport kotlin.math.sin\nimport kotlin.math.sqrt\n'

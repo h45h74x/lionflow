@@ -83,8 +83,14 @@ class Otp(private val macid: String, var deviceId: String) {
             }
             return true
         }
-        throw OtpException("OTP setup refused: ${xml["err"]}")
+        throw refusal("OTP setup refused", xml["err"])
     }
+
+    /** The OTP server's refusal, in plain words where it is one people can fix themselves. */
+    private fun refusal(prefix: String, err: String?): OtpException =
+        if (err?.contains("MAXNBTOOLS") == true) OtpException(TOO_MANY_PHONES)
+        else if (err?.contains("BLOCKED", ignoreCase = true) == true) OtpException(BLOCKED)
+        else OtpException("$prefix: $err")
 
     /** Returns OK, OTP_TWICE or throws. */
     suspend fun activationFinalize(): Int {
@@ -104,7 +110,7 @@ class Otp(private val macid: String, var deviceId: String) {
         }
         p.putAll(r)
         val xml = request(p, setup = false)
-        if (xml["err"] != "OK") throw OtpException("OTP error: ${xml["err"]}")
+        if (xml["err"] != "OK") throw refusal("OTP error", xml["err"])
         synchro(xml, kma(codepin))
 
         if (mode == OTP_MODE) {
@@ -191,6 +197,10 @@ class Otp(private val macid: String, var deviceId: String) {
     }.toString()
 
     companion object {
+        /** "NOK_blocked": the code server has locked remote control for the account (seen after many tries). */
+        const val BLOCKED = "Peugeot's code server has blocked remote control for this account for now, usually after too many tries or wrong codes. Open the MyPeugeot app and use a remote action there (it may ask you to reset your security code), then set it up in LionFlow again with a new SMS code."
+        /** "NOK: MAXNBTOOLS": the account has as many phones set up for remote control as it may have. */
+        const val TOO_MANY_PHONES = "Too many phones are set up for remote control on this account. In the MyPeugeot app, remove the phones you no longer use (if that isn't possible, reset the security code there), then try again."
         const val OK = 0
         const val OTP_TWICE = 10
         const val ACTIVATE_MODE = "activate"

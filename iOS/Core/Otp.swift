@@ -260,7 +260,20 @@ final class Otp {
             }
             return true
         }
-        throw OtpError("OTP setup refused: \(xml["err"] ?? "null")")
+        throw Otp.refusal("OTP setup refused", xml["err"])
+    }
+
+    /// "NOK: MAXNBTOOLS": the account has as many phones set up for remote control as it may have.
+    static let tooManyPhones = "Too many phones are set up for remote control on this account. In the MyPeugeot app, remove the phones you no longer use (if that isn't possible, reset the security code there), then try again."
+
+    /// "NOK_blocked": the code server has locked remote control for the account (seen after many tries).
+    static let blocked = "Peugeot's code server has blocked remote control for this account for now, usually after too many tries or wrong codes. Open the MyPeugeot app and use a remote action there (it may ask you to reset your security code), then set it up in LionFlow again with a new SMS code."
+
+    /** The OTP server's refusal, in plain words where it is one people can fix themselves. */
+    static func refusal(_ prefix: String, _ err: String?) -> OtpError {
+        if let e = err, e.contains("MAXNBTOOLS") { return OtpError(tooManyPhones) }
+        if let e = err, e.range(of: "BLOCKED", options: .caseInsensitive) != nil { return OtpError(blocked) }
+        return OtpError("\(prefix): \(err ?? "null")")
     }
 
     /** Returns `ok`, `otpTwice`, or throws. */
@@ -286,7 +299,7 @@ final class Otp {
         }
         p.append(contentsOf: r)
         let xml = try await request(p, setup: false)
-        if xml["err"] != "OK" { throw OtpError("OTP error: \(xml["err"] ?? "null")") }
+        if xml["err"] != "OK" { throw Otp.refusal("OTP error", xml["err"]) }
         try synchro(xml, kma(codepin))
 
         if mode == Otp.otpMode {

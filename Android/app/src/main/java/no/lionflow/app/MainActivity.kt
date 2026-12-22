@@ -6,6 +6,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -55,9 +61,17 @@ class MainActivity : FragmentActivity(), Platform {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
 
+        val fromPlay = no.lionflow.app.plan.SavedRoutes.fromPlay(this)
         setContent {
             // While the app runs in Android Auto, the phone shows only a note (Android Auto's rules for driving).
-            if (no.lionflow.app.ui.rememberInCar()) no.lionflow.app.ui.InCarScreen() else LionFlowRoot(vm, this)
+            // Not for a copy from GitHub: Android Auto doesn't show that one, so the note would be wrong. It can be
+            // turned off in Settings, or set aside once with the button on the note (until Android Auto disconnects).
+            val inCar = no.lionflow.app.ui.rememberInCar()
+            val s by vm.settings.state.collectAsState()
+            var phoneAnyway by remember { mutableStateOf(false) }
+            LaunchedEffect(inCar) { if (!inCar) phoneAnyway = false }
+            if (inCar && fromPlay && s.carHidesPhone && !phoneAnyway) no.lionflow.app.ui.InCarScreen { phoneAnyway = true }
+            else LionFlowRoot(vm, this)
         }
     }
 

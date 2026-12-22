@@ -9,6 +9,12 @@ struct ServiceEntry: Equatable {
     var dateMillis: Int64
 }
 
+/** The brand and country a sign-in found no car for. */
+struct NoCar: Equatable {
+    var brand: String
+    var country: String
+}
+
 /** Everything the screens show. One value: a screen never sees half of a change. */
 struct UiState: Equatable {
     var phase = Phase.loading
@@ -19,6 +25,10 @@ struct UiState: Equatable {
     var status: VehicleStatus? = nil
     /** The carmaker has no live status for this car (common on older petrol/diesel cars); trips etc. still work. */
     var statusMissing = false
+    /** The carmaker says "no car" for a car it knew before (a problem on its side): the last data stays on screen. */
+    var carUnreachable = false
+    /** Sign-in found no car for this brand and country: the sign-in page offers another country. */
+    var noCar: NoCar? = nil
     var refreshing = false
     var reloadingVehicles = false
     var lastRefresh: Int64 = 0
@@ -72,14 +82,15 @@ final class AppServices {
     var statusChanged: (VehicleStatus?) -> Void = { _ in }
     var weather: (Double, Double) async throws -> Weather = { lat, lon in try await WeatherApi.forecast(lat, lon) }
     var chargersNear: (Double, Double) async throws -> [Charger] = { lat, lon in try await OsmChargers.near(lat, lon) }
+    var chargersInBox: (Double, Double, Double, Double) async throws -> [Charger] = { s, w, n, e in try await OsmChargers.inBox(s, w, n, e) }
     var address: (Double, Double) async -> String? = { lat, lon in try? await Geocoder.reverse(lat, lon) }
 
     /// `knownInstall`: the app's settings file was already there when it started. Then this is never treated as a
     /// new install, even if the settings can't be read (iOS can start the app in the background before that works),
     /// so the sign-in is never wiped by mistake.
     init(defaults: UserDefaults, secrets: SecretBackend, log: KeyValueStore, demo: KeyValueStore, demoLog: KeyValueStore, cacheDir: URL, filesDir: URL,
-         knownInstall: Bool = false) {
-        settings = SettingsStore(defaults)
+         knownInstall: Bool = false, firstCountry: String = "NO") {
+        settings = SettingsStore(defaults, firstCountry: firstCountry)
         // What is in the Keychain outlives the app being deleted: a fresh install starts clean.
         if !knownInstall && settings.firstRun() { SecureStore(secrets).wipeAll() }
         L10n.setPreference(settings.value.language)
@@ -103,7 +114,7 @@ final class AppServices {
             api.signOut()
         }
         let log = remote
-        GarageDoor.shared.start(defaults, secrets) { log.addLog($0) }
+        for door in GarageDoor.all { door.start(defaults, secrets) { log.addLog($0) } }
     }
 }
 
@@ -177,6 +188,7 @@ final class AppModel: ObservableObject {
         store.onChange = { @Sendable [weak self] _ in Task { @MainActor in self?.syncPrefs() } }
         tags.onChange = { @Sendable [weak self] in Task { @MainActor in self?.dataVersion += 1 } }
         ChargeLog.onChange = { @Sendable [weak self] in Task { @MainActor in self?.dataVersion += 1 } }
+        services.remote.onUnsupported = { @Sendable [weak self] in Task { @MainActor in self?.dataVersion += 1 } }
         let address = services.address
         ChargeLog.addressLookup = { @Sendable lat, lon in await address(lat, lon) }
         decideStartPhase()
@@ -283,6 +295,17 @@ final class AppModel: ObservableObject {
         return sb + "\n"
     }
 
+    /** The car's own fuel figures for the newest trips, word for word: for finding out which units a car sends them in. */
+    static func fuelFigures(_ trips: [JSONObject], max: Int = 4) -> String {
+        func fuelOf(_ t: JSONObject) -> JSONObject? { t.optJSONArray("energyConsumptions")?.objects().first { $0.optString("type") == "Fuel" } }
+        func any(_ o: JSONObject, _ k: String) -> String { o.opt(k)?.javaString ?? "null" }
+        let newest = trips.filter { fuelOf($0) != nil }.sorted { ($0.str("startedAt") ?? "") > ($1.str("startedAt") ?? "") }.prefix(max)
+        return newest.compactMap { t -> String? in
+            guard let f = fuelOf(t) else { return nil }
+            return "\(String((t.str("startedAt") ?? "?").prefix(16))) \(any(t, "distance")) km consumption=\(any(f, "consumption")) avg=\(any(f, "avgConsumption"))"
+        }.joined(separator: " | ")
+    }
+
     // MARK: Trip tags
 
     func tagTrip(_ t: Trip, _ tagId: String?) {
@@ -339,8 +362,11 @@ final class AppModel: ObservableObject {
         ChargeLog.setVin(v.vin)
         ChargePower.setVin(v.vin)
         services.statusChanged(nil)
+        unreachableRetry?.cancel()
+        unreachableRetries = 0
         ui.vehicle = v
         ui.status = nil
+        ui.carUnreachable = false
         ui.alerts = []
         ui.photoPath = photo(v.vin)
         refresh()
@@ -546,7 +572,10 @@ final class AppModel: ObservableObject {
                         all = try await self.api.vehicles(checkSelectedBranding: true)
                     } catch let e as ApiException {
                         if !e.noData { throw e }
-                        self.toast("\(Brands.current.display) says no car is available on this account for the country you chose")
+                        // A car that was found before: the carmaker has lost track of it for a while, the country is not the problem.
+                        self.toast(self.ui.vehicle != nil || !self.api.cachedVehicles().isEmpty
+                            ? "Peugeot can't find your car right now. That is on Peugeot's side and usually passes by itself. Your cars stay as they were."
+                            : "\(Brands.current.display) says no car is available on this account for the country you chose")
                         return
                     }
                     if profile != self.api.profile { return }
@@ -587,6 +616,7 @@ final class AppModel: ObservableObject {
             return
         }
         ui.signingIn = true
+        ui.noCar = nil
         Task {
             do {
                 let before = self.api.customerId
@@ -594,7 +624,6 @@ final class AppModel: ObservableObject {
                 do { _ = try await self.api.loadUserInfo() } catch let e as AuthExpiredException { throw e } catch {}
                 // Remote control kept from before the sign-in ended belongs to that account only.
                 if let b = before, let now = self.api.customerId, now != b { self.remote.forget() }
-                let keepRemote = self.remote.isSetUp
                 // Some accounts answer "No vehicle found" (404 / 40400) when the car isn't available to third-party apps: not a failed sign-in.
                 var none = false
                 var all: [Vehicle] = []
@@ -604,37 +633,65 @@ final class AppModel: ObservableObject {
                     if !e.noData { throw e }
                     none = true
                 }
-                let v = self.api.pick(all)
-                let cur = self.settings.activeAccount
-                let accs = self.settings.accounts()
-                let s = self.settings.value
-                let mine = SettingsStore.Account(id: cur, brand: s.brand, country: s.country)
-                self.settings.saveAccounts(accs.contains { $0.id == cur } ? accs.map { $0.id == cur ? mine : $0 } : accs + [mine])
-                if let v = v {
-                    ChargeLog.setVin(v.vin)
-                    ChargePower.setVin(v.vin)
+                // Signing in again to an account that had cars: the carmaker sometimes loses track of them for a while. Keep them.
+                if none {
+                    let kept = self.api.cachedVehicles()
+                    if !kept.isEmpty {
+                        all = kept
+                        none = false
+                        self.remote.addLog("sign-in: Peugeot found no car right now, keeping the cars from before")
+                    }
                 }
-                var next = self.ui
-                next.vehicle = v
-                next.vehicles = all
-                next.signingIn = false
-                next.phase = keepRemote ? .ready : .setupRemote
-                next.photoPath = v.flatMap { self.photo($0.vin) }
-                self.ui = next
-                if keepRemote {
-                    self.remote.addLog("signed in again · remote control kept")
-                    self.onUnlocked()
+                if none {
+                    // No car for this brand and country: stay on the sign-in page, where another country can be tried.
+                    let s = self.settings.value
+                    self.remote.addLog("sign-in: no car for \(s.brand) in \(s.country)")
+                    var next = self.ui
+                    next.signingIn = false
+                    next.noCar = NoCar(brand: s.brand, country: s.country)
+                    self.ui = next
+                    return
                 }
-                if v == nil {
-                    self.toast(none
-                        ? "Signed in, but \(Brands.current.display) says no car is available on this account for the country you chose. If the car shows in \(Brands.current.app), check that the country matches the one in that app. Some newer cars can't be reached by other apps yet."
-                        : "No car found on this account — add it in the MyPeugeot app first")
-                }
+                self.finishSignIn(all)
             } catch {
                 self.ui.signingIn = false
                 self.toast("Sign-in failed — \(Http.describe(error))")
             }
         }
+    }
+
+    /** Signed in, with the account's cars (none when it has none): save the account and open the app. */
+    private func finishSignIn(_ all: [Vehicle], withoutCar: Bool = false) {
+        let keepRemote = remote.isSetUp
+        let v = api.pick(all)
+        let cur = settings.activeAccount
+        let accs = settings.accounts()
+        let s = settings.value
+        let mine = SettingsStore.Account(id: cur, brand: s.brand, country: s.country)
+        settings.saveAccounts(accs.contains { $0.id == cur } ? accs.map { $0.id == cur ? mine : $0 } : accs + [mine])
+        if let v = v {
+            ChargeLog.setVin(v.vin)
+            ChargePower.setVin(v.vin)
+        }
+        var next = ui
+        next.vehicle = v
+        next.vehicles = all
+        next.signingIn = false
+        next.noCar = nil
+        next.phase = keepRemote ? .ready : .setupRemote
+        next.photoPath = v.flatMap { self.photo($0.vin) }
+        ui = next
+        if keepRemote {
+            remote.addLog("signed in again · remote control kept")
+            onUnlocked()
+        }
+        if v == nil && !withoutCar { toast("No car found on this account — add it in the MyPeugeot app first") }
+    }
+
+    /** After "no car for this country": go on into the app anyway (the map and the trip planner work without a car). */
+    func continueWithoutCar() {
+        if ui.noCar == nil || !api.isSignedIn { ui.noCar = nil; return }
+        finishSignIn([], withoutCar: true)
     }
 
     func requestSms() {
@@ -696,6 +753,7 @@ final class AppModel: ObservableObject {
         Demo.choose(services.demo, kind)
         Demo.reset()
         settings.demoPrevName = settings.value.carName
+        settings.demoPrevBrand = settings.value.brand
         update {
             $0.carName = "Demo car"
             if let b = brand { $0.brand = b }
@@ -727,7 +785,14 @@ final class AppModel: ObservableObject {
         Demo.setOn(services.demo, false)
         ChargeLog.exitDemo()
         let prev = settings.demoPrevName
-        update { $0.carName = prev.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "My " + Brands.current.display : prev }
+        // The demo may have shown another brand: go back to the account's own, or its server is asked as the wrong brand.
+        let saved = settings.demoPrevBrand
+        let brand = saved.isEmpty ? settings.value.brand : saved
+        settings.demoPrevBrand = ""
+        update {
+            $0.brand = brand
+            $0.carName = prev.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "My " + Brand.of(brand).display : prev
+        }
         resyncFromStore()
     }
 
@@ -757,6 +822,7 @@ final class AppModel: ObservableObject {
     func signOut() {
         if isDemo { exitDemo(); return }
         remote.forget()
+        for v in api.cachedVehicles() { try? FileManager.default.removeItem(at: lastStatusFile(v.vin)) }
         api.signOut()
         settings.clearPersonal()
         services.statusChanged(nil)
@@ -826,12 +892,37 @@ final class AppModel: ObservableObject {
             var stale = true
             if let at = st?.updatedAtMillis { stale = nowMillis() - at > 5 * 60_000 }
             if self.settings.value.wakeOnOpen && stale && st?.moving != true {
-                _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in self.refreshIn(4_000) })
+                let profile = self.api.profile
+                let vin = self.ui.vehicle?.vin
+                _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in
+                    self.refreshAfterWake(profile: profile, vin: vin)
+                })
             }
         }
     }
 
     /** Reads the car again after a pause. Safe to call from any thread. */
+    /// The car got the wake-up. It then sends fresh data to the carmaker's server, which can take from a few seconds to
+    /// about a minute: read again after 4, 14, 34 and 74 seconds, until the data is new.
+    nonisolated private func refreshAfterWake(profile: String, vin: String?, manual: Bool = false) {
+        let sent = nowMillis()
+        Task { @MainActor in
+            for (i, d) in [UInt64(4_000), 10_000, 20_000, 40_000].enumerated() {
+                try? await Task.sleep(nanoseconds: d * 1_000_000)
+                guard !Task.isCancelled, profile == self.api.profile, vin == self.ui.vehicle?.vin else { return }
+                if i > 0 && (self.ui.status?.updatedAtMillis ?? 0) >= sent - 15_000 { return }
+                self.refresh()
+            }
+            if manual {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                if !Task.isCancelled && profile == self.api.profile && vin == self.ui.vehicle?.vin &&
+                    !self.ui.refreshing && (self.ui.status?.updatedAtMillis ?? 0) < sent - 15_000 {
+                    self.toast("No newer report from the car yet. Showing the latest available data.")
+                }
+            }
+        }
+    }
+
     nonisolated private func refreshIn(_ millis: UInt64) {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: millis * 1_000_000)
@@ -865,8 +956,22 @@ final class AppModel: ObservableObject {
                 guard let self = self, !Task.isCancelled else { return }
                 self.ui.now = nowMillis()
                 self.maybeAutoRefresh(force: false)
+                self.followCharging()
             }
         }
+    }
+
+    /// While the car charges and the app is open, the battery level keeps up: many cars send no new report while
+    /// they charge until they are asked. With "Wake car when app opens" on, the car is woken for a fresh report when
+    /// the last one is over 5 minutes old, at most every 10 minutes (the car is plugged in, so this costs its 12 V
+    /// battery nothing worth counting).
+    private func followCharging() {
+        guard let st = ui.status, let at = st.updatedAtMillis else { return }
+        if isDemo || !remote.isSetUp || !settings.value.wakeOnOpen || !st.isCharging || st.moving { return }
+        if nowMillis() - at < 5 * 60_000 { return }
+        let profile = api.profile
+        let vin = ui.vehicle?.vin
+        Task { _ = await self.remote.preWake(minIntervalMs: 10 * 60_000, onAwake: { @Sendable in self.refreshAfterWake(profile: profile, vin: vin) }) }
     }
 
     /** At most once per 5 minutes, and only while the app is open. */
@@ -902,11 +1007,28 @@ final class AppModel: ObservableObject {
 
     /// The refresh button: reads the carmaker's server now, and (with remote control set up) asks the car itself
     /// for a fresh report, then reads again when it has answered. This is the manual way to wake the car; "Wake
-    /// car when app opens" in Settings does the same by itself.
+    /// car when app opens" in Settings does the same by itself. Pulling down to refresh and the widget only read the
+    /// server. Not while the 12 V battery is low.
     func refreshNow() {
         refresh()
         if isDemo || !remote.isSetUp || ui.status?.moving == true { return }
-        Task { _ = await self.remote.preWake(minIntervalMs: 60_000, force: true, onAwake: { @Sendable in self.refreshIn(4_000) }) }
+        if remote.low12V() != nil {
+            toast("The 12 V battery is low, so LionFlow didn't wake the car. Showing the latest available car data.")
+            return
+        }
+        let profile = api.profile
+        let vin = ui.vehicle?.vin
+        Task {
+            _ = await self.remote.preWake(minIntervalMs: 60_000, force: true, spare12V: true, onUnsupported: { @Sendable in
+                Task { @MainActor in
+                    if profile == self.api.profile && vin == self.ui.vehicle?.vin {
+                        self.toast("This car does not support the wake-up command. Showing the latest available car data.")
+                    }
+                }
+            }, onAwake: { @Sendable in
+                self.refreshAfterWake(profile: profile, vin: vin, manual: true)
+            })
+        }
     }
 
     /** Warnings from the car: optional, so a failure here never disturbs the refresh. At most every 10 minutes. */
@@ -965,6 +1087,7 @@ final class AppModel: ObservableObject {
         st.lat = lat
         st.lon = lon
         if !h.isNaN, h >= 0, h <= 360 { st.heading = h }
+        if let q = Signal.quality(pos.optJSONObject("properties")) { st.signalQuality = q }
         ui.status = st
     }
 
@@ -998,6 +1121,9 @@ final class AppModel: ObservableObject {
                 raw = try await api.status(v)
             } catch let e as ApiException {
                 if !e.noData { throw e }
+                // The carmaker sometimes loses track of a car for a while and answers "no car". For a car that has had
+                // live status, keep showing the last data and try again by itself.
+                if keepLastStatus(v, profile) { return }
                 missing = true
                 remote.addLog("status: the server has no live status for this car (\(e.code))")
                 // No live status for this car: carry on with just what we know (trips, service) so the app is still usable.
@@ -1016,11 +1142,15 @@ final class AppModel: ObservableObject {
             let now = nowMillis()
             settings.lastRefresh = now
             serverRetries = 0
+            unreachableRetries = 0
+            unreachableRetry?.cancel()
+            if !missing { saveLastStatus(selected.vin, raw, maint) }
             services.statusChanged(st)
             var next = ui
             next.vehicle = selected
             next.status = st
             next.statusMissing = missing
+            next.carUnreachable = false
             next.refreshing = false
             next.lastRefresh = now
             next.now = now
@@ -1029,6 +1159,7 @@ final class AppModel: ObservableObject {
             if ui.trips.isEmpty && !ui.tripsLoading { loadTrips() }
             if !missing { loadAlerts(selected) }
             chargeRightAwayIfWaiting(st)
+            chargeWindowIfNeeded(st)
         } catch is CancellationError {
         } catch let e as AuthExpiredException {
             if profile != api.profile { return }
@@ -1054,7 +1185,78 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private var unreachableRetries = 0
+    /** The last thing LionFlow's charging times tried ("stop" or "start"), when, and how often in a row. */
+    private var windowTry: (what: String, at: Int64, tries: Int)?
+    private var unreachableRetry: Task<Void, Never>? = nil
+
+    private func lastStatusFile(_ vin: String) -> URL {
+        services.filesDir.appendingPathComponent("last_status_" + vin.filter { $0.isLetter || $0.isNumber } + ".json")
+    }
+
+    /** The last live status the car had, kept on the phone for when the carmaker can't find the car for a while. */
+    private func saveLastStatus(_ vin: String, _ raw: JSONObject, _ maint: JSONObject?) {
+        let text = JSONObject().put("status", raw).put("maint", maint).toString()
+        let url = lastStatusFile(vin)
+        Task.detached(priority: .utility) { try? text.write(to: url, atomically: true, encoding: .utf8) }
+    }
+
+    private func lastStatus(_ v: Vehicle) -> VehicleStatus? {
+        guard let text = try? String(contentsOf: lastStatusFile(v.vin), encoding: .utf8),
+              let j = try? JSONObject(text), let raw = j.optJSONObject("status") else { return nil }
+        return api.parseStatus(v, raw, j.optJSONObject("maint"))
+    }
+
+    /// The carmaker said "no car" for `v`. When the car has had live status (on screen now, or kept on the phone), that
+    /// is a problem on the carmaker's side, not a car without live data: keep the last data with a note, and try again
+    /// by itself (after 2, 4, 8, 16 and 30 minutes). False when there is nothing to keep.
+    private func keepLastStatus(_ v: Vehicle, _ profile: String) -> Bool {
+        let shown = (ui.vehicle?.vin == v.vin && !ui.statusMissing) ? ui.status : nil
+        guard let keep = shown ?? lastStatus(v).map({ withTripFuel($0, ui.trips) }) else { return false }
+        remote.addLog("status: Peugeot can't find the car right now, showing the last data")
+        var next = ui
+        if next.vehicle == nil { next.vehicle = v }
+        next.status = keep
+        next.statusMissing = false
+        next.carUnreachable = true
+        next.refreshing = false
+        next.now = nowMillis()
+        ui = next
+        if ui.trips.isEmpty && !ui.tripsLoading { loadTrips() }
+        unreachableRetry?.cancel()
+        if unreachableRetries < 6 {
+            let wait = UInt64(min(2 << unreachableRetries, 30)) * 60_000
+            unreachableRetries += 1
+            unreachableRetry = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: wait * 1_000_000)
+                guard let self = self, !Task.isCancelled, self.api.profile == profile else { return }
+                self.refresh()
+            }
+        }
+        return true
+    }
+
     // MARK: Remote commands
+
+    /** When the car last answered "pre-heating is already running" to a start. */
+    private var precondAlreadyOnAt: Int64 = 0
+
+    /**
+     * The car refuses "start pre-heating" when it is already pre-heating (e.g. started by a schedule), even while its
+     * report still says off. That answer is newer than the report, so pre-heating is shown as on for a while.
+     */
+    private func precondAlreadyOn(_ label: String, _ reason: String) -> Bool {
+        guard label == "Pre-heating", reason.hasPrefix("Pre-heating is already running") else { return false }
+        precondAlreadyOnAt = nowMillis()
+        holdPrecond = (true, precondAlreadyOnAt + 15 * 60_000)
+        remote.addLog("Pre-heating: the car says it is already running, shown as on")
+        if var st = ui.status {
+            st.preconditioningOn = true
+            ui.status = st
+        }
+        toast(tr("Pre-heating is already running"))
+        return true
+    }
 
     private func applyHolds(_ st: VehicleStatus) -> VehicleStatus {
         let now = nowMillis()
@@ -1117,7 +1319,9 @@ final class AppModel: ObservableObject {
                 // Arrives later only when we stopped waiting at "delivered".
                 onFinal: { @Sendable r in
                     Task { @MainActor in
-                        if case .failed(let reason) = r {
+                        if case .failed(let reason) = r, self.precondAlreadyOn(label, reason) {
+                            // Shown as on; nothing else to do.
+                        } else if case .failed(let reason) = r {
                             self.holdPrecond = nil
                             self.holdLock = nil
                             self.remote.addLog("\(label) failed: \(reason)")
@@ -1141,12 +1345,14 @@ final class AppModel: ObservableObject {
                 self.toast(r == .delivered ? "\(label) — the car got it" : "\(label) — done")
                 self.refreshSoon()
             case .failed(let reason):
-                self.holdPrecond = nil
-                self.holdLock = nil
                 self.ui.commandInProgress = nil
                 self.ui.commandProgress = nil
+                if self.precondAlreadyOn(label, reason) { break }
+                self.holdPrecond = nil
+                self.holdLock = nil
                 self.remote.addLog("\(label) failed: \(reason)")
-                self.toast("\(label): \(reason)")
+                // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
+                self.toast("\(label) didn't go through: \(reason)")
             }
         }
     }
@@ -1161,14 +1367,13 @@ final class AppModel: ObservableObject {
     }
 
     func horn() { runCommand("Horn") { p in await self.remote.horn(p) } }
+    /// Whether the car takes this command (as far as is known): buttons for those it doesn't are left out.
+    func supports(_ service: String) -> Bool { remote.supports(service) }
     func lights() { runCommand("Flash lights") { p in await self.remote.lights(p) } }
 
     func preconditioning(_ on: Bool) {
-        // Plug-in hybrids only pre-heat on the battery, and the car ignores the request below 50 % (as in the official app).
-        if on && !isDemo, let st = ui.status, st.energyType == "Hybrid", (st.batteryPct ?? 100.0) < 50, !st.plugged {
-            toast(tr("Plug-in hybrids can only pre-heat with at least 50 % battery. Charge the car first."))
-            return
-        }
+        // No battery limit here: some plug-in hybrids refuse pre-heating below about 50 %, others don't (it works in the
+        // official app at 39 % on some cars). The car decides, and its answer is shown.
         runCommand(on ? "Pre-heating" : "Stop pre-heating", optimistic: { st in
             self.holdPrecond = (on, nowMillis() + 300_000)
             var s = st
@@ -1187,6 +1392,15 @@ final class AppModel: ObservableObject {
                     if !stopped {
                         self.holdPrecond = nil
                         self.toast(tr("The car still reports pre-heating. Try again, or stop it in the car."))
+                    }
+                    self.refresh()
+                }
+            }
+            if on, !failed {
+                Task { @MainActor in
+                    if await self.remote.confirmPreconditioningStarted(sentAt: sentAt) == false, self.precondAlreadyOnAt < sentAt {
+                        self.holdPrecond = nil
+                        self.toast(tr("The car took the command but did not start pre-heating. Some cars won't while unlocked or with a door open."))
                     }
                     self.refresh()
                 }
@@ -1274,16 +1488,84 @@ final class AppModel: ObservableObject {
             s.chargingStatus = startNow ? "InProgress" : "Stopped"
             return s
         }) { p in
-            let st = self.ui.status
-            return await self.remote.charging(startNow, st?.nextDelayedHour ?? 1, st?.nextDelayedMinute ?? 0, p)
+            let (h, m) = self.startTimeForCar()
+            return await self.remote.charging(startNow, h, m, p)
         }
+    }
+
+    /// The scheduled start the car gets with a charge command: the next of LionFlow's charging times when they are
+    /// on (after a stop the car then starts by itself when the next one opens), else the car's own time.
+    private func startTimeForCar() -> (Int, Int) {
+        let ws = ChargeTimes.windows(prefs)
+        if !ws.isEmpty {
+            let next = ChargeTimes.nextStart(ChargeTimes.minutesNow(), ws)
+            return (next / 60, next % 60)
+        }
+        return (ui.status?.nextDelayedHour ?? 1, ui.status?.nextDelayedMinute ?? 0)
+    }
+
+    /// Turns "only charge between" on or off, or changes its times, and tells the car when to start.
+    func setChargeWindow(_ on: Bool, _ from: Int, _ to: Int) {
+        guard let st = ui.status, Caps.battery(st) else { return }
+        let was = prefs.chargeWindowOn
+        update { $0.chargeWindowOn = on; $0.chargeWindowFrom = from; $0.chargeWindowTo = to }
+        // Times changed while the option is off: nothing to tell the car (sending would set its scheduled start).
+        if !on && !was { return }
+        sendChargeWindows()
+    }
+
+    /// Adds, changes or removes the second charging time (used together with the first one).
+    func setChargeWindow2(_ on: Bool, _ from: Int, _ to: Int) {
+        guard let st = ui.status, Caps.battery(st) else { return }
+        update { $0.chargeWindow2On = on; $0.chargeWindow2From = from; $0.chargeWindow2To = to }
+        if prefs.chargeWindowOn { sendChargeWindows() }
+    }
+
+    /// Sets the car's scheduled start to the next charging time (or back to charging when plugged in, when turned off).
+    private func sendChargeWindows() {
+        windowTry = nil
+        if isDemo || !remote.isSetUp { return }
+        let on = prefs.chargeWindowOn
+        let (h, m) = on ? startTimeForCar() : (prefs.chargeWindowFrom / 60, prefs.chargeWindowFrom % 60)
+        runCommand(on ? "Set charging times" : "Turn off charging times", optimistic: { s in
+            var s = s
+            if on { s.nextDelayedHour = h; s.nextDelayedMinute = m }
+            return s
+        }) { p in await self.remote.charging(!on, h, m, p) }
+    }
+
+    /// LionFlow's charging times, each time the car is read (app open, or a read in the background): stops charging
+    /// outside them (the car then waits for the next one), and starts it when the car is plugged in during one but
+    /// waits. At most 3 tries 5 minutes apart for the same thing. The notification at the end of each charging time
+    /// (ChargeWindowAlert) covers the times the iPhone doesn't let LionFlow read the car.
+    private func chargeWindowIfNeeded(_ st: VehicleStatus) {
+        let ws = ChargeTimes.windows(prefs)
+        guard !ws.isEmpty, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st), st.energyType != "Fuel" else { return }
+        let inside = ChargeTimes.inside(ChargeTimes.minutesNow(), ws)
+        let pct = st.batteryPct ?? 0
+        let overLimit = prefs.chargeLimitOn && pct >= Double(prefs.chargeLimitPct - 1)
+        let what: String
+        if st.isCharging && !inside { what = "stop" }
+        else if inside && st.plugged && !st.isCharging && st.chargingStatus != "Finished" && !overLimit && pct < 99 { what = "start" }
+        else { windowTry = nil; return }
+        let now = nowMillis()
+        let tries = windowTry?.what == what ? windowTry!.tries : 0
+        if tries >= 3 || (windowTry?.what == what && now - windowTry!.at < 5 * 60_000) { return }
+        windowTry = (what, now, tries + 1)
+        let (h, m) = startTimeForCar()
+        remote.addLog("charging times: \(what) (try \(tries + 1)), the car starts at \(TimeFmt.hm(h, m))")
+        runCommand(what == "stop" ? "Stop charging" : "Charge now", optimistic: { s in
+            var s = s
+            s.chargingStatus = what == "stop" ? "Stopped" : "InProgress"
+            return s
+        }) { p in await self.remote.charging(what == "start", h, m, p) }
     }
 
     /// "Always charge right away": when the car is plugged in and waits for its own scheduled start (the car can
     /// turn it back on by itself), charging is started. Once each time it is plugged in; see ChargePower.rightAwayDue.
     /// On the iPhone this happens while the app is open.
     private func chargeRightAwayIfWaiting(_ st: VehicleStatus) {
-        guard prefs.chargeRightAway, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st),
+        guard prefs.chargeRightAway, !prefs.chargeWindowOn, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st),
               st.energyType != "Fuel", ChargePower.rightAwayDue(st, limitPct: nil) else { return }
         ChargePower.rightAwayTried()
         toast("Charging started: the car was waiting for its scheduled start.")
@@ -1359,6 +1641,39 @@ final class AppModel: ObservableObject {
         try? j.toString().write(to: chargerCache, atomically: true, encoding: .utf8)
     }
 
+    private var chargerRetries = 0
+    private var viewTask: Task<Void, Never>?
+    /** The last part of the map whose chargers were loaded (south, west, north, east). */
+    private var lastBox: [Double]?
+
+    /// Chargers in the part of the map on show, added to those already known, so moving the map to another town
+    /// shows its chargers too, not only those near the car. Called when the map stops moving. Same as the Android app.
+    func loadChargersInView(_ south: Double, _ west: Double, _ north: Double, _ east: Double) {
+        if settings.value.chargerSource != "osm" { return }
+        if let b = lastBox, south >= b[0], west >= b[1], north <= b[2], east <= b[3] { return }
+        viewTask?.cancel()
+        let inBox = services.chargersInBox
+        viewTask = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)   // the map may still be moving
+            if Task.isCancelled { return }
+            let dLat = (north - south) * 0.2
+            let dLon = (east - west) * 0.2
+            let box = [south - dLat, west - dLon, north + dLat, east + dLon]
+            do {
+                let list = try await inBox(box[0], box[1], box[2], box[3])
+                if Task.isCancelled { return }
+                self.lastBox = box
+                var seen = Set<String>()
+                self.ui.chargers = Array((list + self.ui.chargers).filter { seen.insert($0.id).inserted }.prefix(2000))
+                self.ui.chargerError = nil
+            } catch {
+                if Task.isCancelled || error is CancellationError { return }
+                self.remote.addLog("chargers in view failed: \(Http.describe(error))")
+                self.ui.chargerError = error is BusyException ? "Charger servers are busy — try again in a minute" : "Couldn't load chargers"
+            }
+        }
+    }
+
     func loadChargers(_ lat: Double? = nil, _ lon: Double? = nil) {
         let src = settings.value.chargerSource
         if src == "nobil" {
@@ -1379,6 +1694,8 @@ final class AppModel: ObservableObject {
             do {
                 let list = try await near(la, lo)
                 if !list.isEmpty { self.saveChargers(src, la, lo, list) }
+                self.chargerRetries = 0
+                self.lastBox = nil   // the list below replaces the chargers of the map: the view must be loaded again
                 self.ui.chargers = list
                 self.ui.chargerError = list.isEmpty ? "No chargers found nearby" : nil
             } catch {
@@ -1387,6 +1704,15 @@ final class AppModel: ObservableObject {
                 if error is BusyException { short = "Charger servers are busy" } else if error is URLError { short = "No connection" } else { short = "Couldn't load chargers" }
                 self.remote.addLog("chargers failed: \(Http.describe(error))")
                 self.ui.chargerError = haveOld ? "\(short) — showing saved chargers" : "\(short) — try again in a minute"
+                // The free servers are often busy for a minute or two: try again by itself, twice.
+                if !haveOld && self.chargerRetries < 2 {
+                    self.chargerRetries += 1
+                    let wait: UInt64 = self.chargerRetries == 1 ? 30 : 90
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+                        if self.ui.chargers.isEmpty { self.loadChargers(la, lo) }
+                    }
+                }
             }
         }
     }
@@ -1438,8 +1764,12 @@ final class AppModel: ObservableObject {
                 let raw = self.prefs.keepTrips ? TripHistory.merge(self.services.filesDir, v.vin, res.trips) : res.trips
                 if raw.count > res.trips.count { self.remote.addLog("trips: \(raw.count - res.trips.count) more from the history saved on this phone") }
                 let parsed = self.api.parseTrips(vehicle, raw)
+                let fuel = AppModel.fuelFigures(raw)
+                if !fuel.isEmpty { self.remote.addLog("trips: fuel figures from the car, newest first: " + fuel) }
                 let battery = self.ui.status.flatMap { $0.energyType == "Fuel" ? nil : ChargePower.usableKwh($0) }
-                let all = TripEnergy.fill(parsed, batteryKwh: battery, logged: CarTrips.list())
+                let scale = ChargePower.tripEnergyScale(self.ui.status)
+                if scale != 1.0 { self.remote.addLog("trips: the car's energy figures scaled by \(String(format: "%.2f", scale)) to the battery size in Settings") }
+                let all = TripEnergy.fill(parsed, batteryKwh: battery, logged: CarTrips.list(), carScale: scale)
                 let fromCar = parsed.filter { ($0.kwh ?? 0) > 0 }.count
                 let worked = all.filter { $0.energyEstimated }.count
                 if !parsed.isEmpty { self.remote.addLog("trips: energy from the car \(fromCar), worked out \(worked), missing \(all.count - fromCar - worked)") }
@@ -1506,8 +1836,13 @@ final class AppModel: ObservableObject {
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
     func importTripsCsv(_ text: String) {
-        let rows = (try? TripImport.parse(text)) ?? []
+        // The official app's export also lists "trips" where the car was started but not driven: left out.
+        let rows = ((try? TripImport.parse(text)) ?? []).filter { r in
+            let id = r.json.optString("id")
+            return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
+        }
         if rows.isEmpty {
+            if TripImport.holdsNoTrips(text) { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
         }
@@ -1532,11 +1867,41 @@ final class AppModel: ObservableObject {
             }
         }
         toast("Imported \(count) trips")
-        ui.trips = AppModel.newestFirst(AppModel.distinct(ui.trips + loadImportedTrips()))
+        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(AppModel.distinct(ui.trips + loadImportedTrips())))
+    }
+
+    /// Deletes a trip from the history. Trips from Peugeot's server stay hidden, also when the server sends them again.
+    func deleteTrip(_ t: Trip) {
+        var e = TripEdits(settings.tripEditsJson)
+        if !e.deleted.contains(t.id) { e.deleted.append(t.id) }
+        e.edits[t.id] = nil
+        settings.tripEditsJson = e.toJson()
+        // An imported trip is removed from the imports too.
+        if let arr = try? JSONArray(settings.importedTripsJson) {
+            let kept = JSONArray()
+            for o in arr.objects() where o.optString("id") != t.id { kept.put(o) }
+            if kept.length() != arr.length() { settings.importedTripsJson = kept.toString() }
+        }
+        remote.addLog("trips: deleted a trip by hand")
+        ui.trips = ui.trips.filter { $0.id != t.id }
+    }
+
+    /// Corrects a trip's times, distance or energy by hand; kept over what the server sends.
+    func editTrip(_ t: Trip, _ edit: TripEdits.Edit) {
+        var e = TripEdits(settings.tripEditsJson)
+        let before = e.edits[t.id]
+        e.edits[t.id] = TripEdits.Edit(start: edit.start ?? before?.start, end: edit.end ?? before?.end,
+                                       km: edit.km ?? before?.km, kwh: edit.kwh ?? before?.kwh)
+        settings.tripEditsJson = e.toJson()
+        ui.trips = AppModel.newestFirst(ui.trips.map { $0.id == t.id ? TripEdits.apply($0, edit) : $0 })
     }
 
     /** Adds the trips LionFlow logged from the car's own reports, where the carmaker's list or an import has none at that time. */
     private func withCarTrips(_ list: [Trip]) -> [Trip] {
+        TripEdits(settings.tripEditsJson).apply(withCarTripsOnly(list))
+    }
+
+    private func withCarTripsOnly(_ list: [Trip]) -> [Trip] {
         let own = CarTrips.list()
         if own.isEmpty { return list }
         let slack: Int64 = 20 * 60_000
@@ -1555,6 +1920,68 @@ final class AppModel: ObservableObject {
     private func loadImportedTrips() -> [Trip] {
         guard let a = try? JSONArray(settings.importedTripsJson) else { return [] }
         return a.objects().map { CarTrips.importedTrip($0) }
+    }
+
+    // MARK: Backup
+
+    /** Everything kept on this phone in one file, without the sign-in (see Backup). */
+    func exportBackup() throws -> URL {
+        if isDemo { throw AppError("Couldn't make the backup") }
+        if let v = ui.vehicle { settings.setNameFor(v.vin, settings.value.carName) }
+        let dir = services.cacheDir.appendingPathComponent("exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(Backup.fileName)
+        try Backup.export(settings.defaults, filesDir: services.filesDir, cars: signedInCars()).write(to: file, atomically: true, encoding: .utf8)
+        return file
+    }
+
+    /** The cars of every account signed in on this phone. */
+    private func signedInCars() -> [String] {
+        var seen = Set<String>()
+        return settings.accounts().filter { api.isSignedInTo($0.id) }.flatMap { api.cachedVehiclesOf($0.id) }.map { $0.vin }
+            .filter { seen.insert($0).inserted }
+    }
+
+    /** True when the backup was made with other cars than the ones signed in here (false when there is nothing to compare). */
+    func backupFromOtherAccount(_ c: Backup.Contents) -> Bool {
+        let here = Set(signedInCars())
+        return !here.isEmpty && !c.cars.isEmpty && here.isDisjoint(with: c.cars)
+    }
+
+    /// Puts a checked backup back (see Backup.read), then reads everything again as at a start, so nothing in memory
+    /// writes the old values back. The sign-in on this phone stays as it is.
+    func restoreBackup(_ c: Backup.Contents) {
+        if isDemo { return }
+        stopTicker()
+        let signedIn = settings.accounts().contains { api.isSignedInTo($0.id) }
+        Backup.write(c, settings.defaults, filesDir: services.filesDir, keepAccounts: signedIn)
+        settings.reload()
+        let s = settings.value
+        L10n.setPreference(s.language)
+        TimeFmt.setPreference(s.timeFormat)
+        prefs = s
+        if !signedIn && settings.activeAccount != api.profile { api.switchProfile(settings.activeAccount) }
+        tags.reload(settings.tripTagsJson)
+        ChargeLog.reload()
+        GarageDoor.all.forEach { $0.reload() }
+        services.statusChanged(nil)
+        let wasReady = ui.phase == .ready
+        var fresh = UiState()
+        fresh.tab = ui.tab
+        fresh.photoPath = curPhoto()
+        fresh.serviceHistory = loadHistory()
+        ui = fresh
+        if wasReady && api.isSignedIn {
+            // Already unlocked: no need to ask for the security code again.
+            ui.vehicle = api.cachedVehicle()
+            ui.vehicles = api.cachedVehicles()
+            ui.phase = .ready
+            onUnlocked()
+        } else {
+            decideStartPhase()
+        }
+        dataVersion += 1
+        toast("Backup restored")
     }
 
     // MARK: Service history and photo
@@ -1578,8 +2005,16 @@ final class AppModel: ObservableObject {
         ui.serviceHistory = loadHistory()
     }
 
-    func addServiceEntry(_ title: String, _ note: String) {
-        saveHistory(loadHistory() + [ServiceEntry(title: title, note: note, dateMillis: nowMillis())])
+    func addServiceEntry(_ title: String, _ note: String, dateMillis: Int64? = nil) {
+        saveHistory(loadHistory() + [ServiceEntry(title: title, note: note, dateMillis: dateMillis ?? nowMillis())])
+    }
+
+    /** Changes an entry the user logged: what was done, the note and the date. */
+    func updateServiceEntry(_ old: ServiceEntry, _ new: ServiceEntry) {
+        var list = loadHistory()
+        guard let i = list.firstIndex(of: old) else { return }
+        list[i] = new
+        saveHistory(list)
     }
 
     func deleteServiceEntry(_ e: ServiceEntry) {

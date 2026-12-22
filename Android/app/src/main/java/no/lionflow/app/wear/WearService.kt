@@ -78,6 +78,8 @@ class WearService : WearableListenerService() {
                 .put("hide", org.json.JSONArray(hidden.toList()))
                 .put("extras", extras)
                 .put("name", s.carName)
+                // The accent colour chosen on the phone, for the watch to use too.
+                .put("accent", no.lionflow.app.model.AccentColor.of(s.accent).color)
                 .put("cars", no.lionflow.app.model.Garage.entries(app).size)
                 .put("battery", st.batteryPct?.let { "${it.toInt()} %" } ?: "—")
                 .put("range", "≈ " + fmtDistance(st.rangeKm, s) + if (st.rangeEstimated) " " + tr("(est.)").trim() else "")

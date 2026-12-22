@@ -7,8 +7,8 @@ import org.junit.Test
 
 /** The buttons at the top right of the start screen in Android Auto. */
 class CarButtonsTest {
-    private fun fits(garage: Boolean, norway: Boolean): (HomeLayout.Item) -> Boolean = { item ->
-        when (item.needs) { "garage" -> garage; "norway" -> norway; else -> true }
+    private fun fits(garage: Boolean, norway: Boolean, routes: Boolean = false): (HomeLayout.Item) -> Boolean = { item ->
+        when (item.needs) { "garage" -> garage; "norway" -> norway; "routes" -> routes; else -> true }
     }
 
     @Test fun asBeforeWithoutAGarageDoor() {
@@ -29,5 +29,10 @@ class CarButtonsTest {
     @Test fun movingKeepsTheRest() {
         val order = HomeLayout.move(HomeLayout.CAR_BUTTONS, "", "youtube", up = true) { true }
         assertEquals(listOf("theme", "refresh", "youtube", "garage"), HomeLayout.ids(order).take(4))
+    }
+
+    @Test fun recordButtonOnlyWithRouteRecording() {
+        assertEquals(listOf("theme", "refresh", "youtube", "record"), HomeLayout.carButtons(AppSettings(), applies = fits(false, false, routes = true)))
+        assertEquals(listOf("theme", "youtube", "nrk", "record"), HomeLayout.carButtons(AppSettings(), applies = fits(false, true, routes = true)))
     }
 }

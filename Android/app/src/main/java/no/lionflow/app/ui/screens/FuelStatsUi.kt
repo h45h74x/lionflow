@@ -1,5 +1,6 @@
 package no.lionflow.app.ui.screens
 
+import no.lionflow.app.model.FuelEconomy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -116,10 +117,10 @@ private fun FuelPriceDialog(vm: AppViewModel, s: AppSettings, currency: String, 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("What a litre costs you. It is used for the fuel cost of trips, months and fill-ups. The currency is chosen in Settings, under Units.", style = Type.small, color = c.muted)
                 OutlinedTextField(price, { price = it.replace(',', '.').filter { ch -> ch.isDigit() || ch == '.' }.take(7) }, singleLine = true,
-                    label = { androidx.compose.material3.Text("$currency/l") }, colors = colors, keyboardOptions = numbers)
+                    label = { Text("Price per litre ($currency/l)") }, colors = colors, keyboardOptions = numbers)
                 Text("Tank size in litres. Leave it empty and LionFlow works it out from the fuel gauge.", style = Type.small, color = c.muted)
                 OutlinedTextField(tank, { tank = it.filter { ch -> ch.isDigit() }.take(3) }, singleLine = true,
-                    label = { androidx.compose.material3.Text("l") }, colors = colors, keyboardOptions = numbers)
+                    label = { Text("Tank size (l)") }, colors = colors, keyboardOptions = numbers)
             }
         },
         confirmButton = {
@@ -189,7 +190,7 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
                 LfCard(radius = 20.dp, padding = PaddingValues(0.dp)) {
                     Column {
                         line("Odometer", fmtDistance(st?.odometerKm, s), null, true)
-                        if (lifeAvg != null) line("Average since new", "≈ ${one(lifeAvg)} l/100 km", null, false)
+                        if (lifeAvg != null) line("Average since new", "≈ " + FuelEconomy.format(lifeAvg, s.fuelEconomyUnit), null, false)
                         if (lifeL != null) line("Fuel since new", "≈ ${Math.round(lifeL)} l", money(lifeL), false)
                     }
                 }
@@ -203,7 +204,7 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
                     months.forEachIndexed { i, m ->
                         val bits = listOfNotNull(
                             fmtDistance(m.km, s), L10n.tr(if (m.trips == 1) "1 trip" else "${m.trips} trips"), hours(m.seconds).takeIf { m.seconds > 0 },
-                            m.lPer100?.let { "${one(it)} l/100 km" },
+                            m.lPer100?.let { FuelEconomy.format(it, s.fuelEconomyUnit) },
                         ).joinToString(" · ")
                         val value = listOfNotNull(if (m.liters > 0) "${one(m.liters)} l" else null, money(m.liters.takeIf { it > 0 })).joinToString("  ").ifEmpty { "—" }
                         if (i > 0) Divider()
@@ -255,8 +256,8 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
                     line("Longest trip", fmtDistance(rec.longest.distanceKm, s), whenOf(rec.longest), true)
                     rec.longestTime?.let { line("Longest time at the wheel", hours(it.durationSec ?: 0.0), whenOf(it), false) }
                     rec.bestDayMillis?.let { line("Most in one day", fmtDistance(rec.bestDayKm, s), dayFmt.format(Date(it)), false) }
-                    rec.mostEconomical?.let { line("Most economical trip", "${one(it.avgLPer100 ?: 0.0)} l/100 km", listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s)).joinToString(" · "), false) }
-                    rec.thirstiest?.let { line("Thirstiest trip", "${one(it.avgLPer100 ?: 0.0)} l/100 km", listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s)).joinToString(" · "), false) }
+                    rec.mostEconomical?.let { line("Most economical trip", FuelEconomy.format(it.avgLPer100 ?: 0.0, s.fuelEconomyUnit), listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s)).joinToString(" · "), false) }
+                    rec.thirstiest?.let { line("Thirstiest trip", FuelEconomy.format(it.avgLPer100 ?: 0.0, s.fuelEconomyUnit), listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s)).joinToString(" · "), false) }
                 }
             }
             Text("Trips of 10 km or more count for the most economical and the thirstiest. The carmaker keeps about a year of trips.", style = Type.tiny, color = c.muted)

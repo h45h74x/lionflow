@@ -16,7 +16,50 @@ object TripImport {
 
     fun parse(text: String): List<Row> {
         val t = text.trimStart('﻿', ' ', '\n', '\r', '\t')
-        return if (t.startsWith("[") || t.startsWith("{")) parseMyp(t) else parseCsv(t)
+        return merged(if (t.startsWith("[") || t.startsWith("{")) parseMyp(t) else parseCsv(t))
+    }
+
+    /** True for an export of the official app that is valid but lists no trips at all: it exported an empty list. */
+    fun holdsNoTrips(text: String): Boolean {
+        val t = text.trim('\uFEFF', ' ', '\n', '\r', '\t')
+        val root = try {
+            when {
+                t.startsWith("[") -> JSONArray(t)
+                t.startsWith("{") -> JSONArray().put(JSONObject(t))
+                else -> return false
+            }
+        } catch (_: Exception) { return false }
+        for (i in 0 until root.length()) {
+            val trips = root.optJSONObject(i)?.optJSONArray("trips") ?: return false
+            if (trips.length() != 0) return false
+        }
+        return true
+    }
+
+    /**
+     * The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
+     * from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one
+     * trip: the first one listed, with the energy from the other.
+     */
+    private fun merged(rows: List<Row>): List<Row> {
+        val out = ArrayList<Row>()
+        for (r in rows) {
+            val j = r.json
+            val start = j.optLong("start"); val km = j.optDouble("km"); val kwh = j.optDouble("kwh")
+            val twin = out.indexOfFirst { o ->
+                val a = o.json
+                Math.abs(a.optLong("start") - start) <= 4 * 60_000 &&
+                    Math.abs(a.optDouble("km") - km) <= maxOf(1.0, 0.15 * maxOf(a.optDouble("km"), km)) &&
+                    ((a.optDouble("kwh") > 0) != (kwh > 0))
+            }
+            if (twin < 0) { out += r; continue }
+            val a = out[twin].json
+            if (a.optDouble("kwh") <= 0) {
+                val k = a.optDouble("km")
+                a.put("kwh", kwh).put("avg", if (k > 0) kwh / k * 100 else 0.0)
+            }
+        }
+        return out
     }
 
     // ---- .myp (JSON): [{ "vin": …, "trips": [ { "id", "startDateTime" (s), "endDateTime", "startMileage", "endMileage", … } ] }]
@@ -30,13 +73,21 @@ object TripImport {
             for (k in 0 until trips.length()) {
                 val o = trips.optJSONObject(k) ?: continue
                 val start = secOrMs(o, "startDateTime", "startDate", "start") ?: continue
+                // Newer exports: "start" and "end" are objects with the date, the mileage and the address.
+                val mileage = (o.optJSONObject("end")?.optDouble("mileage", Double.NaN) ?: Double.NaN) -
+                    (o.optJSONObject("start")?.optDouble("mileage", Double.NaN) ?: Double.NaN)
                 val km = o.optDouble("distance", Double.NaN).takeIf { !it.isNaN() }
                     ?: (o.optDouble("endMileage", Double.NaN) - o.optDouble("startMileage", Double.NaN)).takeIf { !it.isNaN() && it >= 0 }
+                    ?: mileage.takeIf { !it.isNaN() && it >= 0 }
                     ?: continue
                 val end = secOrMs(o, "endDateTime", "endDate", "end")
                     ?: o.optDouble("duration", Double.NaN).takeIf { !it.isNaN() }?.let { start + (it * 1000).toLong() }
+                    ?: o.optDouble("travelTime", Double.NaN).takeIf { !it.isNaN() }?.let { start + (it * 1000).toLong() }
                     ?: start
-                val kwh = listOf("electricConsumption", "consumptionElectric", "energyConsumption").firstNotNullOfOrNull { key -> o.optDouble(key, Double.NaN).takeIf { !it.isNaN() } } ?: 0.0
+                // "otherEnergyConsumption": the electric energy in Wh (when the other energy is electricity).
+                val otherWh = o.optDouble("otherEnergyConsumption", Double.NaN).takeIf { !it.isNaN() && it >= 0 && o.optInt("otherEnergyType", 1) == 1 }
+                val kwh = listOf("electricConsumption", "consumptionElectric", "energyConsumption").firstNotNullOfOrNull { key -> o.optDouble(key, Double.NaN).takeIf { !it.isNaN() } }
+                    ?: otherWh?.let { it / 1000 } ?: 0.0
                 out += Row(store("myp-$vin-${o.opt("id") ?: start}", start, end, km, kwh), null)
             }
         }
@@ -46,7 +97,9 @@ object TripImport {
     private fun secOrMs(o: JSONObject, vararg keys: String): Long? {
         for (k in keys) {
             if (!o.has(k)) continue
-            val v = o.opt(k)
+            val raw = o.opt(k)
+            // { "date": "2026-05-07T06:41:14.000Z", "mileage": …, … }
+            val v = if (raw is JSONObject) raw.opt("date") ?: continue else raw
             val n = (v as? Number)?.toLong() ?: v?.toString()?.toLongOrNull()
             if (n != null && n > 0) return if (n < 10_000_000_000L) n * 1000 else n
             v?.toString()?.let { date(it) }?.let { return it }
@@ -65,20 +118,55 @@ object TripImport {
         if (cols.firstOrNull() == "id" && cols.getOrNull(1) == "start") return lines.drop(1).mapNotNull { own(split(it, sep)) }
 
         fun find(vararg words: String, not: List<String> = emptyList()) = cols.indexOfFirst { c -> words.any { c.contains(it) } && not.none { c.contains(it) } }
-        val iStart = find("start", "debut", "départ", "depart", "beginn", "inicio", "partenza", "begin", "dato", "date", not = listOf("km", "mileage", "kilom", "odom", "lieu", "adresse", "address", "posit", "place", "lat", "lon"))
-        val iEnd = find("end", "fin", "arrivee", "arrivée", "ende", "llegada", "arrivo", "slutt", not = listOf("km", "mileage", "kilom", "odom", "lieu", "adresse", "address", "posit", "place", "lat", "lon"))
-        val iKm = find("distance", "km", "kilom", "afstand", "strecke", "lengde")
-        val iDur = find("duree", "durée", "duration", "dauer", "duracion", "durata", "varighet", "tid", "time")
+        // The headings in the official app's languages (Polish, Italian, Portuguese, Dutch, Danish, Finnish … too).
+        var iStart = find("start", "debut", "départ", "depart", "beginn", "inicio", "partenza", "begin", "dato", "date",
+            "rozpocz", "począt", "poczat", "inizio", "início", "alka", "aloit", "vertrek",
+            not = listOf("km", "mileage", "kilom", "odom", "lieu", "adresse", "address", "posit", "place", "lat", "lon"))
+        var iEnd = find("end", "fin", "arrivee", "arrivée", "ende", "llegada", "arrivo", "slutt",
+            "zakoń", "zakon", "koniec", "fim", "eind", "slut", "loppu", "päätty", "paatty", "aankomst",
+            not = listOf("km", "mileage", "kilom", "odom", "lieu", "adresse", "address", "posit", "place", "lat", "lon"))
+        val iKm = find("distance", "km", "kilom", "afstand", "strecke", "lengde", "dystans", "odległ", "odleg", "entfernung")
+        val iDur = find("duree", "durée", "duration", "dauer", "duracion", "durata", "varighet", "tid", "time",
+            "trwan", "kesto", "varighed", "duur", "duração", "duracao")
         val iKwh = find("kwh", "energ", "electri", not = listOf("/100", "100 km", "100km", "moy", "avg", "average"))
-        val iAvg = find("/100", "100 km", "100km", "moyen", "average", "durchschn", "media", "snitt")
+        // Litres per 100 km (a petrol car) is not energy from the battery.
+        val iAvg = find("/100", "100 km", "100km", "moyen", "average", "durchschn", "media", "snitt",
+            "średn", "sredn", "médi", "gemidd", "gennems", "keskim", not = listOf("l/100"))
+        // A heading that says when, over cells that hold only a time of day ("Uhrzeit des Fahrbeginns"): the day is
+        // in another column, found below.
+        val clockOnly = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$")
+        val firstRows = lines.drop(1).take(20).map { split(it, sep) }
+        fun onlyTimes(i: Int) = i >= 0 && firstRows.count { r -> r.getOrNull(i)?.trim()?.let { clockOnly.matches(it) } == true } * 2 > firstRows.size
+        if (onlyTimes(iStart)) iStart = -1
+        if (onlyTimes(iEnd)) iEnd = -1
+        // No heading that says when: the first column whose cells read as dates is the start, the next one the end.
+        if (iStart < 0) {
+            val sample = lines.drop(1).take(20).map { split(it, sep) }
+            val dated = cols.indices.filter { i -> sample.count { r -> r.getOrNull(i)?.let { looksLikeDate(it) } == true } * 2 > sample.size }
+            iStart = dated.getOrElse(0) { -1 }
+            if (iEnd < 0 || iEnd == iStart) iEnd = dated.getOrElse(1) { -1 }
+        }
         if (iStart < 0 || iKm < 0) return emptyList()
+        // The day in one column and the times in others ("07/05/26" · "10:17" · "10:43"): the first two columns
+        // that hold only a time of day are when the trip started and ended.
+        val sample = lines.drop(1).take(20).map { split(it, sep) }
+        val clock = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$")
+        val times = cols.indices.filter { i ->
+            i != iDur && i != iStart && i != iEnd && sample.count { r -> r.getOrNull(i)?.trim()?.let { clock.matches(it) } == true } * 2 > sample.size
+        }
         val out = ArrayList<Row>()
         for (line in lines.drop(1)) {
             val c = split(line, sep)
-            val start = c.getOrNull(iStart)?.let { date(it) } ?: continue
+            val day = c.getOrNull(iStart)
+            val atStart = times.getOrNull(0)?.let { c.getOrNull(it) }?.trim()?.takeIf { clock.matches(it) }
+            val start = (if (day != null && atStart != null && !day.contains(':')) date(fullYear(day) + " " + atStart) else null)
+                ?: day?.let { date(fullYear(it)) } ?: continue
             val km = num(c.getOrNull(iKm)) ?: continue
             val dur = c.getOrNull(iDur)?.let { minutes(it) }
-            val end = c.getOrNull(iEnd)?.let { date(it) } ?: dur?.let { start + (it * 60_000).toLong() } ?: start
+            val atEnd = times.getOrNull(1)?.let { c.getOrNull(it) }?.trim()?.takeIf { clock.matches(it) }
+            val endByClock = if (iEnd < 0 && day != null && atStart != null && atEnd != null && !day.contains(':'))
+                date(fullYear(day) + " " + atEnd)?.let { if (it < start) it + 86_400_000L else it } else null
+            val end = c.getOrNull(iEnd)?.let { date(it) } ?: endByClock ?: dur?.let { start + (it * 60_000).toLong() } ?: start
             val kwh = num(c.getOrNull(iKwh)) ?: num(c.getOrNull(iAvg))?.let { it * km / 100 } ?: 0.0
             out += Row(store("csv-$start-${(km * 10).toLong()}", start, end, km, kwh), null)
         }
@@ -118,6 +206,34 @@ object TripImport {
     }
 
     private fun norm(s: String) = s.trim().trim('"').lowercase(Locale.ROOT)
+
+    /** "07/05/26" → "07/05/2026": a day written with a two-digit year. Anything else is left as it is. */
+    private fun fullYear(s: String): String {
+        val t = s.trim().trim('"')
+        val m = Regex("^(\\d{1,2})([./-])(\\d{1,2})([./-])(\\d{2})$").find(t) ?: return t
+        val (d, a, mo, b, y) = m.destructured
+        return "$d$a$mo${b}20$y"
+    }
+
+    /** A cell written as a date ("12.07.2026 08:15", "2026-07-12", "07/12/2026"), not just a number. */
+    private fun looksLikeDate(s: String) = Regex("\\d{1,4}[-./]\\d{1,2}[-./]\\d{1,4}").containsMatchIn(s) && date(fullYear(s)) != null
+
+    /**
+     * The file's bytes as text: UTF-8, or UTF-16 (with or without the mark that says so, as spreadsheet programs
+     * write it), or a one-byte Windows encoding when the bytes aren't UTF-8.
+     */
+    fun decode(b: ByteArray): String {
+        fun at(i: Int) = b[i].toInt() and 0xFF
+        if (b.size >= 2 && at(0) == 0xFF && at(1) == 0xFE) return String(b, 2, b.size - 2, Charsets.UTF_16LE)
+        if (b.size >= 2 && at(0) == 0xFE && at(1) == 0xFF) return String(b, 2, b.size - 2, Charsets.UTF_16BE)
+        val head = minOf(b.size, 200)
+        var oddZeros = 0; var evenZeros = 0
+        for (i in 0 until head) if (b[i].toInt() == 0) { if (i % 2 == 1) oddZeros++ else evenZeros++ }
+        if (oddZeros > head / 5) return String(b, Charsets.UTF_16LE)
+        if (evenZeros > head / 5) return String(b, Charsets.UTF_16BE)
+        val utf8 = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+        return try { utf8.decode(java.nio.ByteBuffer.wrap(b)).toString() } catch (_: java.nio.charset.CharacterCodingException) { String(b, Charsets.ISO_8859_1) }
+    }
 
     /** "12,5" / "12.5" / "12.5 km" → 12.5 */
     private fun num(s: String?): Double? = s?.replace(Regex("[^0-9,.\\-]"), "")?.let {

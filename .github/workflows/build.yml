@@ -11,6 +11,10 @@ on:
         description: "Also upload to Google Play (internal testing)"
         type: boolean
         default: true
+      internal_only:
+        description: "Only Google Play internal testing: no GitHub release, not to the closed test (to try a build first)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -59,6 +63,7 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           NOBIL_API_KEY: ${{ secrets.NOBIL_API_KEY }}
+          MAPTILER_KEY: ${{ secrets.MAPTILER_KEY }}
         run: |
           gradle :app:assembleRelease :wear:assembleRelease --stacktrace --no-daemon
           # The Play bundle is built separately, without the GitHub self-updater's permissions.
@@ -118,6 +123,7 @@ jobs:
         run: echo ok > ping.txt
 
       - name: Publish release
+        if: ${{ github.event.inputs.internal_only != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION_NAME }}.${{ github.run_number }}
@@ -135,6 +141,7 @@ jobs:
       # Runs only when the PLAY_SERVICE_ACCOUNT_JSON secret exists. The very first upload must be done by hand in Play Console.
       # Left out when the commit message has a line "[skip play]", or when started by hand with "play" off.
       - name: Upload to Google Play (internal testing)
+        id: play_internal
         if: ${{ env.HAS_PLAY_KEY == 'true' && github.event.inputs.play != 'false' && !contains(github.event.head_commit.message, '[skip play]') }}
         continue-on-error: true
         uses: r0adkll/upload-google-play@v1
@@ -146,10 +153,26 @@ jobs:
           track: internal
           status: completed
 
+      # After Google rejects an update, Play refuses changes sent for review by the API. Then the same bundle is
+      # uploaded again and waits in Publishing overview until "Send changes for review" is pressed in Play Console.
+      - name: Upload to Google Play (internal testing, to send for review by hand)
+        if: ${{ steps.play_internal.outcome == 'failure' }}
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: no.lionflow.app
+          releaseFiles: Android/LionFlow-${{ env.APP_VERSION_NAME }}.aab
+          releaseName: "${{ env.APP_VERSION_NAME }}"
+          track: internal
+          status: completed
+          changesNotSentForReview: true
+
       # The same bundle to the closed test (Alpha). It replaces the release there; testers who opted in stay in,
       # so the days counted towards production access go on. It waits for Google's review.
       - name: Upload to Google Play (closed testing)
-        if: ${{ env.HAS_PLAY_KEY == 'true' && github.event.inputs.play != 'false' && !contains(github.event.head_commit.message, '[skip play]') }}
+        id: play_closed
+        if: ${{ env.HAS_PLAY_KEY == 'true' && github.event.inputs.play != 'false' && github.event.inputs.internal_only != 'true' && !contains(github.event.head_commit.message, '[skip play]') }}
         continue-on-error: true
         uses: r0adkll/upload-google-play@v1
         with:
@@ -159,6 +182,62 @@ jobs:
           releaseName: "${{ env.APP_VERSION_NAME }}"
           track: alpha
           status: completed
+
+      # After Google rejects an update, Play refuses changes sent for review by the API. Then the same bundle is
+      # uploaded again and waits in Publishing overview until "Send changes for review" is pressed in Play Console.
+      - name: Upload to Google Play (closed testing, to send for review by hand)
+        if: ${{ steps.play_closed.outcome == 'failure' }}
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: no.lionflow.app
+          releaseFiles: Android/LionFlow-${{ env.APP_VERSION_NAME }}.aab
+          releaseName: "${{ env.APP_VERSION_NAME }}"
+          track: alpha
+          status: completed
+          changesNotSentForReview: true
+
+      # The weekly release (pushed to main) also goes to everyone on Google Play, with the release notes from the
+      # head commit (Play allows 500 characters). Only when the repository variable PLAY_PRODUCTION is "true"
+      # (Settings → Secrets and variables → Actions → Variables): off until Google has answered.
+      - name: Release notes for Google Play
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/whatsnew"
+          printf '%s' "$NOTES" | grep -v -i '^co-authored-by' | head -c 500 > "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
+
+      - name: Upload to Google Play (production)
+        id: play_production
+        if: ${{ env.HAS_PLAY_KEY == 'true' && vars.PLAY_PRODUCTION == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip play]') }}
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: no.lionflow.app
+          releaseFiles: Android/LionFlow-${{ env.APP_VERSION_NAME }}.aab
+          releaseName: "${{ env.APP_VERSION_NAME }}"
+          track: production
+          status: completed
+          whatsNewDirectory: ${{ runner.temp }}/whatsnew
+
+      # After Google rejects an update, Play refuses changes sent for review by the API. Then the same bundle is
+      # uploaded again and waits in Publishing overview until "Send changes for review" is pressed in Play Console.
+      - name: Upload to Google Play (production, to send for review by hand)
+        if: ${{ steps.play_production.outcome == 'failure' }}
+        continue-on-error: true
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: no.lionflow.app
+          releaseFiles: Android/LionFlow-${{ env.APP_VERSION_NAME }}.aab
+          releaseName: "${{ env.APP_VERSION_NAME }}"
+          track: production
+          status: completed
+          whatsNewDirectory: ${{ runner.temp }}/whatsnew
+          changesNotSentForReview: true
 
       - name: Remove signing key
         if: always()

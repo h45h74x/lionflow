@@ -239,7 +239,7 @@ final class AppHolder: ObservableObject {
         let services = AppServices(
             defaults: .standard, secrets: KeychainSecrets(),
             log: DefaultsStore("log"), demo: DefaultsStore("demo"), demoLog: DefaultsStore("demolog"),
-            cacheDir: cache, filesDir: support, knownInstall: knownInstall)
+            cacheDir: cache, filesDir: support, knownInstall: knownInstall, firstCountry: phoneCountry())
         // "0.1.0 (57)": the number in brackets counts the builds, and is what tells two builds of a version apart.
         let build = (bundle.infoDictionary?["CFBundleVersion"] as? String) ?? ""
         services.version = ((bundle.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0") + (build.isEmpty ? "" : " (\(build))")
@@ -282,4 +282,13 @@ final class AppHolder: ObservableObject {
         model.hideDemoBanner = args.contains("-clean")
         if let tab = value("-tab").flatMap({ AppTab(rawValue: $0) }) { model.setTab(tab) }
     }
+}
+
+/// The country the phone is set to (Settings > General > Language & Region): the country picked at the first sign-in,
+/// so most people don't have to change it.
+private func phoneCountry() -> String {
+    let cc: String?
+    if #available(iOS 16, *) { cc = Locale.current.region?.identifier } else { cc = Locale.current.regionCode }
+    guard let c = cc?.uppercased(), c.count == 2, c.allSatisfy({ $0.isLetter }) else { return "NO" }
+    return c
 }

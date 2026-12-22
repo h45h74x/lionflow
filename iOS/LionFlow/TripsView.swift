@@ -65,7 +65,9 @@ private struct TripsSummary {
         let kwh = mild ? 0.0 : list.compactMap { $0.kwh }.reduce(0.0, +)
         let liters = list.compactMap { $0.liters }.reduce(0.0, +)
         let fuelKm = list.filter { $0.liters != nil }.reduce(0.0) { $0 + $1.distanceKm }
-        let avg: Double? = (km > 0 && kwh > 0) ? kwh / km * 100 : nil
+        // Over the trips that have their energy: trips without it would make the average look too low.
+        let kmE = list.filter { ($0.kwh ?? 0) > 0 }.reduce(0.0) { $0 + $1.distanceKm }
+        let avg: Double? = (kmE > 0 && kwh > 0) ? kwh / kmE * 100 : nil
         let avgL: Double? = (fuelKm > 0 && liters > 0) ? liters / fuelKm * 100 : nil
         self.list = list
         self.km = km
@@ -147,7 +149,7 @@ struct TripsView: View {
         return LfCard {
             HStack(alignment: .top, spacing: 4) {
                 Stat(value: numberPart(fmtDistance(sum.km, s)), label: s.distanceUnit == "mi" ? "mi driven" : "km driven")
-                if sum.showFuel { Stat(value: sum.avgL.map { one($0) } ?? "—", label: "l/100 km") }
+                if sum.showFuel { Stat(value: sum.avgL.map { FuelEconomy.number($0, s.fuelEconomyUnit) } ?? "—", label: FuelEconomy.unit(s.fuelEconomyUnit)) }
                 if showElectric { Stat(value: sum.avg.map { one($0) } ?? "—", label: "kWh/100 km") }
                 Stat(value: "\(sum.list.count)", label: "trips")
             }
@@ -199,7 +201,7 @@ private struct TripRow: View {
         var used: Double? = nil
         if let k = trip.kwh, k > 0 { used = k } else if let a = trip.avgKwhPer100 { used = a * trip.distanceKm / 100 }
         if let used = used, let battery = battery, battery > 0 { out.append("−" + Fmt.fixed(used / battery * 100, 0) + " % · " + approx + one(used) + " kWh") }
-        if let l = trip.avgLPer100 { out.append(one(l) + " l/100") }
+        if let l = trip.avgLPer100 { out.append(FuelEconomy.format(l, s.fuelEconomyUnit)) }
         if s.fuelPrice > 0, let l = trip.liters { out.append("≈ " + fuelMoney(l * s.fuelPrice, currency)) }
         return out
     }
@@ -258,6 +260,8 @@ private struct TripDetail: View {
     let trip: Trip
     let mildHybrid: Bool
     let onDismiss: () -> Void
+    @State private var editing = false
+    @State private var confirmDelete = false
 
     private func closeButton() -> some View {
         Button(action: onDismiss) {
@@ -282,12 +286,18 @@ private struct TripDetail: View {
         var speedText = "—"
         if let v = speed { speedText = s.distanceUnit == "mi" ? "\((v * 0.621371).roundToLong) mph" : "\(v.roundToLong) km/h" }
         var use = ("Consumption", "—")
-        if !mildHybrid, let a = trip.avgKwhPer100 { use = ("Consumption", (trip.energyEstimated ? "≈ " : "") + one(a) + " kWh/100") } else if let l = trip.avgLPer100 { use = ("Fuel", one(l) + " l/100") }
+        if !mildHybrid, let a = trip.avgKwhPer100 { use = ("Consumption", (trip.energyEstimated ? "≈ " : "") + one(a) + " kWh/100") } else if let l = trip.avgLPer100 { use = ("Fuel", FuelEconomy.format(l, s.fuelEconomyUnit)) }
         var energy: String? = nil
         if !mildHybrid, let k = trip.kwh, k > 0 { energy = (trip.energyEstimated ? "≈ " : "") + one(k) + " kWh" }
         let fuel = trip.liters.map { one($0) + " l" }
         var fuelCost: String? = nil
         if s.fuelPrice > 0, let l = trip.liters { fuelCost = "≈ " + fuelMoney(l * s.fuelPrice, ChargeLog.places.currency) }
+        var battery: String? = nil
+        if !mildHybrid, let a = trip.batteryStartPct, let b = trip.batteryEndPct { battery = "\(a.roundToLong) → \(b.roundToLong) %" }
+        var energyCost: String? = nil
+        if !mildHybrid, let k = trip.kwh, k > 0, let price = ChargeLog.places.home?.price, price > 0 {
+            energyCost = "≈ " + fuelMoney(k * price, ChargeLog.places.currency)
+        }
         var clock = ""
         if let st = start { clock = TimeFmt.format(st, "HH:mm") + (end.map { "–" + TimeFmt.format($0, "HH:mm") } ?? "") }
         return ScrollView {
@@ -336,6 +346,23 @@ private struct TripDetail: View {
                         Color.clear.frame(maxWidth: .infinity).frame(height: 1)
                     }
                 }
+                // The battery at the start and the end, and what the energy used costs at the home price (Charging log →
+                // places), when both are known.
+                if battery != nil || energyCost != nil {
+                    HStack(spacing: 10) {
+                        if let b = battery { InfoTile(label: "Battery", value: b) }
+                        if let e = energyCost { InfoTile(label: "Cost at home price", value: e) }
+                        if battery == nil || energyCost == nil { Color.clear.frame(maxWidth: .infinity).frame(height: 1) }
+                    }
+                }
+                // Every trip can be corrected or deleted: the server sometimes sends wrong times or two drives as one.
+                HStack {
+                    T("Edit trip").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 12).tap { editing = true }
+                    Spacer()
+                    T(confirmDelete ? "Tap again to delete" : "Delete trip").font(LfType.label).foregroundColor(c.danger).padding(.vertical, 12).tap {
+                        if confirmDelete { model.deleteTrip(trip); onDismiss() } else { confirmDelete = true }
+                    }
+                }
                 HStack {
                     Spacer()
                     PrimaryButton("Done", fill: false, action: onDismiss)
@@ -346,6 +373,86 @@ private struct TripDetail: View {
             .padding(.bottom, 24)
         }
         .background(c.bg.ignoresSafeArea())
+        .sheet(isPresented: $editing) {
+            TripEditSheet(trip: trip) { e in
+                editing = false
+                model.editTrip(trip, e)
+                onDismiss()
+            } onCancel: { editing = false }
+            .environment(\.lf, c)
+            .environmentObject(model)
+        }
+    }
+}
+
+/// Correct a trip by hand: when it started and ended, the distance and the energy used.
+private struct TripEditSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    let trip: Trip
+    let onSave: (TripEdits.Edit) -> Void
+    let onCancel: () -> Void
+    @State private var start = Date()
+    @State private var end = Date()
+    @State private var dist = ""
+    @State private var kwh = ""
+    @State private var loaded = false
+
+    private var mi: Bool { model.prefs.distanceUnit == "mi" }
+    private func num(_ t: String) -> Double? { Double(t.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) }
+    private func millis(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+
+    var body: some View {
+        let distKm = num(dist).map { mi ? $0 / 0.621371 : $0 }
+        let kwhOk = kwh.trimmingCharacters(in: .whitespaces).isEmpty || (num(kwh) ?? -1) >= 0
+        let ok = end >= start && (distKm ?? -1) >= 0 && kwhOk
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                T("Edit trip").font(.system(size: 24, weight: .semibold)).foregroundColor(c.text)
+                DatePicker(selection: $start, displayedComponents: [.date, .hourAndMinute]) { T("Start").foregroundColor(c.text) }
+                    .onChange(of: start) { v in if end < v { end = v } }
+                DatePicker(selection: $end, displayedComponents: [.date, .hourAndMinute]) { T("End").foregroundColor(c.text) }
+                if end < start { T("The end is before the start.").font(LfType.small).foregroundColor(c.danger) }
+                VStack(alignment: .leading, spacing: 4) {
+                    T(mi ? "Distance (mi)" : "Distance (km)").font(LfType.tiny).foregroundColor(c.muted)
+                    TextField("", text: $dist).keyboardType(.decimalPad).font(LfType.body).foregroundColor(c.text)
+                        .padding(12).background(RoundedRectangle(cornerRadius: 12).strokeBorder(c.line2, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    T("Energy used (kWh)").font(LfType.tiny).foregroundColor(c.muted)
+                    TextField("", text: $kwh).keyboardType(.decimalPad).font(LfType.body).foregroundColor(c.text)
+                        .padding(12).background(RoundedRectangle(cornerRadius: 12).strokeBorder(c.line2, lineWidth: 1))
+                }
+                T("Your changes are kept, also when Peugeot sends the trip again.").font(LfType.tiny).foregroundColor(c.muted)
+                HStack {
+                    T("Cancel").font(LfType.label).foregroundColor(c.muted).padding(.vertical, 12).tap(onCancel)
+                    Spacer()
+                    T("Save").font(LfType.label).foregroundColor(ok ? c.accentInk : c.muted).padding(.vertical, 12).tap {
+                        guard ok else { return }
+                        let s = millis(start), e = millis(end)
+                        let km = distKm ?? trip.distanceKm
+                        let energy = num(kwh)
+                        onSave(TripEdits.Edit(
+                            start: s != trip.startMillis ? s : nil,
+                            end: e != trip.endMillis ? e : nil,
+                            km: abs(km - trip.distanceKm) >= 0.05 ? km : nil,
+                            kwh: energy.flatMap { abs($0 - (trip.kwh ?? 0)) >= 0.005 ? $0 : nil }))
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .background(c.bg.ignoresSafeArea())
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            let now = Date()
+            start = trip.startMillis.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now
+            end = trip.endMillis.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? start
+            let d = mi ? trip.distanceKm * 0.621371 : trip.distanceKm
+            dist = String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), d)
+            if let k = trip.kwh, k > 0 { kwh = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), k) }
+        }
     }
 }
 
@@ -486,13 +593,13 @@ struct FuelPriceEditor: View {
                 T("Fuel price").font(LfType.stat).foregroundColor(c.text).padding(.bottom, 4)
                 T("What a litre costs you. It is used for the fuel cost of trips, months and fill-ups. The currency is chosen in Settings, under Units.")
                     .font(LfType.small).foregroundColor(c.muted)
-                LfField(label: "\(currency)/l", text: $price, keyboard: .decimalPad)
+                LfField(label: "Price per litre (\(currency)/l)", text: $price, keyboard: .decimalPad)
                     .onChange(of: price) { v in
                         let clean = String(v.replacingOccurrences(of: ",", with: ".").filter { $0.isNumber || $0 == "." }.prefix(7))
                         if clean != v { price = clean }
                     }
                 T("Tank size in litres. Leave it empty and LionFlow works it out from the fuel gauge.").font(LfType.small).foregroundColor(c.muted)
-                LfField(label: "l", text: $tank, keyboard: .numberPad)
+                LfField(label: "Tank size (l)", text: $tank, keyboard: .numberPad)
                     .onChange(of: tank) { v in
                         let clean = String(v.filter { $0.isNumber }.prefix(3))
                         if clean != v { tank = clean }
@@ -558,7 +665,7 @@ private struct FuelStatsSheet: View {
 
     private func sinceNew(_ st: VehicleStatus?) -> [StatLine] {
         var out = [StatLine(id: 0, label: "Odometer", value: fmtDistance(st?.odometerKm, model.prefs))]
-        if let avg = FuelStats.lifetimeLPer100(st) { out.append(StatLine(id: 1, label: "Average since new", value: "≈ \(one(avg)) l/100 km")) }
+        if let avg = FuelStats.lifetimeLPer100(st) { out.append(StatLine(id: 1, label: "Average since new", value: "≈ " + FuelEconomy.format(avg, model.prefs.fuelEconomyUnit))) }
         if let l = FuelStats.lifetimeLiters(st) { out.append(StatLine(id: 2, label: "Fuel since new", value: "≈ \(l.roundToLong) l", note: money(l))) }
         return out
     }
@@ -568,7 +675,7 @@ private struct FuelStatsSheet: View {
         return FuelStats.monthly(trips).prefix(13).enumerated().map { i, m in
             var bits = [fmtDistance(m.km, s), tr(m.trips == 1 ? "1 trip" : "\(m.trips) trips")]
             if m.seconds > 0 { bits.append(hoursText(m.seconds)) }
-            if let l = m.lPer100 { bits.append("\(one(l)) l/100 km") }
+            if let l = m.lPer100 { bits.append(FuelEconomy.format(l, s.fuelEconomyUnit)) }
             var value: [String] = []
             if m.liters > 0 {
                 value.append("\(one(m.liters)) l")
@@ -601,8 +708,8 @@ private struct FuelStatsSheet: View {
         if let t = rec.longest { out.append(StatLine(id: 0, label: "Longest trip", value: fmtDistance(t.distanceKm, s), note: day(t))) }
         if let t = rec.longestTime { out.append(StatLine(id: 1, label: "Longest time at the wheel", value: hoursText(t.durationSec ?? 0), note: day(t))) }
         if let d = rec.bestDayMillis { out.append(StatLine(id: 2, label: "Most in one day", value: fmtDistance(rec.bestDayKm, s), note: TimeFmt.format(d, "EEE d MMM yyyy"))) }
-        if let t = rec.mostEconomical { out.append(StatLine(id: 3, label: "Most economical trip", value: "\(one(t.avgLPer100 ?? 0)) l/100 km", note: dayAndKm(t))) }
-        if let t = rec.thirstiest { out.append(StatLine(id: 4, label: "Thirstiest trip", value: "\(one(t.avgLPer100 ?? 0)) l/100 km", note: dayAndKm(t))) }
+        if let t = rec.mostEconomical { out.append(StatLine(id: 3, label: "Most economical trip", value: FuelEconomy.format(t.avgLPer100 ?? 0, s.fuelEconomyUnit), note: dayAndKm(t))) }
+        if let t = rec.thirstiest { out.append(StatLine(id: 4, label: "Thirstiest trip", value: FuelEconomy.format(t.avgLPer100 ?? 0, s.fuelEconomyUnit), note: dayAndKm(t))) }
         return out
     }
 

@@ -4,7 +4,7 @@ name: iOS
 
 on:
   push:
-    branches: [ main, ios ]
+    branches: [ main, next ]
     paths: [ "iOS/**", ".github/workflows/ios.yml", ".github/scripts/ios-*", "Android/app/src/main/assets/**" ]
   workflow_dispatch:
     inputs:
@@ -84,6 +84,10 @@ jobs:
 
       - name: Tools
         run: |
+          # Newest Xcode on the machine (not a beta), so the app is built with the newest iOS SDK.
+          ls -d /Applications/Xcode*.app || true
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i -e beta -e rc | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
           swift --version
           which xcodegen || brew install xcodegen
@@ -202,7 +206,7 @@ jobs:
       # Where people download it: one page that always has the newest build. It is a pre-release with a tag of its
       # own, so the Android app's updater and the "latest version" link never see it.
       - name: Publish LionFlow.ipa
-        if: ${{ success() && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -284,7 +288,8 @@ jobs:
   testflight:
     needs: build
     if: ${{ github.event.inputs.testflight == 'true' || (github.ref == 'refs/heads/main' && github.event_name == 'push') }}
-    runs-on: macos-26
+    # Apple wants App Store builds made with the newest SDK, so this job runs on the Xcode 27 image.
+    runs-on: xcode-27
     timeout-minutes: 45
     defaults:
       run:
@@ -301,11 +306,17 @@ jobs:
       - name: Tools
         if: ${{ env.HAS_KEY == 'true' }}
         run: |
+          # Newest Xcode on the machine (not a beta), so the app is built with the newest iOS SDK.
+          ls -d /Applications/Xcode*.app || true
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -v -i -e beta -e rc | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
           which xcodegen || brew install xcodegen
           xcodegen generate
-          base="$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9]+)\.([0-9]+).*/\1.\2/')"
-          echo "IOS_VERSION=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          # TestFlight and the App Store: the version stays as written in project.yml (MARKETING_VERSION) and only the
+          # build number goes up. Apple then gives most new builds of a version a quick beta review instead of a full
+          # one. Raise MARKETING_VERSION after each version sent to the App Store.
+          echo "IOS_VERSION=$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9.]+)".*/\1/')" >> "$GITHUB_ENV"
 
       - name: The App Store Connect key
         if: ${{ env.HAS_KEY == 'true' }}

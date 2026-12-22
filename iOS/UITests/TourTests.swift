@@ -32,6 +32,12 @@ final class TourTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.5)
     }
 
+    /** Settings, on one of the pages its menu opens. */
+    private func settings(_ page: String) {
+        demo("Settings")
+        XCTAssertTrue(tap(page), "Settings has no \"\(page)\" in its menu")
+    }
+
     /** A picture of the screen, kept with the test and written to the folder the workflow asked for. */
     private func snap(_ name: String) {
         Self.count += 1
@@ -59,10 +65,12 @@ final class TourTests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", text))
     }
 
-    /** Moves the page a little: up for a negative number, down for a positive one (in parts of the screen's height). */
+    /// Moves the page a little: up for a negative number, down for a positive one (in parts of the screen's height).
+    /// The finger goes down at the very left edge, beside the cards: in the middle it can land on a row with a menu
+    /// (the currency in Settings), which then opens instead of the page moving.
     private func nudge(_ part: CGFloat) {
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55 + part))
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.55))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.55 + part))
         from.press(forDuration: 0.05, thenDragTo: to)
         Thread.sleep(forTimeInterval: 0.4)
     }
@@ -149,7 +157,7 @@ final class TourTests: XCTestCase {
     /// Settings > "Auto-refresh when open". While it is on, the sample car is read again every few seconds, so
     /// nothing on the screen can tell whether a pull did it.
     private func autoRefresh(_ on: Bool) {
-        demo("Settings")
+        settings("Driving data")
         guard let toggle = reach("Auto-refresh when open", scrolls: 20) else { return }
         if (toggle.value as? String) != (on ? "On" : "Off") {
             toggle.tap()
@@ -236,7 +244,7 @@ final class TourTests: XCTestCase {
 
     func test02TheBarAtTheBottomOpensEveryTab() {
         demo("Home")
-        bar("Charging")
+        bar("Battery")
         see("Reaches")
         bar("Climate")
         see("Pre-heating")
@@ -252,7 +260,7 @@ final class TourTests: XCTestCase {
             alive("opening \(tab) from More")
             snap("via-more-" + tab)
         }
-        see("Dark mode")
+        see("Appearance")
         bar("Home")
         see("Demo car")
     }
@@ -303,19 +311,19 @@ final class TourTests: XCTestCase {
         if tap("tap to change") { page("service-interval", swipes: 0) }
         demo("Service")
         if tap("Add") { page("service-history", swipes: 0) }
-        demo("Settings")
+        settings("Car & account")
         if tap("Edit", scrolls: 3) { page("settings-name", swipes: 0) }
-        demo("Settings")
+        settings("Home screens")
         if tap("Choose the cards") { page("settings-home-editor", swipes: 1) }
-        demo("Settings")
+        settings("Units")
         if tap("Battery size") { page("settings-battery", swipes: 0) }
-        demo("Settings")
+        settings("Security & remote control")
         if tap("Command & error log") { page("settings-log", swipes: 0) }
-        demo("Settings")
+        settings("Driving data")
         if tap("All car data") { page("settings-car-data", swipes: 1) }
-        demo("Settings")
+        settings("About LionFlow")
         if tap("Send feedback") { page("settings-feedback", swipes: 0) }
-        demo("Settings")
+        settings("Appearance")
         if tap("Language") { page("settings-language", swipes: 0) }
     }
 
@@ -442,11 +450,11 @@ final class TourTests: XCTestCase {
         demo("Home")
         if waitUntilTheReportIsOld() {
             // Opening another tab and coming back reads nothing by itself...
-            bar("Charging")
+            bar("Battery")
             bar("Home")
             see("Updated 3 min ago", seconds: 4)
             // ...pulling that tab down does.
-            bar("Charging")
+            bar("Battery")
             pullDown()
             bar("Home")
             seeAFreshReport()
@@ -491,7 +499,7 @@ final class TourTests: XCTestCase {
     func test12UpdateAndSignatureNotes() {
         demo("Home", "-sample-updates")
         see("Update available")
-        see("0.1.9999 is ready")
+        see("9.9.9999 is ready")
         see("Refresh LionFlow soon")
         snap("app-notes")
         if tap("Later", scrolls: 2) {
@@ -500,10 +508,12 @@ final class TourTests: XCTestCase {
             see("Refresh LionFlow soon")
             snap("app-notes-after-later")
         }
+        // The signature and the update are on the About page of Settings' menu.
         demo("Settings", "-sample-updates")
+        XCTAssertTrue(tap("About LionFlow"), "Settings has no \"About LionFlow\" in its menu")
         if reach("App signature", scrolls: 20) != nil {
             see("Valid until")
-            see("0.1.9999 is ready")
+            see("9.9.9999 is ready")
             snap("settings-app-section")
         }
         demo("Home")

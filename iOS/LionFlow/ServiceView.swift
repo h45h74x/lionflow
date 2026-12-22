@@ -14,6 +14,7 @@ struct ServiceView: View {
     let wide: Bool
     @State private var adding = false
     @State private var toDelete: PickedEntry?
+    @State private var editing: PickedEntry?
 
     var body: some View {
         let ui = model.ui
@@ -31,7 +32,7 @@ struct ServiceView: View {
                     Spacer(minLength: 0)
                 }
             }
-            ServiceTimeline()
+            ServiceTimeline(onEdit: { editing = PickedEntry(entry: $0) })
             SecondaryButton("Find a workshop") {
                 platform.openUrl("https://www.google.com/maps/search/" + Brands.current.workshopQuery)
             }
@@ -57,7 +58,13 @@ struct ServiceView: View {
         }
         .onAppear { if ui.trips.isEmpty && !ui.tripsLoading { model.loadTrips() } }
         .sheet(isPresented: $adding) {
-            HistoryEditor { adding = false }.environmentObject(model).environment(\.lf, c)
+            HistoryEditor(entry: nil, onClose: { adding = false }).environmentObject(model).environment(\.lf, c)
+        }
+        .sheet(item: $editing) { picked in
+            HistoryEditor(entry: picked.entry, onClose: { editing = nil }, onDelete: {
+                editing = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { toDelete = picked }
+            }).environmentObject(model).environment(\.lf, c)
         }
         .alert(item: $toDelete) { picked in
             Alert(title: Text(verbatim: tr("Delete “\(picked.entry.title)”?")),
@@ -94,7 +101,13 @@ struct ServiceView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
-                    .tap { toDelete = PickedEntry(entry: e) }
+                    .tap { editing = PickedEntry(entry: e) }
+                }
+                if !ui.serviceHistory.isEmpty {
+                    LfDivider()
+                    T("Tap an entry to change or delete it.").font(LfType.tiny).foregroundColor(c.muted)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
                 }
             }
         }
@@ -104,22 +117,47 @@ struct ServiceView: View {
 private struct HistoryEditor: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
+    let entry: ServiceEntry?
     let onClose: () -> Void
-    @State private var title = ""
-    @State private var note = ""
+    var onDelete: (() -> Void)? = nil
+    @State private var title: String
+    @State private var note: String
+    @State private var date: Date
+
+    init(entry: ServiceEntry?, onClose: @escaping () -> Void, onDelete: (() -> Void)? = nil) {
+        self.entry = entry
+        self.onClose = onClose
+        self.onDelete = onDelete
+        _title = State(initialValue: entry?.title ?? "")
+        _note = State(initialValue: entry?.note ?? "")
+        _date = State(initialValue: entry.map { Date(timeIntervalSince1970: Double($0.dateMillis) / 1000) } ?? Date())
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                T("Add to history").font(LfType.stat).foregroundColor(c.text).padding(.bottom, 4)
+                T(entry == nil ? "Add to history" : "Edit entry").font(LfType.stat).foregroundColor(c.text).padding(.bottom, 4)
                 LfField(label: "What was done", text: $title)
                 LfField(label: "Workshop, km, notes", text: $note)
+                DatePicker(selection: $date, in: ...Date(), displayedComponents: .date) {
+                    T("Date").font(LfType.label).foregroundColor(c.text)
+                }
+                .environment(\.locale, L10n.locale)
+                .padding(.vertical, 4)
+                if let onDelete = onDelete {
+                    T("Delete entry").font(LfType.label).foregroundColor(c.danger).padding(.vertical, 8).tap(onDelete)
+                }
                 HStack {
                     Spacer()
                     T("Cancel").font(LfType.label).foregroundColor(c.muted).padding(12).tap(onClose)
                     T("Save").font(LfType.label).foregroundColor(c.accentInk).padding(12).tap {
                         let what = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !what.isEmpty { model.addServiceEntry(what, note.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let millis = Int64(date.timeIntervalSince1970 * 1000)
+                        if !what.isEmpty {
+                            if let old = entry { model.updateServiceEntry(old, ServiceEntry(title: what, note: text, dateMillis: millis)) }
+                            else { model.addServiceEntry(what, text, dateMillis: millis) }
+                        }
                         onClose()
                     }
                 }
@@ -161,6 +199,7 @@ private struct ServiceTimeline: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c
     @State private var editInterval = false
+    var onEdit: (ServiceEntry) -> Void = { _ in }
 
     private func inText(_ days: Double) -> String {
         let m = JSONValue.javaInt(days / 30.4)
@@ -213,7 +252,10 @@ private struct ServiceTimeline: View {
                         T("Done " + TimeFmt.format(last.dateMillis, "d MMM yyyy")).font(LfType.small).foregroundColor(c.okText)
                         Plain(last.title).font(.system(size: 20, weight: .semibold)).foregroundColor(c.text)
                         if !last.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Plain(last.note).font(LfType.small).foregroundColor(c.muted) }
+                        T("Change").font(.system(size: 13, weight: .semibold)).foregroundColor(c.accentInk)
                     }
+                    .contentShape(Rectangle())
+                    .tap { onEdit(last) }
                 }
             }
         }

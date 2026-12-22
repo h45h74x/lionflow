@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class AppSettings(
     val theme: String = "dark",          // dark | light | system
+    val accent: String = "lime",         // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     val distanceUnit: String = "km",     // km | mi
+    val fuelEconomyUnit: String = "l100", // l100 | mpg (imperial gallons)
     val tempUnit: String = "c",          // c | f
     val autoRefresh: Boolean = true,
     /** Tag trips like ones the user tagged before (same distance and speed). */
@@ -52,6 +54,7 @@ data class AppSettings(
     val carVideo: Boolean = true,       // YouTube in Android Auto, only while parked
     val carVideoSync: Boolean = true,   // hold the picture back ~0.4 s so it lines up with the car's delayed audio
     val carPlain: Boolean = false,      // Android Auto's own tiles and lists instead of the drawn screens (cars without a touch screen)
+    val carHidesPhone: Boolean = true,  // while Android Auto is connected, the phone shows only a note instead of the app
     val chargeLimitOn: Boolean = false, // LionFlow stops charging at chargeLimitPct
     val chargeLimitPct: Int = 80,
     /** Car is set to charge to 100 % while LionFlow stops it at chargeLimitPct (lets it go past the car's own daily limit). */
@@ -62,6 +65,10 @@ data class AppSettings(
     val chargeRightAway: Boolean = false,
     val chargeWindowFrom: Int = 22 * 60,
     val chargeWindowTo: Int = 6 * 60,
+    /** A second "only charge between" window (e.g. cheap hours at midday and at night), used with the first. */
+    val chargeWindow2On: Boolean = false,
+    val chargeWindow2From: Int = 12 * 60,
+    val chargeWindow2To: Int = 14 * 60,
     val oilChangeMillis: Long = 0L,     // when the engine oil was last changed (plug-in hybrids): counts engine km since
     val serviceKm: Int = 0,             // service interval in km; 0 = default for the car type
     val serviceMonths: Int = 0,         // service interval in months; 0 = default
@@ -89,16 +96,29 @@ data class AppSettings(
     val tankLiters: Double = 0.0,       // tank size for fill-up litres; 0 = worked out from the fuel gauge
 )
 
+/**
+ * The country the phone is in (from the SIM card, the mobile network, then the language setting): the country picked
+ * at the first sign-in, so most people don't have to change it.
+ */
+internal fun phoneCountry(ctx: Context): String {
+    val tm = try { ctx.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager } catch (_: Exception) { null }
+    val sim = try { tm?.simCountryIso } catch (_: Exception) { null }
+    val net = try { tm?.networkCountryIso } catch (_: Exception) { null }
+    return listOf(sim, net, java.util.Locale.getDefault().country).firstOrNull { it != null && it.length == 2 && it.all { c -> c.isLetter() } }?.uppercase() ?: "NO"
+}
+
 /** Plain (non-secret) preferences, exposed as a StateFlow so the UI updates instantly. */
-class SettingsStore internal constructor(private val p: SharedPreferences) {
-    constructor(context: Context) : this(context.getSharedPreferences("lf_settings", Context.MODE_PRIVATE))
+class SettingsStore internal constructor(private val p: SharedPreferences, private val firstCountry: String = "NO") {
+    constructor(context: Context) : this(context.getSharedPreferences("lf_settings", Context.MODE_PRIVATE), phoneCountry(context))
     private val _state = MutableStateFlow(withBrandName(load()).also { no.lionflow.app.model.Brands.current = no.lionflow.app.model.Brand.of(it.brand) })
     val state: StateFlow<AppSettings> = _state.asStateFlow()
     val value: AppSettings get() = _state.value
 
     private fun load() = AppSettings(
         theme = p.getString("theme", "dark") ?: "dark",
+        accent = p.getString("accent", "lime") ?: "lime",
         distanceUnit = p.getString("dist", "km") ?: "km",
+        fuelEconomyUnit = p.getString("fuelEconomyUnit", "l100") ?: "l100",
         tempUnit = p.getString("temp", "c") ?: "c",
         autoRefresh = p.getBoolean("auto", true),
         autoTagTrips = p.getBoolean("autoTagTrips", false),
@@ -107,7 +127,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         remoteConfirm = p.getBoolean("remoteConfirm", true),
         remoteBioOnly = p.getBoolean("remoteBio", true),
         rememberMe = p.getBoolean("remember", true),
-        country = p.getString("country", "NO") ?: "NO",
+        country = p.getString("country", null) ?: firstCountry,
         brand = p.getString("brand", "peugeot") ?: "peugeot",
         nobilKey = p.getString("nobil", "") ?: "",
         notifyChargeDone = p.getBoolean("nDone", true),
@@ -133,6 +153,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         carVideo = p.getBoolean("carVideo", true),
         carVideoSync = p.getBoolean("carVideoSync", true),
         carPlain = p.getBoolean("carPlain", false),
+        carHidesPhone = p.getBoolean("carHidesPhone", true),
         batteryKwh = p.getFloat("batteryKwh", 0f).toDouble(),
         chargeLimitOn = p.getBoolean("chargeLimitOn", false),
         chargeLimitPct = p.getInt("chargeLimitPct", 80),
@@ -141,6 +162,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         chargeRightAway = p.getBoolean("chargeRightAway", false),
         chargeWindowFrom = p.getInt("chargeWindowFrom", 22 * 60),
         chargeWindowTo = p.getInt("chargeWindowTo", 6 * 60),
+        chargeWindow2On = p.getBoolean("chargeWindow2On", false),
+        chargeWindow2From = p.getInt("chargeWindow2From", 12 * 60),
+        chargeWindow2To = p.getInt("chargeWindow2To", 14 * 60),
         routeTracking = p.getBoolean("routeTracking", false),
         keepTrips = p.getBoolean("keepTrips", false),
         oilChangeMillis = p.getLong("oilChangeMillis", 0L),
@@ -170,11 +194,17 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
         p.edit { putString("mildHybridOverride_$vin", enabled?.toString()) }
     }
 
+    /** The car has been seen plugged in or charging (so it is not a 48 V mild hybrid). */
+    fun plugInSeen(vin: String): Boolean = p.getBoolean("plugInSeen_$vin", false)
+    fun setPlugInSeen(vin: String) { p.edit { putBoolean("plugInSeen_$vin", true) } }
+
     fun update(block: (AppSettings) -> AppSettings) {
         val s = withBrandName(block(_state.value))
         p.edit()
             .putString("theme", s.theme)
+            .putString("accent", s.accent)
             .putString("dist", s.distanceUnit)
+            .putString("fuelEconomyUnit", s.fuelEconomyUnit)
             .putString("temp", s.tempUnit)
             .putBoolean("auto", s.autoRefresh)
             .putBoolean("autoTagTrips", s.autoTagTrips)
@@ -208,6 +238,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putBoolean("carVideo", s.carVideo)
             .putBoolean("carVideoSync", s.carVideoSync)
             .putBoolean("carPlain", s.carPlain)
+            .putBoolean("carHidesPhone", s.carHidesPhone)
             .putFloat("batteryKwh", s.batteryKwh.toFloat())
             .putBoolean("chargeLimitOn", s.chargeLimitOn)
             .putInt("chargeLimitPct", s.chargeLimitPct)
@@ -216,6 +247,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
             .putBoolean("chargeRightAway", s.chargeRightAway)
             .putInt("chargeWindowFrom", s.chargeWindowFrom)
             .putInt("chargeWindowTo", s.chargeWindowTo)
+            .putBoolean("chargeWindow2On", s.chargeWindow2On)
+            .putInt("chargeWindow2From", s.chargeWindow2From)
+            .putInt("chargeWindow2To", s.chargeWindow2To)
             .putBoolean("routeTracking", s.routeTracking)
             .putBoolean("keepTrips", s.keepTrips)
             .putLong("oilChangeMillis", s.oilChangeMillis)
@@ -246,6 +280,10 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
     var demoPrevName: String
         get() = p.getString("demoPrevName", "") ?: ""
         set(v) { p.edit().putString("demoPrevName", v).apply() }
+    /** The brand the app had before the demo, which may show another brand: put back when the demo ends. */
+    var demoPrevBrand: String
+        get() = p.getString("demoPrevBrand", "") ?: ""
+        set(v) { p.edit().putString("demoPrevBrand", v).apply() }
 
     var lastRefresh: Long
         get() = p.getLong("lastRefresh", 0L)
@@ -274,6 +312,11 @@ class SettingsStore internal constructor(private val p: SharedPreferences) {
     var tripTagsJson: String
         get() = p.getString("tripTags", "") ?: ""
         set(v) { p.edit().putString("tripTags", v).apply() }
+
+    /** Trips deleted or corrected by hand (see TripEdits). */
+    var tripEditsJson: String
+        get() = p.getString("tripEdits", "") ?: ""
+        set(v) { p.edit().putString("tripEdits", v).apply() }
 
     /** Trips imported from a CSV file. */
     var importedTripsJson: String

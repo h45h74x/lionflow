@@ -106,6 +106,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.ui.phase, .signedOut)
         XCTAssertFalse(m.isDemo)
         XCTAssertEqual(m.prefs.carName, "Lynet")
+        XCTAssertEqual(m.prefs.brand, "peugeot", "the demo's brand is not kept for the account")
         XCTAssertNil(m.ui.status)
         XCTAssertTrue(m.ui.trips.isEmpty)
         XCTAssertTrue(ChargeLog.sessions.isEmpty)
@@ -332,6 +333,17 @@ final class AppModelTests: XCTestCase {
             + "Authorization: Bearer abc.def-ghi id 0123456789abcdefghijklmnopqrstuv km 12.5 at 08:15")
         XCTAssertEqual(scrubbed, "mail [e-mail] vin [VIN] at [pos], [pos] and [pos] Authorization: Bearer [token] id [id] km 12.5 at 08:15")
         XCTAssertEqual(AppModel.oneCell("a,b\r\nc\"d"), "a b  c d")
+    }
+
+    @MainActor func testFuelFiguresListTheNewestTripsWordForWord() throws {
+        let trips = [
+            try JSONObject(#"{"id":"a","startedAt":"2026-12-17T14:33:00Z","distance":27,"energyConsumptions":[{"type":"Fuel","consumption":6.4}]}"#),
+            try JSONObject(#"{"id":"b","startedAt":"2026-12-19T13:34:00Z","distance":26.5,"energyConsumptions":[{"type":"Fuel","consumption":4.3,"avgConsumption":165}]}"#),
+            try JSONObject(#"{"id":"c","startedAt":"2026-12-20T09:00:00Z","distance":12,"energyConsumptions":[{"type":"Electric","consumption":2150}]}"#),
+        ]
+        XCTAssertEqual(AppModel.fuelFigures(trips),
+                       "2026-12-19T13:34 26.5 km consumption=4.3 avg=165 | 2026-12-17T14:33 27 km consumption=6.4 avg=null")
+        XCTAssertEqual(AppModel.fuelFigures([trips[2]]), "")
     }
 
     @MainActor func testSettingsReachTheScreensAndStay() async {

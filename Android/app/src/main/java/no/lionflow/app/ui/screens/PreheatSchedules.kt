@@ -49,7 +49,8 @@ private fun daysText(days: List<String>): String = when {
     days.toSet() == DAYS.take(5).toSet() -> "Monday to Friday"
     days.toSet() == setOf("Sat", "Sun") -> "Weekends"
     days.isEmpty() -> "No days"
-    else -> DAYS.filter { it in days }.joinToString(", ")
+    // Each day on its own: a list joined with commas isn't found as one text in the translations.
+    else -> DAYS.filter { it in days }.joinToString(", ") { no.lionflow.app.ui.l10n.L10n.tr(it) }
 }
 
 /** Pre-heating schedules, stored in the car's 4 program slots (they run even if the phone is off). */

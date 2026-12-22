@@ -114,6 +114,8 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleLoaded by remember { mutableStateOf<Style?>(null) }
     var is3d by remember { mutableStateOf(false) }
+    // Satellite pictures under the roads and names; the same choice as in the car.
+    var satellite by remember { mutableStateOf(no.lionflow.app.car.CarMap.satellite(ctx)) }
     var filter by remember { mutableStateOf("all") }
     var selected by remember { mutableStateOf<Charger?>(null) }
     /** A charger along the planned route that was tapped on the map. */
@@ -144,6 +146,52 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         }
     }
 
+    // A stop on the way on a planned route: put a finger on its pin and drag it to another place.
+    // [0] = which stop (-1 = none), [1] [2] = where the finger went down.
+    val viaDrag = remember { FloatArray(3).also { it[0] = -1f } }
+    fun dragVia(m: MapLibreMap, e: android.view.MotionEvent): Boolean {
+        val k = viaDrag[0].toInt()
+        if (k < 0 && e.actionMasked != android.view.MotionEvent.ACTION_DOWN) return false
+        val st = m.style ?: return false
+        fun show(ll: LatLng?) {
+            var src = st.getSourceAs<GeoJsonSource>("lf-drag-src")
+            if (src == null) {
+                src = GeoJsonSource("lf-drag-src")
+                st.addSource(src)
+                st.addLayer(SymbolLayer("lf-drag", "lf-drag-src").withProperties(
+                    PropertyFactory.iconImage("lf-via"), PropertyFactory.iconSize(1.5f),
+                    PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true)))
+            }
+            src.setGeoJson(FeatureCollection.fromFeatures(if (ll == null) emptyList() else listOf(Feature.fromGeometry(Point.fromLngLat(ll.longitude, ll.latitude)))))
+        }
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                if (!p.open || p.route == null) return false
+                val n = p.planVias.size - (if (p.planRound) 1 else 0)
+                var best = -1
+                var bestD = 28f * ctx.resources.displayMetrics.density
+                for (i in 0 until n) {
+                    val v = p.planVias[i]
+                    val s = m.projection.toScreenLocation(LatLng(v.lat, v.lon))
+                    val d = kotlin.math.hypot(s.x - e.x, s.y - e.y)
+                    if (d <= bestD) { bestD = d; best = i }
+                }
+                if (best < 0) return false
+                viaDrag[0] = best.toFloat(); viaDrag[1] = e.x; viaDrag[2] = e.y
+                return true
+            }
+            android.view.MotionEvent.ACTION_MOVE -> show(m.projection.fromScreenLocation(PointF(e.x, e.y)))
+            android.view.MotionEvent.ACTION_UP -> {
+                viaDrag[0] = -1f
+                show(null)
+                val moved = kotlin.math.hypot(e.x - viaDrag[1], e.y - viaDrag[2]) > 12f * ctx.resources.displayMetrics.density
+                if (moved) { val at = m.projection.fromScreenLocation(PointF(e.x, e.y)); p.dragStop(k, at.latitude, at.longitude) }
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> { viaDrag[0] = -1f; show(null) }
+        }
+        return true
+    }
+
     // Load map + style (re-load when theme changes)
     LaunchedEffect(styleUrl) {
         mapView.getMapAsync { m ->
@@ -154,6 +202,14 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             m.uiSettings.isLogoEnabled = false
             if (first) {
                 m.addOnCameraMoveListener { bearing = m.cameraPosition.bearing.toFloat() }
+                // Chargers follow the map: wherever it is moved to (zoomed in enough), its chargers are loaded.
+                m.addOnCameraIdleListener {
+                    if (m.cameraPosition.zoom >= 10.0) {
+                        val b = m.projection.visibleRegion.latLngBounds
+                        vm.loadChargersInView(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast)
+                    }
+                }
+                mapView.setOnTouchListener { _, e -> try { dragVia(m, e) } catch (_: Exception) { viaDrag[0] = -1f; false } }
                 m.addOnMapClickListener { pt ->
                     val at: PointF = m.projection.toScreenLocation(pt)
                     val planHit = try { m.queryRenderedFeatures(at, "lf-plan-stops", "lf-plan-chargers").firstOrNull()?.getStringProperty("id") } catch (_: Exception) { null }
@@ -181,9 +237,10 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     val planning = p.open && p.route != null
     val routeJson = remember(p.route) { p.route?.let { lineJson(it) } }
     val visible = if (planning) emptyList() else ui.chargers.filter { filter == "all" || it.maxKw >= 50 }
-    LaunchedEffect(styleLoaded, visible, ui.myLat, ui.status?.lat, is3d, c.isDark, routeJson, p.plan, p.chargers, planning) {
+    LaunchedEffect(styleLoaded, visible, ui.myLat, ui.status?.lat, is3d, satellite, c.isDark, routeJson, p.plan, p.chargers, planning) {
         val st = styleLoaded ?: return@LaunchedEffect
-        try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null) } catch (_: Exception) { }
+        if (satellite && st.getLayer("lf-sat") == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { no.lionflow.app.car.CarMap.checkSatellite(ctx) }
+        try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null, satellite) } catch (_: Exception) { }
     }
     // While the map is on show: the car's position as often as it is worth asking while the car drives (every
     // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
@@ -300,6 +357,10 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 MapButton("2D", !is3d) { is3d = false }
                 Box(Modifier.width(48.dp).height(1.dp).background(c.line))
                 MapButton("3D", is3d) { is3d = true }
+                Box(Modifier.width(48.dp).height(1.dp).background(c.line))
+                IconMapButton(if (satellite) LfIcons.Map else LfIcons.Globe, if (satellite) "Map" else "Satellite") {
+                    satellite = !satellite; no.lionflow.app.car.CarMap.setSatellite(ctx, satellite)
+                }
             }
             Column(Modifier.shadow(6.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(16.dp))) {
                 IconMapButton(LfIcons.Plus, "Zoom in") { map?.animateCamera(CameraUpdateFactory.zoomIn()) }
@@ -344,7 +405,6 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     PrimaryButton("Navigate", Modifier.weight(1f), icon = LfIcons.Locate) {
                         platform.openUrl("google.navigation:q=${sel.lat},${sel.lon}")
                     }
-                    SecondaryButton("Open in Maps") { platform.openUrl("geo:${sel.lat},${sel.lon}?q=${sel.lat},${sel.lon}(${android.net.Uri.encode(sel.name)})") }
                 }
             } else {
                 val st = ui.status
@@ -362,7 +422,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     }.padding(8.dp))
                 }
             }
-            Text("Map © OpenStreetMap contributors · OpenFreeMap" + if (ui.chargers.isNotEmpty()) (if (s.chargerSource == "nobil") " · Chargers: NOBIL" else " · Chargers: OpenStreetMap") else "", style = Type.tiny.copy(fontSize = 10.sp), color = c.muted,
+            Text("Map © OpenStreetMap contributors · OpenFreeMap" + if (ui.chargers.isNotEmpty()) (if (s.chargerSource == "nobil") " · Chargers: NOBIL" else if (ui.chargers.any { it.id.startsWith("irve-") }) " · Chargers: IRVE (data.gouv.fr)" else " · Chargers: OpenStreetMap") else "", style = Type.tiny.copy(fontSize = 10.sp), color = c.muted,
                 modifier = Modifier.clickable { platform.openUrl("https://www.openstreetmap.org/copyright") })
         }
 
@@ -530,7 +590,20 @@ private fun addCarSymbols(ctx: Context, style: Style, accent: Int) {
     style.addImage("lf-car-plain", car(false))
 }
 
-private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui: UiState, accent: Color, dark: Boolean, is3d: Boolean, routeJson: String?, planner: Planner?) {
+private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui: UiState, accent: Color, dark: Boolean, is3d: Boolean, routeJson: String?, planner: Planner?, satellite: Boolean = false) {
+    // Satellite pictures: above the land and water, under the roads and names (and everything LionFlow draws).
+    val hasSat = style.getLayer("lf-sat") != null
+    if (satellite && !hasSat) {
+        if (style.getSource("lf-sat-src") == null) style.addSource(org.maplibre.android.style.sources.RasterSource("lf-sat-src",
+            org.maplibre.android.style.sources.TileSet("2.2.0", no.lionflow.app.car.CarMap.satelliteTiles(ctx)).apply {
+                attribution = no.lionflow.app.car.CarMap.satelliteCredit(ctx); maxZoom = 19f
+            }, no.lionflow.app.car.CarMap.satelliteTileSize(ctx)))
+        val layer = org.maplibre.android.style.layers.RasterLayer("lf-sat", "lf-sat-src")
+        val firstAbove = style.layers.firstOrNull { it is org.maplibre.android.style.layers.LineLayer || it is org.maplibre.android.style.layers.SymbolLayer }?.id
+        if (firstAbove != null) style.addLayerBelow(layer, firstAbove) else style.addLayer(layer)
+    } else if (!satellite && hasSat) {
+        style.removeLayer("lf-sat")
+    }
     addSymbols(ctx, style, accent.toArgb())
     // All layers once, bottom to top: route, nearby chargers, chargers along the route, stops, car and phone.
     if (style.getSource("lf-route-src") == null) {

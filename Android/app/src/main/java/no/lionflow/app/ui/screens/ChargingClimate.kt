@@ -49,6 +49,9 @@ import no.lionflow.app.ui.fmtDistance
 import no.lionflow.app.ui.fmtTemp
 import no.lionflow.app.ui.theme.LocalLf
 import no.lionflow.app.ui.theme.Type
+import kotlinx.coroutines.launch
+import no.lionflow.app.ui.components.ToggleRow
+import no.lionflow.app.ui.components.Segmented
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -60,11 +63,11 @@ fun ChargingScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean)
     val confirm = LocalConfirm.current
     ScreenColumn(wide) {
         if (st?.energyType == "Fuel") {
-            ScreenHeader(ui.vehicle?.let(vm::vehicleKind) ?: s.carName, "Charging")
+            ScreenHeader(ui.vehicle?.let(vm::vehicleKind) ?: s.carName, "Battery")
             LfCard { Text("Charging controls are unavailable. Fuel level and range are on the Home screen.", style = Type.body, color = c.text2) }
             return@ScreenColumn
         }
-        ScreenHeader(s.carName, "Charging")
+        ScreenHeader(s.carName, "Battery")
         Box(Modifier.fillMaxWidth().height(230.dp), contentAlignment = Alignment.Center) {
             Ring(((st?.batteryPct ?: 0.0) / 100).toFloat(), c.meter, 210.dp)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -143,7 +146,10 @@ fun EstimatedHealth(s: AppSettings, st: no.lionflow.app.model.VehicleStatus?, co
     if (st == null || st.residualKwh == null) return
     val sessions by no.lionflow.app.model.ChargeLog.sessions.collectAsState()
     val newKwh = s.batteryKwh.takeIf { it > 0 } ?: st.capacityKwh
-    val est = no.lionflow.app.model.ChargeSession.healthEstimate(sessions, newKwh)
+    val reset by no.lionflow.app.model.ChargeLog.healthReset.collectAsState()
+    val est = remember(sessions, newKwh, reset) {
+        no.lionflow.app.model.ChargeSession.healthEstimate(no.lionflow.app.model.ChargeLog.healthSessions(newKwh), newKwh)
+    }
     val value = est?.let { "≈ ${it.first.toInt()} %" }
     if (compact) {
         if (value != null) Text("Estimated: $value", style = Type.tiny, color = c.muted)
@@ -160,6 +166,9 @@ fun EstimatedHealth(s: AppSettings, st: no.lionflow.app.model.VehicleStatus?, co
             else "(not an official number) · needs 3 charging sessions of 15 % or more",
             style = Type.tiny, color = c.muted,
         )
+        // Start over, e.g. after sessions counted with a wrong battery size.
+        if (est != null) Text("Start the estimate over", style = Type.tiny, color = c.accentInk,
+            modifier = Modifier.clickable { no.lionflow.app.model.ChargeLog.resetHealth() }.padding(vertical = 4.dp))
     }
 }
 
@@ -203,6 +212,7 @@ fun ClimateScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
             }
         }
 
+        if (vm.remoteReady && st?.energyType != "Fuel") CampModeCard(st?.batteryPct)
         if (vm.remoteReady) PreheatSchedules(vm, ui) else RemoteSetupHint(vm)
 
         // Weather where you are
@@ -262,7 +272,8 @@ private fun daysLabel(days: List<String>): String {
         set == setOf("Mon", "Tue", "Wed", "Thu", "Fri") -> "Weekdays"
         set == setOf("Sat", "Sun") -> "Weekends"
         set.isEmpty() -> "Once"
-        else -> all.filter { it in set }.joinToString(", ")
+        // Each day on its own: a list joined with commas isn't found as one text in the translations.
+        else -> all.filter { it in set }.joinToString(", ") { no.lionflow.app.ui.l10n.L10n.tr(it) }
     }
 }
 
@@ -306,5 +317,55 @@ private fun TimeToTarget(ui: UiState, s: AppSettings) {
         Spacer(Modifier.height(10.dp))
         SecondaryButton("Set alarm for $clock", Modifier.fillMaxWidth()) { platform.setAlarm(h, m, "LionFlow: car at $target %") }
         Text("Worked out from the car's time to 100 %. Handy if the automatic stop doesn't work for you: stop charging yourself when the alarm rings.", style = Type.tiny, color = c.muted, modifier = Modifier.padding(top = 8.dp))
+    }
+}
+
+/** Camp mode: LionFlow keeps starting pre-heating again so the cabin stays warm or cool for hours. */
+@Composable
+private fun CampModeCard(batteryPct: Double?) {
+    val c = LocalLf.current
+    val confirm = LocalConfirm.current
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as no.lionflow.app.LionFlowApp
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var on by remember { mutableStateOf(no.lionflow.app.work.CampMode.isOn(app)) }
+    var min by remember { mutableStateOf(no.lionflow.app.work.CampMode.minPct(app)) }
+    LfCard(padding = PaddingValues(vertical = 6.dp)) {
+        ToggleRow(
+            "Camp mode",
+            if (on) "On: pre-heating is started again until the battery reaches $min % or the car is driven"
+            else "Keeps the cabin warm or cool for hours while parked, for example to sleep or wait in the car",
+            on, showDivider = true,
+        ) { want ->
+            if (want) confirm("Start camp mode") {
+                no.lionflow.app.work.CampMode.start(app); on = true
+            } else scope.launch {
+                on = false
+                no.lionflow.app.work.CampMode.stop(app, "turned off", stopClimate = true)
+            }
+        }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // A drop-down menu, like the ones in Settings.
+            var pick by remember { mutableStateOf(false) }
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { pick = true }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Stop at battery level", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+                    Text("$min % ▾", style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
+                }
+                androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                    listOf(15, 20, 30, 40, 50, 60, 70, 80).forEach { pct ->
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("$pct %", style = Type.body, color = c.text) },
+                            onClick = { pick = false; min = pct; no.lionflow.app.work.CampMode.setMinPct(app, min) },
+                        )
+                    }
+                }
+            }
+            Text("LionFlow checks the car every few minutes and starts pre-heating again when it stops. The phone needs internet, and Android must let LionFlow run in the background. There can be short pauses between rounds.", style = Type.tiny, color = c.muted)
+            Text("You get a notification every hour while camp mode is on.", style = Type.tiny, color = c.muted)
+            if (batteryPct != null && batteryPct <= min) Text("The battery is already at or below this level.", style = Type.tiny, color = c.orangeInk)
+        }
     }
 }

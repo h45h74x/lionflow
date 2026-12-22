@@ -8,6 +8,12 @@ protocol SecretBackend: AnyObject {
     func read(_ key: String) -> String?
     func write(_ key: String, _ value: String?)
     func keys() -> [String]
+    /** True when the item is there but can't be read right now (e.g. the Keychain before the first unlock). */
+    func unreadable(_ key: String) -> Bool
+}
+
+extension SecretBackend {
+    func unreadable(_ key: String) -> Bool { false }
 }
 
 final class MemorySecrets: SecretBackend {
@@ -44,6 +50,13 @@ final class KeychainSecrets: SecretBackend {
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    func unreadable(_ key: String) -> Bool {
+        var q = base(key)
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        let status = SecItemCopyMatching(q as CFDictionary, nil)
+        return status != errSecSuccess && status != errSecItemNotFound
     }
 
     func write(_ key: String, _ value: String?) {
@@ -98,6 +111,11 @@ final class SecureStore {
     func get(_ name: String, _ prof: String? = nil) -> String? {
         lock.lock(); defer { lock.unlock() }
         return backend.read(k(name, prof ?? current))
+    }
+
+    func unreadable(_ name: String, _ prof: String? = nil) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return backend.unreadable(k(name, prof ?? current))
     }
 
     /** Removes the active account's keys only. */

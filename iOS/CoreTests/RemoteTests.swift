@@ -151,7 +151,7 @@ final class RemoteTests: XCTestCase {
         script["/Doors"] = ["{\"return_code\":\"900\"}", "{\"process_code\":\"901\"}", "{\"return_code\":\"903\"}", "{\"return_code\":\"0\"}"]
         script["/Horn"] = ["{\"return_code\":\"0\"}"]
         script["/Lights"] = ["{\"return_code\":\"422\",\"reason\":\"[privacy.on]\"}"]
-        script["/VehCharge/state"] = ["{\"return_code\":\"901\"}", "{\"return_code\":\"0\"}"]
+        script["/VehCharge/state"] = ["{\"return_code\":\"901\"}", "{\"return_code\":\"903\"}"]
         script["/ThermalPrecond"] = ["{\"return_code\":\"1\"}"]
         requests.unlock()
         let lines = NSLock()

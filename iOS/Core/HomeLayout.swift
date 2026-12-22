@@ -3,7 +3,7 @@ import Foundation
 /// What the home screens show, and in which order: the phone's cards and the watch's rows. Kept as plain lists of
 /// ids in the settings, so a part added later simply shows up at the end.
 enum HomeLayout {
-    /** `needs`: "battery" for parts only cars with a traction battery have, "fuel" for cars with a tank, "garage" once a garage door is set up, "" for all. */
+    /** `needs`: "battery" for parts only cars with a traction battery have, "fuel" for cars with a tank, "climate" for cars LionFlow can pre-heat or cool, "garage" once a garage door is set up, "" for all. */
     struct Item: Equatable {
         let id: String
         let title: String
@@ -17,7 +17,8 @@ enum HomeLayout {
         Item(id: "lock", title: "Locked or unlocked"),
         Item(id: "actions", title: "Lock, lights, horn and Find car"),
         Item(id: "parked", title: "Where the car is parked", note: "Address, which way it faces, walking directions"),
-        Item(id: "tripsClimate", title: "Trips and climate"),
+        Item(id: "trips", title: "Trips"),
+        Item(id: "climate", title: "Climate", needs: "climate"),
         Item(id: "service", title: "Next service"),
         Item(id: "fuel", title: "Fuel this month", note: "Distance, litres and cost", needs: "fuel"),
         Item(id: "charging", title: "Charging", note: "State, speed and limit", needs: "battery"),
@@ -49,8 +50,12 @@ enum HomeLayout {
     /** Android Auto's tiles and lines. Kept so a backup from the Android app keeps its choice; iPhone has no in-car screen. */
     static let carHidden = "odometer,service"
 
+    /** Trips and Climate were one part until they could be shown and moved apart: an order or choice saved then means both. */
+    static let tripsClimate = "tripsClimate"
+
     static func ids(_ csv: String) -> [String] {
         csv.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            .flatMap { $0 == tripsClimate ? ["trips", "climate"] : [$0] }
     }
     static func hidden(_ csv: String) -> Set<String> { Set(ids(csv)) }
 
@@ -78,6 +83,19 @@ enum HomeLayout {
     static func phoneCardsAll(_ s: AppSettings) -> [String] {
         let h = hidden(s.homeHidden)
         return ordered(phoneAll, s.homeOrder).map { $0.id }.filter { !h.contains($0) }
+    }
+
+    /// The phone's `cards` as Home draws them: Trips and Climate right after each other share one row, each half the
+    /// width ("trips+climate", or "climate+trips"); apart, each is a card of its own.
+    static func rows(_ cards: [String]) -> [String] {
+        var out: [String] = []
+        var i = 0
+        while i < cards.count {
+            let a = cards[i]
+            let b = i + 1 < cards.count ? cards[i + 1] : nil
+            if (a == "trips" && b == "climate") || (a == "climate" && b == "trips") { out.append("\(a)+\(b!)"); i += 2 } else { out.append(a); i += 1 }
+        }
+        return out
     }
 
     /** Moves `id` one step up or down among the parts that apply to this car, and returns the new order. */

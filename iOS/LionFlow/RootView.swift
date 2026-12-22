@@ -33,11 +33,13 @@ struct RootView: View {
     @State private var pinFor: PendingPin?
 
     private var colors: LfColors {
+        let base: LfColors
         switch model.prefs.theme {
-        case "light": return .light
-        case "dark": return .dark
-        default: return system == .dark ? .dark : .light
+        case "light": base = .light
+        case "dark": base = .dark
+        default: base = system == .dark ? .dark : .light
         }
+        return base.withAccent(model.prefs.accent)
     }
 
     private func confirm(_ label: String, _ action: @escaping () -> Void) {
@@ -81,16 +83,18 @@ struct RootView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 model.onForeground()
+                CampMode.shared.foreground(model)
                 updates.checkIfDue()
             } else if phase == .background {
                 model.onBackground()
+                CampMode.shared.background(model)
                 AppHolder.shared.widgets.update()
-                BackgroundRefresh.schedule()
+                BackgroundRefresh.schedule(model.ui.status)
             }
         }
-        // The widget: tapping it opens the app, its ↻ button opens it and reads the car.
+        // The widget: tapping it opens the app, its ↻ button opens it and reads the server (it never wakes the car).
         .onOpenURL { url in
-            if url.scheme == "lionflow" && url.host == "refresh" && model.ui.phase == .ready { model.refreshNow() }
+            if url.scheme == "lionflow" && url.host == "refresh" && model.ui.phase == .ready { model.refresh() }  // the widget never wakes the car
         }
     }
 }
@@ -160,7 +164,7 @@ private struct NavItem: Identifiable {
 /** All tabs in menu order. The phone menu shows as many as fit; the rest go under "More". */
 private let allTabs = [
     NavItem(tab: .home, label: "Home", icon: LfIcons.home),
-    NavItem(tab: .charging, label: "Charging", icon: LfIcons.bolt),
+    NavItem(tab: .charging, label: "Battery", icon: LfIcons.bolt),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
     NavItem(tab: .trips, label: "History", icon: LfIcons.route),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
@@ -170,7 +174,7 @@ private let allTabs = [
 ]
 private let railTabs = [
     NavItem(tab: .home, label: "Home", icon: LfIcons.home),
-    NavItem(tab: .charging, label: "Charging", icon: LfIcons.bolt),
+    NavItem(tab: .charging, label: "Battery", icon: LfIcons.bolt),
     NavItem(tab: .map, label: "Map", icon: LfIcons.map),
     NavItem(tab: .climate, label: "Climate", icon: LfIcons.thermo),
     NavItem(tab: .trips, label: "History", icon: LfIcons.route),
