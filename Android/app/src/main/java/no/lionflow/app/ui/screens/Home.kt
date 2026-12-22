@@ -223,6 +223,7 @@ private fun Hero(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         style = Type.small.copy(fontWeight = FontWeight.Medium, shadow = PhotoShadow), color = OnPhoto,
                     )
                 }
+                no.lionflow.app.bluetooth.BtSessionLine(ui.vehicle?.vin, OnPhoto, Type.small.copy(shadow = PhotoShadow)) // HOOK(bluetooth): connection and imported trips
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.rotate(angle)) { GlassButton(LfIcons.Refresh, "Refresh car data now") { spins++; vm.refreshNow() } }
@@ -682,6 +683,7 @@ private fun HomeMain(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolea
                     style = Type.tiny, color = c.muted,
                 )
             }
+            no.lionflow.app.bluetooth.BtSessionLine(ui.vehicle?.vin, c.muted) // HOOK(bluetooth): connection and imported trips
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.rotate(angle)) { CircleIconButton(LfIcons.Refresh, "Refresh car data now") { spins++; vm.refreshNow() } }

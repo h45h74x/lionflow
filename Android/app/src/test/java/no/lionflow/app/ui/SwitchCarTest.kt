@@ -104,6 +104,24 @@ class SwitchCarTest {
         assertEquals("fuel comes from car A's own trips at once", 42.0, vm.ui.value.status?.fuelPct)
     }
 
+    @Test fun removingTheOnlyCarClearsItsTrips() {
+        signIn("", "c1")
+        val store = CarSources.store()
+        store.all().forEach { store.remove(it.vin) }
+        store.add(car("VIN0000000000000A", "c1", ""))
+        store.saveSnapshot("VIN0000000000000A", null,
+            """[{"id":"a1","startedAt":"2026-01-01T10:00:00Z","stoppedAt":"2026-01-01T11:00:00Z","distance":10,"duration":3600}]""", 1)
+        app.api.selectedVin = "VIN0000000000000A"
+        val vm = AppViewModel(app as Application)
+        shadowOf(Looper.getMainLooper()).idle()
+        vm.loadTrips(); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, vm.ui.value.trips.size)
+        vm.removeBluetoothCar("VIN0000000000000A")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(vm.ui.value.vehicle)
+        assertEquals(0, vm.ui.value.trips.size)
+    }
+
     @Test fun switchToBtCarOnOtherAccountTakesItsName() {
         signIn("", "c1"); signIn("x", "c2")
         app.settings.saveAccounts(listOf(SettingsStore.Account("", "Peugeot", "NO"), SettingsStore.Account("x", "Peugeot", "NO")))

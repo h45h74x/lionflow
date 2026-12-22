@@ -306,7 +306,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.vehicle?.vin != vin) return
         val next = btCurrent(server) ?: shown.firstOrNull()
         if (next != null) selectVehicle(next)
-        else _ui.update { it.copy(vehicle = null, status = null, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
+        else _ui.update { it.copy(vehicle = null, status = null, trips = emptyList(), tripsLoading = false, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
     }
 
     // ---------------- several accounts / brands ----------------
