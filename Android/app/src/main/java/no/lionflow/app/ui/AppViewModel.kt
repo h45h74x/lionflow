@@ -288,7 +288,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Name of a car on any account. */
     fun garageName(acc: GarageAccount, v: no.lionflow.app.api.Vehicle): String =
-        if (acc.active && v.vin == _ui.value.vehicle?.vin) settings.value.carName else settings.nameFor(v.vin) ?: (acc.brand.display + " …" + v.vin.takeLast(4))
+        if (acc.active && v.vin == _ui.value.vehicle?.vin) settings.value.carName else settings.nameFor(v.vin, acc.brand) ?: (acc.brand.display + " …" + v.vin.takeLast(4))
 
     fun hasSeveralCars(): Boolean = garage().sumOf { it.cars.size } > 1
 
@@ -466,6 +466,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.saveAccounts(if (accs.any { it.id == cur }) accs.map { if (it.id == cur) it.copy(brand = settings.value.brand, country = settings.value.country) else it }
             else accs + no.lionflow.app.data.SettingsStore.Account(cur, settings.value.brand, settings.value.country))
         v?.let { no.lionflow.app.model.ChargeLog.setVin(it.vin); no.lionflow.app.model.ChargePower.setVin(it.vin) }
+        // A car on a newly added account doesn't take the name of the car that was open before (a second car showed the first one's name).
+        v?.let { car ->
+            val brand = no.lionflow.app.model.Brand.of(settings.value.brand)
+            val name = settings.nameFor(car.vin, brand) ?: settings.value.carName.takeUnless { settings.nameOfOtherCar(car.vin, it) } ?: ("My " + brand.display)
+            if (name != settings.value.carName) settings.update { it.copy(carName = name) }
+        }
         _ui.update { it.copy(vehicle = v, vehicles = all, signingIn = false, noCar = null, phase = if (keepRemote) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
         if (keepRemote) { remote.addLog("signed in again · remote control kept"); onUnlocked() }
         if (v == null && !withoutCar) toast("No car found on this account — add it in the MyPeugeot app first")
@@ -595,7 +601,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             settings.update { it.copy(brand = next.brand, country = next.country) }
             _ui.value = UiState(photoPath = curPhoto(), serviceHistory = loadHistory())
             val v = api.cachedVehicle()
-            if (v != null) { settings.update { it.copy(carName = settings.nameFor(v.vin) ?: ("My " + no.lionflow.app.model.Brand.of(next.brand).display)) }
+            if (v != null) { settings.update { it.copy(carName = settings.nameFor(v.vin, no.lionflow.app.model.Brand.of(next.brand)) ?: ("My " + no.lionflow.app.model.Brand.of(next.brand).display)) }
                 no.lionflow.app.model.ChargeLog.setVin(v.vin); no.lionflow.app.model.ChargePower.setVin(v.vin) }
             decideStartPhase()
             return

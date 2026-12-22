@@ -30,7 +30,7 @@ object Garage {
     }
 
     fun name(app: LionFlowApp, e: Entry): String =
-        if (current(app) == e) app.settings.value.carName else app.settings.nameFor(e.vehicle.vin) ?: (e.brand.display + " …" + e.vehicle.vin.takeLast(4))
+        if (current(app) == e) app.settings.value.carName else app.settings.nameFor(e.vehicle.vin, e.brand) ?: (e.brand.display + " …" + e.vehicle.vin.takeLast(4))
 
     fun next(app: LionFlowApp): Entry? {
         val all = entries(app)
@@ -52,7 +52,7 @@ object Garage {
         }
         app.api.selectedVin = e.vehicle.vin
         s.pendingPrograms = ""
-        s.update { it.copy(carName = s.nameFor(e.vehicle.vin) ?: ("My " + e.brand.display)) }
+        s.update { it.copy(carName = s.nameFor(e.vehicle.vin, e.brand) ?: ("My " + e.brand.display)) }
         ChargeLog.setVin(e.vehicle.vin)
         ChargePower.setVin(e.vehicle.vin)
         no.lionflow.app.widget.WidgetData.clear(app)

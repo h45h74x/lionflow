@@ -403,7 +403,7 @@ final class AppModel: ObservableObject {
     /** Name of a car on any account. */
     func garageName(_ acc: GarageAccount, _ v: Vehicle) -> String {
         if acc.active && v.vin == ui.vehicle?.vin { return settings.value.carName }
-        return settings.nameFor(v.vin) ?? (acc.brand.display + " …" + String(v.vin.suffix(4)))
+        return settings.nameFor(v.vin, acc.brand) ?? (acc.brand.display + " …" + String(v.vin.suffix(4)))
     }
 
     func hasSeveralCars() -> Bool { garage().reduce(0) { $0 + $1.cars.count } > 1 }
@@ -456,7 +456,7 @@ final class AppModel: ObservableObject {
         }
         api.selectedVin = car.vin
         settings.pendingPrograms = ""
-        update { $0.carName = self.settings.nameFor(car.vin) ?? ("My " + brand.display) }
+        update { $0.carName = self.settings.nameFor(car.vin, brand) ?? ("My " + brand.display) }
         ChargeLog.setVin(car.vin)
         ChargePower.setVin(car.vin)
         services.statusChanged(nil)
@@ -672,6 +672,11 @@ final class AppModel: ObservableObject {
         if let v = v {
             ChargeLog.setVin(v.vin)
             ChargePower.setVin(v.vin)
+            // A car on a newly added account doesn't take the name of the car that was open before (a second car showed the first one's name).
+            let brand = Brand.of(s.brand)
+            let kept = settings.nameOfOtherCar(v.vin, s.carName) ? nil : s.carName
+            let name = settings.nameFor(v.vin, brand) ?? kept ?? ("My " + brand.display)
+            if name != s.carName { update { $0.carName = name } }
         }
         var next = ui
         next.vehicle = v
@@ -841,7 +846,7 @@ final class AppModel: ObservableObject {
             fresh.serviceHistory = loadHistory()
             ui = fresh
             if let v = api.cachedVehicle() {
-                update { $0.carName = self.settings.nameFor(v.vin) ?? ("My " + Brand.of(next.brand).display) }
+                update { $0.carName = self.settings.nameFor(v.vin, Brand.of(next.brand)) ?? ("My " + Brand.of(next.brand).display) }
                 ChargeLog.setVin(v.vin)
                 ChargePower.setVin(v.vin)
             }

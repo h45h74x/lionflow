@@ -18,6 +18,13 @@ final class NameAndUnitTests: XCTestCase {
         // A name saved for a car before this fix is read in the brand of the account now in use.
         store.setNameFor("VIN1", "My Peugeot")
         XCTAssertEqual(store.nameFor("VIN1"), "My Opel")
+        // Read in the car's own brand, a Peugeot on the account list keeps its own name while a Vauxhall account is open.
+        XCTAssertEqual(store.nameFor("VIN1", .peugeot), "My Peugeot")
+        // A name saved for one car is not taken over by another car.
+        store.setNameFor("VIN2", "Lion")
+        XCTAssertTrue(store.nameOfOtherCar("VIN3", "Lion"))
+        XCTAssertFalse(store.nameOfOtherCar("VIN2", "Lion"))
+        XCTAssertFalse(store.nameOfOtherCar("VIN3", "Frontera"))
         // Settings saved with the old default on a Vauxhall account are put right when the app starts.
         store.update { $0.brand = "vauxhall" }
         defaults.set(defaults.string(forKey: "settings")?.replacingOccurrences(of: "Family car", with: "My Peugeot"), forKey: "settings")

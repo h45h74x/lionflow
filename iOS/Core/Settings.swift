@@ -217,7 +217,13 @@ final class SettingsStore {
     func plugInSeen(_ vin: String) -> Bool { p.bool(forKey: "plugInSeen_" + vin) }
     func setPlugInSeen(_ vin: String) { p.set(true, forKey: "plugInSeen_" + vin) }
 
-    func nameFor(_ vin: String) -> String? { p.string(forKey: "carName_" + vin).map { Self.brandName($0, Brands.current) } }
+    /// The name saved for the car `vin`; an untouched "My Peugeot" is read in that car's own `brand` (not the open account's).
+    func nameFor(_ vin: String, _ brand: Brand = Brands.current) -> String? { p.string(forKey: "carName_" + vin).map { Self.brandName($0, brand) } }
+
+    /// True when a car other than `vin` has `name` saved as its name (the name in use belongs to that car, not to `vin`).
+    func nameOfOtherCar(_ vin: String, _ name: String) -> Bool {
+        p.dictionaryRepresentation().contains { k, v in k.hasPrefix("carName_") && k != "carName_" + vin && (v as? String) == name }
+    }
 
     /// The name a car gets before anyone names it is "My Peugeot" (the app started as a Peugeot app). On a Citroën,
     /// DS, Opel or Vauxhall account that untouched name becomes "My Vauxhall" and so on; a name typed by the user

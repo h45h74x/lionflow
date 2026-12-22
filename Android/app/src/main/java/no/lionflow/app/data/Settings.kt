@@ -342,7 +342,13 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         get() = p.getString("limitState", "") ?: ""
         set(v) { p.edit().putString("limitState", v).apply() }
 
-    fun nameFor(vin: String): String? = p.getString("carName_$vin", null)?.let { brandName(it, no.lionflow.app.model.Brands.current) }
+    /** The name saved for the car [vin]; an untouched "My Peugeot" is read in that car's own [brand] (not the open account's). */
+    fun nameFor(vin: String, brand: no.lionflow.app.model.Brand = no.lionflow.app.model.Brands.current): String? =
+        p.getString("carName_$vin", null)?.let { brandName(it, brand) }
+
+    /** True when a car other than [vin] has [name] saved as its name (the name in use belongs to that car, not to [vin]). */
+    fun nameOfOtherCar(vin: String, name: String): Boolean =
+        p.all.any { (k, v) -> k.startsWith("carName_") && k != "carName_$vin" && v == name }
 
     /**
      * The name a car gets before anyone names it is "My Peugeot" (the app started as a Peugeot app). On a Citroën,
