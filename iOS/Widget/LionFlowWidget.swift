@@ -143,18 +143,29 @@ struct CarWidgetView: View {
     @available(iOS 16.0, *)
     private var accessoryCircular: some View {
         VStack(spacing: 1) {
-            Image(systemName: snap.charging ? "bolt.fill" : "battery.100").font(.system(size: 14)).foregroundColor(WColor.accent)
-            Text(verbatim: snap.batteryText).font(.system(size: 20, weight: .bold)).foregroundColor(WColor.text)
+            Image(systemName: !snap.hasData ? "car.fill" : (snap.charging ? "bolt.fill" : "battery.100"))
+                .font(.system(size: !snap.hasData ? 20 : 14)).foregroundColor(WColor.accent)
+            if snap.hasData {
+                Text(verbatim: snap.batteryText).font(.system(size: 20, weight: .bold)).foregroundColor(WColor.text)
+            }
         }
     }
 
     @available(iOS 16.0, *)
     private var accessoryRectangular: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: snap.name).font(.system(size: 12, weight: .semibold)).foregroundColor(WColor.text)
-            Text(verbatim: snap.batteryText + " % · " + snap.rangeText + snap.rangeUnit).font(.system(size: 14)).foregroundColor(WColor.accent)
-            Text(verbatim: snap.charging || snap.precond ? snap.chargeLine : snap.updatedLine(now: nowMs, short: true))
-                .font(.system(size: 11)).foregroundColor(WColor.muted).lineLimit(1)
+            if !snap.hasData {
+                // Nothing read yet: say what to do, instead of a row of dashes. A snapshot the app wrote without
+                // data carries its own line, in the user's language.
+                Text(verbatim: snap.name).font(.system(size: 12, weight: .semibold)).foregroundColor(WColor.text)
+                Text(verbatim: entry.noShelf ? "Open LionFlow once" : entry.snap == nil ? "Open LionFlow to load your car" : (snap.note ?? snap.noData))
+                    .font(.system(size: 11)).foregroundColor(WColor.muted).lineLimit(2)
+            } else {
+                Text(verbatim: snap.name).font(.system(size: 12, weight: .semibold)).foregroundColor(WColor.text)
+                Text(verbatim: snap.batteryText + " % · " + snap.rangeText + snap.rangeUnit).font(.system(size: 14)).foregroundColor(WColor.accent)
+                Text(verbatim: snap.charging || snap.precond ? snap.chargeLine : snap.updatedLine(now: nowMs, short: true))
+                    .font(.system(size: 11)).foregroundColor(WColor.muted).lineLimit(1)
+            }
         }
     }
 
@@ -182,6 +193,8 @@ struct CarWidgetView: View {
     private var subLine: String {
         if entry.noShelf { return "Open LionFlow once" }
         if entry.snap == nil { return "Open LionFlow to load your car" }
+        // Written without data and without a note: no "Updated … ago" from a time the car never sent.
+        if !snap.hasData && snap.note == nil { return snap.noData }
         let line = snap.updatedLine(now: nowMs, short: family != .systemLarge)
         return [snap.place, line].compactMap { $0 }.joined(separator: " · ")
     }
@@ -360,7 +373,7 @@ struct CarWidgetView: View {
             bar(height: 10).padding(.top, 8)
             HStack(spacing: 4) {
                 if snap.charging { BoltMark().frame(width: 12, height: 12) }
-                Text(verbatim: entry.snap == nil || entry.noShelf ? subLine : snap.updatedLine(now: nowMs, short: true))
+                Text(verbatim: !snap.hasData || entry.noShelf ? subLine : snap.updatedLine(now: nowMs, short: true))
                     .font(.system(size: 11)).foregroundColor(WColor.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.top, 6)

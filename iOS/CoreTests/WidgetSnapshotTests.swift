@@ -37,6 +37,30 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(back, w)
     }
 
+    /// A launch that never read the car (locked, still loading) has no data: the widget must keep showing the
+    /// last known battery and range with their own "Updated … ago", not "No data yet".
+    func testAnEmptySnapshotDoesNotWipeTheLastKnownValues() {
+        var known = WidgetSnapshot()
+        known.hasData = true
+        known.batteryText = "76"
+        known.rangeText = "≈312"
+        known.carTime = t0
+        known.fetched = t0
+        var empty = WidgetSnapshot()
+        empty.note = "Tap ↻ to load your car"
+        XCTAssertFalse(empty.replaces(known))
+        XCTAssertTrue(known.replaces(known))
+        XCTAssertTrue(known.replaces(nil))
+        // A first launch, and a new note over an empty snapshot, are written as usual.
+        XCTAssertTrue(empty.replaces(nil))
+        XCTAssertTrue(empty.replaces(WidgetSnapshot()))
+        // What the widget shows while nothing new comes in: the old values with their age.
+        XCTAssertEqual(known.updatedLine(now: t0 + 2 * 3_600_000, short: true), "Updated 2 h ago")
+        // With the app itself quiet too, it says the car has been asleep (the same line the app shows).
+        known.fetched = t0 + 3 * 3_600_000
+        XCTAssertEqual(known.updatedLine(now: t0 + 4 * 3_600_000, short: true), "Asleep · 4 h ago")
+    }
+
     func testGroupNamesFromAProfile() {
         let plist = """
         <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Entitlements</key><dict>

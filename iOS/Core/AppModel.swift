@@ -1062,13 +1062,16 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    /** For the background refresh (the home-screen widget): reads the car once and waits until that is done. */
-    func refreshInBackground() async {
-        if isDemo || ui.phase != .ready || ui.refreshing { return }
+    /** For the background refresh (the home-screen widget): reads the car once and waits until that is done.
+     *  Returns false when nothing was read (the app is locked, still loading, or already busy). */
+    @discardableResult
+    func refreshInBackground() async -> Bool {
+        if isDemo || ui.phase != .ready || ui.refreshing { return false }
         ui.refreshing = true
         inBackground = true
         await readCar()
         inBackground = false
+        return true
     }
 
     /// While reading the car in the background a failed sign-in check never signs out: the app tries again when it
