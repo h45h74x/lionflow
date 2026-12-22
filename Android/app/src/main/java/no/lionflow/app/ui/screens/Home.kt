@@ -516,7 +516,7 @@ private fun TripsTile(modifier: Modifier, vm: AppViewModel, ui: UiState, s: AppS
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (ui.trips.isEmpty() && ui.tripsLoading) "…" else fmtDistance(km, s), style = Type.display.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text)
             Text("Last 7 days · ${week.size} trips", style = Type.small, color = c.muted)
-            if (kmE > 1 && kwh > 0) Text(if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100), style = Type.tiny, color = c.muted)
+            if (kmE > 3 && kwh > 0) Text(if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100), style = Type.tiny, color = c.muted)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
             perDay.forEachIndexed { i, v ->
@@ -580,7 +580,7 @@ private fun TripsCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 Text(
                     listOfNotNull(
                         "${week.size} trips",
-                        if (kmE > 1 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100)) else null,
+                        if (kmE > 3 && kwh > 0) (if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", kmE / kwh / 1.609344) else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwh / kmE * 100)) else null,
                         week.filter { it.liters != null }.let { f -> val l = f.sumOf { it.liters ?: 0.0 }; val d = f.sumOf { it.distanceKm }; if (d > 1 && l > 0) FuelEconomy.format(l / d * 100, s.fuelEconomyUnit) else null },
                     ).joinToString(" · "),
                     style = Type.small, color = c.muted,

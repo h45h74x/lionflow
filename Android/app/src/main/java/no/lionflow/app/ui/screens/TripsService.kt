@@ -94,9 +94,10 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     val km = list.sumOf { it.distanceKm }
     val mildHybrid = ui.status?.isMildHybrid == true
     val kwh = if (mildHybrid) 0.0 else list.mapNotNull { it.kwh }.sum()
-    // Over the trips that have their energy: trips without it would make the average look too low.
+    // Over the trips that have their energy: trips without it would make the average look too low. Only over more than 3 km:
+    // a battery that moves in whole % gives a far too high (or low) figure for one or two short trips.
     val kmE = list.filter { (it.kwh ?: 0.0) > 0 }.sumOf { it.distanceKm }
-    val avg = if (kmE > 0 && kwh > 0) kwh / kmE * 100 else null
+    val avg = if (kmE > 3 && kwh > 0) kwh / kmE * 100 else null
     val liters = list.mapNotNull { it.liters }.sum()
     val fuelKm = list.filter { it.liters != null }.sumOf { it.distanceKm }
     val avgL = if (fuelKm > 0 && liters > 0) liters / fuelKm * 100 else null

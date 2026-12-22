@@ -65,9 +65,10 @@ private struct TripsSummary {
         let kwh = mild ? 0.0 : list.compactMap { $0.kwh }.reduce(0.0, +)
         let liters = list.compactMap { $0.liters }.reduce(0.0, +)
         let fuelKm = list.filter { $0.liters != nil }.reduce(0.0) { $0 + $1.distanceKm }
-        // Over the trips that have their energy: trips without it would make the average look too low.
+        // Over the trips that have their energy: trips without it would make the average look too low. Only over more than 3 km:
+        // a battery that moves in whole % gives a far too high (or low) figure for one or two short trips.
         let kmE = list.filter { ($0.kwh ?? 0) > 0 }.reduce(0.0) { $0 + $1.distanceKm }
-        let avg: Double? = (kmE > 0 && kwh > 0) ? kwh / kmE * 100 : nil
+        let avg: Double? = (kmE > 3 && kwh > 0) ? kwh / kmE * 100 : nil
         let avgL: Double? = (fuelKm > 0 && liters > 0) ? liters / fuelKm * 100 : nil
         self.list = list
         self.km = km
