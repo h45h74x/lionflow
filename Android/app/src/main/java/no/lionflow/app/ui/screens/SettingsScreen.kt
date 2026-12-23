@@ -621,25 +621,39 @@ internal fun notePoints(notes: String): List<Pair<String, Boolean>> {
     return out
 }
 
-/** Releases, newest first: version, date-free heading and the notes. The installed version is marked. */
+/** How many points of a release are shown before "Show more". */
+private const val SHORT_POINTS = 5
+
+/**
+ * Releases, newest first: version, heading and the notes as short points. The installed version is marked. A release
+ * with many or long points is cut short until "Show more" is tapped.
+ */
 @Composable
 fun ChangeList(list: List<no.lionflow.app.update.Release>, modifier: Modifier = Modifier) {
     val c = LocalLf.current
-    Column(modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         list.forEach { r ->
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val mine = r.versionCode == BuildConfig.VERSION_CODE
-                androidx.compose.material3.Text(r.name + if (mine) "  ·  " + no.lionflow.app.ui.l10n.L10n.tr("installed") else "",
-                    style = Type.label, color = if (mine) c.accentInk else c.text)
-                val points = notePoints(r.notes)
-                points.forEachIndexed { i, (text, bullet) ->
-                    // The first line is the release's heading; the rest are its points (or plain paragraphs).
-                    if (i == 0 && !bullet) androidx.compose.material3.Text(text, style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.text)
-                    else if (bullet) Row {
-                        androidx.compose.material3.Text("•  ", style = Type.small, color = c.text2)
-                        androidx.compose.material3.Text(text, style = Type.small, color = c.text2)
+            androidx.compose.runtime.key(r.versionCode) {
+                val points = remember(r.notes) { notePoints(r.notes) }
+                val heading = points.firstOrNull()?.takeIf { !it.second }?.first
+                val rest = (if (heading != null) points.drop(1) else points).map { it.first }
+                val long = rest.size > SHORT_POINTS || rest.any { it.length > 120 }
+                var all by remember { mutableStateOf(false) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val mine = r.versionCode == BuildConfig.VERSION_CODE
+                    androidx.compose.material3.Text(r.name + if (mine) "  ·  " + no.lionflow.app.ui.l10n.L10n.tr("installed") else "",
+                        style = Type.label, color = if (mine) c.accentInk else c.text)
+                    if (heading != null) androidx.compose.material3.Text(heading, style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.text,
+                        maxLines = if (all) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    (if (all) rest else rest.take(SHORT_POINTS)).forEach { text ->
+                        Row {
+                            androidx.compose.material3.Text("•  ", style = Type.small, color = c.accentInk)
+                            androidx.compose.material3.Text(text, style = Type.small, color = c.text2, modifier = Modifier.weight(1f),
+                                maxLines = if (all) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
                     }
-                    else androidx.compose.material3.Text(text, style = Type.small, color = c.text2)
+                    if (long) Text(if (all) "Show less" else "Show more", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
+                        modifier = Modifier.clickable(role = Role.Button) { all = !all }.padding(vertical = 4.dp))
                 }
             }
         }

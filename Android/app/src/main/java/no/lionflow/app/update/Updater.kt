@@ -69,8 +69,9 @@ object Updater {
     }
 
     fun cleanNotes(body: String): String = body.lines().map { it.trim() }
-        .filter { it.isNotBlank() && !it.startsWith("Co-Authored-By", true) && !it.startsWith("Claude-Session", true) && !it.startsWith("Signed-off-by", true) }
-        .joinToString("\n")
+        .filter { !it.startsWith("Co-Authored-By", true) && !it.startsWith("Claude-Session", true) && !it.startsWith("Signed-off-by", true) }
+        // Empty lines stay (one at a time): they separate the points.
+        .joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
 
     suspend fun download(ctx: Context, r: Release, onProgress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
