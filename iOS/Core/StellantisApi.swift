@@ -98,11 +98,14 @@ final class StellantisApi: @unchecked Sendable {
     /**
      * Only Peugeot saying the token itself is no good ("invalid_grant", or a 401 that isn't about the app's own
      * client id) signs you out. Any other answer (a bad request, "invalid_client", an error page from a busy server)
-     * is kept as an error: the next try may well work.
+     * is kept as an error: the next try may well work. "Token was issued to a different client" is final too: the
+     * stored sign-in was made for another app or brand/country setting and will never be renewed for this one, so
+     * signing in again is the only way out (it failed every refresh before, with no way to sign in).
      */
     private func tokenIsDead(_ e: ApiException) -> Bool {
         let m = e.message.lowercased()
         if m.contains("invalid_grant") { return true }
+        if e.code == 400 && m.contains("issued to a different client") { return true }
         return e.code == 401 && !m.contains("invalid_client")
     }
 
