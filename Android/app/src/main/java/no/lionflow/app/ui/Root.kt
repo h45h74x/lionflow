@@ -114,7 +114,8 @@ fun LionFlowRoot(vm: AppViewModel, activity: Platform) {
                 // First time with a car: offer route recording, with the location it needs explained.
                 // Decided when the app opens, so switching recording off in Settings doesn't bring it up right away.
                 val recordingAtStart = remember { settings.routeTracking }
-                val offer = ui.phase == Phase.Ready && !settings.routeOffered && !recordingAtStart
+                var offerAnswered by remember { mutableStateOf(false) }
+                val offer = ui.phase == Phase.Ready && !settings.routeDeclined && !recordingAtStart && !offerAnswered
                 when (ui.phase) {
                     Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LionLogo(96.dp) }
                     Phase.SignedOut -> SignInScreen(vm, ui, settings)
@@ -122,7 +123,12 @@ fun LionFlowRoot(vm: AppViewModel, activity: Platform) {
                     Phase.Locked -> LockScreen(vm, settings)
                     Phase.Ready -> if (!offer) MainShell(vm, ui, settings)
                 }
-                if (ui.phase == Phase.Ready) no.lionflow.app.ui.screens.RouteOffer(vm, settings, offer)
+                if (ui.phase == Phase.Ready) no.lionflow.app.ui.screens.RouteOffer(vm, settings, offer) { offerAnswered = true }
+                // The same page when route recording is turned on in Settings.
+                if (ui.phase == Phase.Ready) vm.routeDisclosure?.let { then ->
+                    BackHandler { vm.routeDisclosure = null }
+                    no.lionflow.app.ui.screens.RouteDisclosure(onAgree = { vm.routeDisclosure = null; then() }, onNotNow = { vm.routeDisclosure = null })
+                }
                 if (askMapLocation) no.lionflow.app.ui.screens.MapLocationDialog(
                     onAgree = { askMapLocation = false; vm.settings.update { it.copy(mapLocationAsked = true) }; activity.requestLocation() },
                     onNotNow = { askMapLocation = false; vm.settings.update { it.copy(mapLocationAsked = true) } },

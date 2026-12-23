@@ -1446,6 +1446,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (last != null && last < now) { whatsNewSince = last; loadReleases() }
     }
 
+    /** Google Play's prominent disclosure: set while the page is open, run when "Agree" is tapped (Android's question follows). */
+    var routeDisclosure by androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null)
+
     fun dismissWhatsNew() { whatsNewSince = null }
 
     /** Hourly outside temperatures for the Reports tab (epoch hour → °C), and how the lookup stands: "" | loading | nopos | failed. */
