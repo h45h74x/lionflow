@@ -246,10 +246,12 @@ private fun MainShell(vm: AppViewModel, ui: UiState, settings: AppSettings) {
         val screenWidth = maxWidth
         val expanded = maxWidth >= 900.dp
         if (wide) {
-            // Tablet / unfolded foldable: the navigation sits on the right, within thumb reach, with Home at the bottom.
+            // Tablet / unfolded foldable: the navigation sits on the right, within thumb reach, with Home at the bottom
+            // (on the left when chosen in Settings → Appearance).
+            val left = settings.menuLeft
             Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(vm, ui, settings, wide = true, expanded = expanded) }
-                Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
+                if (!left) Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(vm, ui, settings, wide = true, expanded = expanded) }
+                if (!left) Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
                 Column(
                     Modifier.width(88.dp).fillMaxHeight().softShadow(androidx.compose.ui.graphics.RectangleShape, 8.dp).background(c.nav).windowInsetsPadding(WindowInsets.systemBars).padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -260,6 +262,8 @@ private fun MainShell(vm: AppViewModel, ui: UiState, settings: AppSettings) {
                         for (item in railTabs.filter { Caps.tab(it.tab, ui.status) }.reversed()) RailItem(item, ui.tab == item.tab) { vm.setTab(item.tab) }
                     }
                 }
+                if (left) Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
+                if (left) Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(vm, ui, settings, wide = true, expanded = expanded) }
             }
         } else {
             Column(Modifier.fillMaxSize()) {

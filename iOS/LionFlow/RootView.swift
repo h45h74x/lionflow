@@ -196,10 +196,14 @@ private struct MainShell: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 600
             if wide {
-                // iPad: the navigation sits on the right, within thumb reach, with Home at the bottom.
+                // iPad: the navigation sits on the right, within thumb reach, with Home at the bottom (on the left when
+                // chosen in Settings → Appearance).
+                let left = model.prefs.menuLeft
                 HStack(spacing: 0) {
-                    TabContent(wide: true, expanded: geo.size.width >= 900).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea()
+                    if !left {
+                        TabContent(wide: true, expanded: geo.size.width >= 900).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea()
+                    }
                     VStack(spacing: 14) {
                         LionLogo(32)
                         Spacer()
@@ -211,6 +215,10 @@ private struct MainShell: View {
                     .frame(width: 88)
                     .frame(maxHeight: .infinity)
                     .background(c.nav.ignoresSafeArea())
+                    if left {
+                        Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea()
+                        TabContent(wide: true, expanded: geo.size.width >= 900).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             } else {
                 VStack(spacing: 0) {

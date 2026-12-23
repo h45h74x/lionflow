@@ -284,6 +284,7 @@ struct SettingsView: View {
                 let dark = c.isDark
                 model.update { $0.theme = v ? "system" : (dark ? "dark" : "light") }
             }
+            ToggleRow(title: "Menu on the left", subtitle: "When the screen is wide (a tablet, an unfolded phone or sideways), the menu sits on the right unless this is on", on: model.prefs.menuLeft) { v in model.update { $0.menuLeft = v } }
             // The accent colour: a slider through the colour wheel, light colours only.
             VStack(spacing: 8) {
                 HStack(spacing: 8) {

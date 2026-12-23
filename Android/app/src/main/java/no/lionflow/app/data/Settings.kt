@@ -20,6 +20,8 @@ data class AppSettings(
     val autoTagRoute: Boolean = false,
     /** Ask for the security code (or fingerprint) when the app opens. */
     val appLock: Boolean = true,
+    /** On a tablet or an unfolded foldable, the menu on the left instead of the right. */
+    val menuLeft: Boolean = false,
     val bioUnlock: Boolean = true,
     val remoteConfirm: Boolean = true,
     val remoteBioOnly: Boolean = true,
@@ -132,6 +134,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         autoTagTrips = p.getBoolean("autoTagTrips", false),
         autoTagRoute = p.getBoolean("autoTagRoute", false),
         appLock = p.getBoolean("appLock", true),
+        menuLeft = p.getBoolean("menuLeft", false),
         bioUnlock = p.getBoolean("bio", true),
         remoteConfirm = p.getBoolean("remoteConfirm", true),
         remoteBioOnly = p.getBoolean("remoteBio", true),
@@ -224,6 +227,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("autoTagTrips", s.autoTagTrips)
             .putBoolean("autoTagRoute", s.autoTagRoute)
             .putBoolean("appLock", s.appLock)
+            .putBoolean("menuLeft", s.menuLeft)
             .putBoolean("bio", s.bioUnlock)
             .putBoolean("remoteConfirm", s.remoteConfirm)
             .putBoolean("remoteBio", s.remoteBioOnly)
