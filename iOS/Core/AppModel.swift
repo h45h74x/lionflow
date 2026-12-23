@@ -342,8 +342,9 @@ final class AppModel: ObservableObject {
         }
         ui.vehicle = api.cachedVehicle()
         ui.vehicles = api.cachedVehicles()
-        // The app is locked with the security code (or Face ID) once remote control is set up.
-        ui.phase = remote.hasPin ? .locked : .ready
+        // The app is locked with the security code (or Face ID) once remote control is set up,
+        // unless that is turned off in Settings. Remote actions ask on their own.
+        ui.phase = remote.hasPin && settings.value.appLock ? .locked : .ready
         if ui.phase == .ready { onUnlocked() }
     }
 

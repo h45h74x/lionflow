@@ -295,7 +295,8 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 }
                 "security" -> {
                     GroupCard {
-                        ToggleRow("Unlock with fingerprint", "Instead of typing your security code", s.bioUnlock) { v -> set { it.copy(bioUnlock = v) } }
+                        ToggleRow("Lock the app", "Ask for the security code when LionFlow opens. When off, anyone who can use this phone can open it", s.appLock) { v -> set { it.copy(appLock = v) } }
+                        if (s.appLock) ToggleRow("Unlock with fingerprint", "Instead of typing your security code", s.bioUnlock) { v -> set { it.copy(bioUnlock = v) } }
                         ToggleRow("Confirm remote actions", "Lock, unlock, climate and charging need confirmation", s.remoteConfirm) { v -> set { it.copy(remoteConfirm = v) } }
                         ToggleRow("Fingerprint only", "Skip the code — your fingerprint confirms remote actions", s.remoteBioOnly, showDivider = true) { v -> set { it.copy(remoteBioOnly = v) } }
                         LinkRow(if (vm.remoteReady) "Remote control is set up" else "Set up remote control", if (vm.remoteReady) "Set up again with a new SMS code" else "SMS code + MyPeugeot security code", LfIcons.Shield) {

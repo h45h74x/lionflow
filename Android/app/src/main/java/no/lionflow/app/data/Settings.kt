@@ -18,6 +18,8 @@ data class AppSettings(
     val autoTagTrips: Boolean = false,
     /** Auto-tagging goes by where a trip started and ended (needs route tracking). */
     val autoTagRoute: Boolean = false,
+    /** Ask for the security code (or fingerprint) when the app opens. */
+    val appLock: Boolean = true,
     val bioUnlock: Boolean = true,
     val remoteConfirm: Boolean = true,
     val remoteBioOnly: Boolean = true,
@@ -129,6 +131,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         autoRefresh = p.getBoolean("auto", true),
         autoTagTrips = p.getBoolean("autoTagTrips", false),
         autoTagRoute = p.getBoolean("autoTagRoute", false),
+        appLock = p.getBoolean("appLock", true),
         bioUnlock = p.getBoolean("bio", true),
         remoteConfirm = p.getBoolean("remoteConfirm", true),
         remoteBioOnly = p.getBoolean("remoteBio", true),
@@ -220,6 +223,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("auto", s.autoRefresh)
             .putBoolean("autoTagTrips", s.autoTagTrips)
             .putBoolean("autoTagRoute", s.autoTagRoute)
+            .putBoolean("appLock", s.appLock)
             .putBoolean("bio", s.bioUnlock)
             .putBoolean("remoteConfirm", s.remoteConfirm)
             .putBoolean("remoteBio", s.remoteBioOnly)

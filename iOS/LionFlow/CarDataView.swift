@@ -17,7 +17,22 @@ struct CarDataCard: View {
         // Some cars don't report it: then the weather where the car is.
         if let t = st.outsideTempC ?? model.ui.weather?.tempC { out.append(("Outside", fmtTemp(t, model.prefs))) }
         if let b = battery12(st) { out.append(("12 V battery", b)) }
+        if let t = EngineTemps.coolant(st.raw) { out.append(("Coolant", fmtTemp(t, model.prefs))) }
+        if let t = EngineTemps.oil(st.raw) { out.append(("Engine oil", fmtTemp(t, model.prefs))) }
         return out
+    }
+
+    private func cellRow(_ row: [(String, String)], columns: Int) -> some View {
+        HStack(spacing: 8) {
+            ForEach(row, id: \.0) { cell in
+                VStack(alignment: .leading, spacing: 0) {
+                    Plain(cell.1).font(LfType.label).foregroundColor(c.text).lineLimit(1)
+                    T(cell.0).font(LfType.tiny).foregroundColor(c.muted).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(row.count..<max(columns, row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+        }
     }
 
     var body: some View {
@@ -33,17 +48,9 @@ struct CarDataCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     LfIcon(LfIcons.chevron, c.muted, 16)
                 }
-                if !list.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(list, id: \.0) { cell in
-                            VStack(alignment: .leading, spacing: 0) {
-                                Plain(cell.1).font(LfType.label).foregroundColor(c.text).lineLimit(1)
-                                T(cell.0).font(LfType.tiny).foregroundColor(c.muted).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
+                // Three to a row; the second row keeps the columns of the first.
+                if !list.isEmpty { cellRow(Array(list.prefix(3)), columns: min(3, list.count)) }
+                if list.count > 3 { cellRow(Array(list.dropFirst(3)), columns: 3) }
             }
             .sheet(isPresented: $open) {
                 CarDataSheet { open = false }
@@ -114,6 +121,8 @@ private func plainRows(_ st: VehicleStatus, _ s: AppSettings) -> [RowSection] {
         ("Ignition", st.ignition.map { tr($0) }),
         ("Speed", (st.moving || (speed ?? 0) > 0.5) ? fmtSpeed(speed ?? 0, s) : tr("Parked")),
         ("Outside", st.outsideTempC.map { fmtTemp($0, s) }),
+        ("Coolant", EngineTemps.coolant(st.raw).map { fmtTemp($0, s) }),
+        ("Engine oil", EngineTemps.oil(st.raw).map { fmtTemp($0, s) }),
         ("Pre-heating", Caps.climate(st) ? onOff(st.preconditioningOn) : nil),
         ("Fog lights", fog),
         ("Privacy mode", st.privacyState.map { tr($0) }),

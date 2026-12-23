@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import no.lionflow.app.data.AppSettings
 import no.lionflow.app.data.HomeLayout
 import no.lionflow.app.model.CarData
+import no.lionflow.app.model.EngineTemps
 import no.lionflow.app.model.FuelStats
 import no.lionflow.app.model.VehicleStatus
 import no.lionflow.app.ui.AppViewModel
@@ -244,13 +245,19 @@ internal fun CarDataCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
             // Some cars don't report it: then the weather where the car is.
             (st.outsideTempC ?: ui.weather?.tempC)?.let { "Outside" to fmtTemp(it, s) },
             battery12(st)?.let { "12 V battery" to it },
+            EngineTemps.coolant(st.raw)?.let { "Coolant" to fmtTemp(it, s) },
+            EngineTemps.oil(st.raw)?.let { "Engine oil" to fmtTemp(it, s) },
         )
-        if (cells.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            cells.forEach { (label, value) ->
-                Column(Modifier.weight(1f)) {
-                    androidx.compose.material3.Text(value, style = Type.label, color = c.text, maxLines = 1)
-                    Text(label, style = Type.tiny, color = c.muted, maxLines = 1)
+        // Three to a row; the second row keeps the columns of the first.
+        cells.chunked(3).forEachIndexed { i, row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (label, value) ->
+                    Column(Modifier.weight(1f)) {
+                        androidx.compose.material3.Text(value, style = Type.label, color = c.text, maxLines = 1)
+                        Text(label, style = Type.tiny, color = c.muted, maxLines = 1)
+                    }
                 }
+                if (i > 0) repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -291,6 +298,8 @@ private fun plainRows(st: VehicleStatus, s: AppSettings): List<Pair<String, List
         "Ignition" to st.ignition?.let { tr(it) },
         "Speed" to (if (st.moving || (speed ?: 0.0) > 0.5) fmtSpeed(speed ?: 0.0, s) else tr("Parked")),
         "Outside" to st.outsideTempC?.let { fmtTemp(it, s) },
+        "Coolant" to EngineTemps.coolant(st.raw)?.let { fmtTemp(it, s) },
+        "Engine oil" to EngineTemps.oil(st.raw)?.let { fmtTemp(it, s) },
         "Pre-heating" to (if (Caps.climate(st)) onOff(st.preconditioningOn) else null),
         "Fog lights" to (if (st.raw.optJSONObject("lightingSystem")?.has("fog") == true) onOff(st.fogLightsOn.isNotEmpty()) else null),
         "Privacy mode" to st.privacyState?.let { tr(it) },

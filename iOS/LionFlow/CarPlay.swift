@@ -265,6 +265,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             ("Odometer", st.odometerKm.map { fmtDistance($0, s) }),
             ("Next service", st.kmToService.map { fmtDistance($0, s) }),
             ("12 V battery", Battery12.reading(st.raw).map(Battery12.label)),
+            ("Coolant", EngineTemps.coolant(st.raw).map { fmtTemp($0, s) }),
+            ("Engine oil", EngineTemps.oil(st.raw).map { fmtTemp($0, s) }),
         ]
         rows = rows.filter { $0.1 != nil }
         let items = rows.prefix(10).map { CPInformationItem(title: tr($0.0), detail: $0.1) }

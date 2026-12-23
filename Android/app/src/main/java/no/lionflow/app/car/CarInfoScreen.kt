@@ -94,6 +94,8 @@ internal class CarInfoScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) 
         add("Next service", listOfNotNull(st.kmToService?.let { fmtDistance(it, s) }, st.daysToService?.let { tr("{0} days").replace("{0}", "${it.roundToInt()}") }).joinToString(" · ").ifEmpty { null })
         add("Doors", CarHub.doorsLine(st), if (st.openDoors.isNotEmpty() || st.locked == false) Tone.WARN else Tone.TEXT)
         add("Outside", st.outsideTempC?.let { fmtTemp(it, s) })
+        add("Coolant", no.lionflow.app.model.EngineTemps.coolant(raw)?.let { fmtTemp(it, s) })
+        add("Engine oil", no.lionflow.app.model.EngineTemps.oil(raw)?.let { fmtTemp(it, s) })
         add("Pre-heating", tr(if (st.preconditioningOn) "On" else "Off"), if (st.preconditioningOn) Tone.WARN else Tone.TEXT)
         // The 12 V battery, when the car shares it (as volts, or as a level).
         val v12 = no.lionflow.app.model.Battery12.reading(raw)

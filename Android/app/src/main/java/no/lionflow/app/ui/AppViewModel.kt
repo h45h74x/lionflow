@@ -242,8 +242,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val v = api.cachedVehicle()
         _ui.update { it.copy(vehicle = v, vehicles = api.cachedVehicles()) }
-        // The app is locked with the MyPeugeot security code (or fingerprint) once remote control is set up.
-        _ui.update { it.copy(phase = if (remote.hasPin) Phase.Locked else Phase.Ready) }
+        // The app is locked with the MyPeugeot security code (or fingerprint) once remote control is set up,
+        // unless that is turned off in Settings. Remote actions ask on their own (see Confirm).
+        _ui.update { it.copy(phase = if (remote.hasPin && settings.value.appLock) Phase.Locked else Phase.Ready) }
         if (_ui.value.phase == Phase.Ready) onUnlocked()
     }
 

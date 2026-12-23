@@ -452,7 +452,10 @@ struct SettingsView: View {
         let s = model.prefs
         let bio = platform.biometricName
         GroupCard {
-            ToggleRow(title: "Unlock with \(bio)", subtitle: "Instead of typing your security code", on: s.bioUnlock) { v in model.update { $0.bioUnlock = v } }
+            ToggleRow(title: "Lock the app", subtitle: "Ask for the security code when LionFlow opens. When off, anyone who can use this phone can open it", on: s.appLock) { v in model.update { $0.appLock = v } }
+            if s.appLock {
+                ToggleRow(title: "Unlock with \(bio)", subtitle: "Instead of typing your security code", on: s.bioUnlock) { v in model.update { $0.bioUnlock = v } }
+            }
             ToggleRow(title: "Confirm remote actions", subtitle: "Lock, unlock, climate and charging need confirmation", on: s.remoteConfirm) { v in model.update { $0.remoteConfirm = v } }
             ToggleRow(title: "\(bio) only", subtitle: "Skip the code — \(bio) confirms remote actions", on: s.remoteBioOnly) { v in model.update { $0.remoteBioOnly = v } }
             if #available(iOS 16.0, *) {

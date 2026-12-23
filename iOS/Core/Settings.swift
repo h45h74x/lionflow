@@ -11,6 +11,8 @@ struct AppSettings: Equatable {
     var autoTagTrips = false
     var keepTrips = false             // save the trips downloaded from Peugeot on this phone (the server keeps ~2 months)
     var autoTagRoute = false
+    /** Ask for the security code (or Face ID) when the app opens. */
+    var appLock = true
     var bioUnlock = true
     var remoteConfirm = true
     var remoteBioOnly = true
@@ -88,7 +90,7 @@ struct AppSettings: Equatable {
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
     ]
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
-        ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
+        ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("appLock", \.appLock), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
         ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
         ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("nPlugIn", \.notifyPlugIn), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),
