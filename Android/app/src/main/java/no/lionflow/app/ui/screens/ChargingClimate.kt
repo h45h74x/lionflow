@@ -320,6 +320,30 @@ private fun TimeToTarget(ui: UiState, s: AppSettings) {
     }
 }
 
+/** A camp mode choice as a drop-down menu, like "Stop at battery level". */
+@Composable
+private fun CampPick(label: String, value: String, options: List<Pair<String, () -> Unit>>) {
+    val c = LocalLf.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { open = true }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+            Text("$value ▾", style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (text, pick) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(text, style = Type.body, color = c.text) },
+                    onClick = { open = false; pick() },
+                )
+            }
+        }
+    }
+}
+
 /** Camp mode: LionFlow keeps starting pre-heating again so the cabin stays warm or cool for hours. */
 @Composable
 private fun CampModeCard(batteryPct: Double?) {
@@ -363,6 +387,16 @@ private fun CampModeCard(batteryPct: Double?) {
                     }
                 }
             }
+            var pause by remember { mutableStateOf(no.lionflow.app.work.CampMode.pauseMin(app)) }
+            CampPick("Pause between rounds", if (pause == 0) "None" else "$pause min",
+                listOf(0, 10, 15, 20, 30, 45, 60).map { m -> (if (m == 0) "None" else "$m min") to { pause = m; no.lionflow.app.work.CampMode.setPauseMin(app, m) } })
+            var endHour by remember { mutableStateOf(no.lionflow.app.work.CampMode.endHour(app)) }
+            CampPick("End at", if (endHour < 0) "No end time" else "%02d:00".format(endHour),
+                (listOf(-1) + (4..11)).map { h -> (if (h < 0) "No end time" else "%02d:00".format(h)) to { endHour = h; no.lionflow.app.work.CampMode.setEndHour(app, h) } })
+            var endTemp by remember { mutableStateOf(no.lionflow.app.work.CampMode.endTemp(app)) }
+            CampPick("End when it is this warm outside", endTemp?.let { "$it °C" } ?: "Off",
+                (listOf<Int?>(null) + listOf(0, 5, 10, 15, 20)).map { t -> (t?.let { "$it °C" } ?: "Off") to { endTemp = t; no.lionflow.app.work.CampMode.setEndTemp(app, t) } })
+            Text("A pause uses less battery: LionFlow waits that long after the car stops pre-heating before starting it again. The outside temperature is the one the car reports.", style = Type.tiny, color = c.muted)
             Text("LionFlow checks the car every few minutes and starts pre-heating again when it stops. The phone needs internet, and Android must let LionFlow run in the background. There can be short pauses between rounds.", style = Type.tiny, color = c.muted)
             Text("You get a notification every hour while camp mode is on.", style = Type.tiny, color = c.muted)
             if (batteryPct != null && batteryPct <= min) Text("The battery is already at or below this level.", style = Type.tiny, color = c.orangeInk)

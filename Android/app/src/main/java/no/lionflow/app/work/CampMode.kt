@@ -35,6 +35,15 @@ object CampMode {
     private const val K_FAILS = "campFails"
     private const val K_REMIND = "campRemind"
     private const val K_PCT = "campPct"
+    /** Minutes to wait after the car stopped pre-heating before it is started again (0: right away). */
+    private const val K_PAUSE = "campPauseMin"
+    /** When the car was first seen with pre-heating stopped (0: not since the last round). */
+    private const val K_OFF_AT = "campOffAt"
+    /** The hour camp mode ends at (-1: no end time), and that time as a moment once camp mode is on. */
+    private const val K_END_HOUR = "campEndHour"
+    private const val K_END_AT = "campEndAt"
+    /** Camp mode ends when it is this warm outside (°C, -100: never). */
+    private const val K_END_TEMP = "campEndTemp"
     private const val WORK = "camp_mode"
     private const val CHECK_MIN = 5L
     private const val RESEND_MS = 6 * 60_000L
@@ -48,6 +57,27 @@ object CampMode {
     fun isOn(app: LionFlowApp) = app.settings.raw(K_ON) == "1"
     fun minPct(app: LionFlowApp) = app.settings.raw(K_MIN).toIntOrNull() ?: 70
     fun setMinPct(app: LionFlowApp, pct: Int) = app.settings.setRaw(K_MIN, pct.coerceIn(10, 80).toString())
+    fun pauseMin(app: LionFlowApp) = (app.settings.raw(K_PAUSE).toIntOrNull() ?: 0).coerceIn(0, 120)
+    fun setPauseMin(app: LionFlowApp, min: Int) { app.settings.setRaw(K_PAUSE, min.coerceIn(0, 120).toString()) }
+    fun endHour(app: LionFlowApp) = (app.settings.raw(K_END_HOUR).toIntOrNull() ?: -1).let { if (it in 0..23) it else -1 }
+    fun setEndHour(app: LionFlowApp, hour: Int) {
+        app.settings.setRaw(K_END_HOUR, (if (hour in 0..23) hour else -1).toString())
+        if (isOn(app)) app.settings.setRaw(K_END_AT, endAtFrom(hour, System.currentTimeMillis()).toString())
+    }
+    fun endTemp(app: LionFlowApp) = app.settings.raw(K_END_TEMP).toIntOrNull()?.takeIf { it in -30..40 }
+    fun setEndTemp(app: LionFlowApp, temp: Int?) { app.settings.setRaw(K_END_TEMP, (temp?.takeIf { it in -30..40 } ?: -100).toString()) }
+
+    /** The next time the clock shows [hour]:00 after [now] (0: no end time). */
+    private fun endAtFrom(hour: Int, now: Long): Long {
+        if (hour !in 0..23) return 0L
+        val cal = java.util.Calendar.getInstance().apply {
+            timeInMillis = now
+            set(java.util.Calendar.HOUR_OF_DAY, hour); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis <= now) cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        return cal.timeInMillis
+    }
 
     /** Turns camp mode on and checks the car right away. */
     fun start(app: LionFlowApp) {
@@ -55,7 +85,12 @@ object CampMode {
         app.settings.setRaw(K_LAST, "0")
         app.settings.setRaw(K_FAILS, "0")
         app.settings.setRaw(K_REMIND, System.currentTimeMillis().toString())
-        app.remote.addLog("camp mode: on (ends at ${minPct(app)} %)")
+        app.settings.setRaw(K_OFF_AT, "0")
+        app.settings.setRaw(K_END_AT, endAtFrom(endHour(app), System.currentTimeMillis()).toString())
+        app.remote.addLog("camp mode: on (ends at ${minPct(app)} %" +
+            (if (endHour(app) >= 0) ", at ${"%02d".format(endHour(app))}:00" else "") +
+            (endTemp(app)?.let { ", at $it °C outside" } ?: "") +
+            (if (pauseMin(app) > 0) ", ${pauseMin(app)} min pause between rounds" else "") + ")")
         schedule(app, 0)
     }
 
@@ -115,7 +150,35 @@ object CampMode {
             return "Camp mode ended: the battery is at ${pct.toInt()} % (your limit is $min %)."
         }
         val now = System.currentTimeMillis()
+        val endAt = app.settings.raw(K_END_AT).toLongOrNull() ?: 0L
+        if (endAt > 0 && now >= endAt) {
+            stop(app, "end time", true)
+            return "Camp mode ended at the time you chose."
+        }
+        val warm = endTemp(app)
+        val outside = st.outsideTempC
+        if (warm != null && outside != null && outside >= warm) {
+            stop(app, "${outside.toInt()} °C outside", true)
+            return "Camp mode ended: it is {0} °C outside.".replace("{0}", "${outside.toInt()}")
+        }
         val last = app.settings.raw(K_LAST).toLongOrNull() ?: 0L
+        if (st.preconditioningOn) {
+            app.settings.setRaw(K_OFF_AT, "0")
+            // Already on when camp mode started: the pause counts from the end of that round too.
+            if (last == 0L) app.settings.setRaw(K_LAST, "1")
+        }
+        val pause = pauseMin(app)
+        if (!st.preconditioningOn && now - last > RESEND_MS && pause > 0 && last > 0) {
+            // A pause between rounds (to use less battery): counted from when the car was first seen stopped.
+            val offAt = app.settings.raw(K_OFF_AT).toLongOrNull() ?: 0L
+            if (offAt == 0L) {
+                app.settings.setRaw(K_OFF_AT, now.toString())
+                app.remote.addLog("camp mode: pre-heating stopped, next start in about $pause min")
+                schedule(app, CHECK_MIN)
+                return null
+            }
+            if (now - offAt < pause * 60_000L) { schedule(app, CHECK_MIN); return null }
+        }
         if (!st.preconditioningOn && now - last > RESEND_MS) {
             app.settings.setRaw(K_LAST, now.toString())
             val r = app.remote.preconditioning(true, st.programsJson())
