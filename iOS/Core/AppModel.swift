@@ -1547,11 +1547,12 @@ final class AppModel: ObservableObject {
     /// waits. At most 3 tries 5 minutes apart for the same thing. The notification at the end of each charging time
     /// (ChargeWindowAlert) covers the times the iPhone doesn't let LionFlow read the car.
     private func chargeWindowIfNeeded(_ st: VehicleStatus) {
+        let held = heldAtLimit(st)   // first, so it is also cleared on unplugging when the times are off
         let ws = ChargeTimes.windows(prefs)
         guard !ws.isEmpty, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st), st.energyType != "Fuel" else { return }
         let inside = ChargeTimes.inside(ChargeTimes.minutesNow(), ws)
         let pct = st.batteryPct ?? 0
-        let overLimit = prefs.chargeLimitOn && pct >= Double(prefs.chargeLimitPct - 1)
+        let overLimit = prefs.chargeLimitOn && (pct >= Double(prefs.chargeLimitPct - 1) || held)
         let what: String
         if st.isCharging && !inside { what = "stop" }
         else if inside && st.plugged && !st.isCharging && st.chargingStatus != "Finished" && !overLimit && pct < 99 { what = "start" }
@@ -1567,6 +1568,26 @@ final class AppModel: ObservableObject {
             s.chargingStatus = what == "stop" ? "Stopped" : "InProgress"
             return s
         }) { p in await self.remote.charging(what == "start", h, m, p) }
+    }
+
+    /// Called when the charge-limit notification's "Stop charging" stops the car: remembers "<limit %>,<% when stopped>".
+    func markStoppedAtLimit(_ st: VehicleStatus) {
+        guard prefs.chargeLimitOn, let pct = st.batteryPct else { return }
+        settings.setRaw("chargeLimitHeld", "\(prefs.chargeLimitPct),\(pct)")
+    }
+
+    /// True while the car is still plugged in after it was stopped at the charge limit, and the level hasn't dropped
+    /// since. The stop can come a little before the limit, so without this the charging times saw "plugged in, waiting,
+    /// below the limit" and started it again: charge, stop, charge. Cleared when unplugged or the limit changes.
+    func heldAtLimit(_ st: VehicleStatus) -> Bool {
+        let p = settings.raw("chargeLimitHeld").split(separator: ",").map(String.init)
+        guard p.count == 2, let limit = Int(p[0]), let stoppedAt = Double(p[1]) else { return false }
+        if !st.plugged || !prefs.chargeLimitOn || limit != prefs.chargeLimitPct {
+            settings.setRaw("chargeLimitHeld", "")
+            return false
+        }
+        guard let pct = st.batteryPct else { return true }
+        return pct > stoppedAt - 3
     }
 
     /// "Always charge right away": when the car is plugged in and waits for its own scheduled start (the car can

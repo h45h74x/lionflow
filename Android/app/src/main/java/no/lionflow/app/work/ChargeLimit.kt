@@ -75,6 +75,22 @@ object ChargeLimit {
     private const val K_FORCE = "chargeForceState"   // "<what>,<time of last try>,<tries>"
     private const val K_STOPPED = "chargeLimitStopped" // "<% when stopped>,<time>,<restarts>"
     private const val K_RESTORE = "chargeLimitRestore" // "1" or "1,<time of last try>,<tries>": put the car back on its daily limit once unplugged
+    private const val K_HELD = "chargeLimitHeld"       // "<limit %>,<% when stopped>": LionFlow stopped this plug-in at the limit
+
+    /**
+     * True while the car is still plugged in after LionFlow stopped it at the limit, and the level hasn't dropped since.
+     * The stop comes a little before the limit (see overLimit), so without this the charging times saw "plugged in,
+     * waiting, below the limit" and started it again: charge, stop, charge. Cleared when unplugged or the limit changes.
+     */
+    fun heldAtLimit(app: LionFlowApp, st: VehicleStatus): Boolean {
+        val p = app.settings.raw(K_HELD).split(",")
+        val limit = p.getOrNull(0)?.toIntOrNull() ?: return false
+        val stoppedAt = p.getOrNull(1)?.toDoubleOrNull() ?: return false
+        val s = app.settings.value
+        if (!st.plugged || !s.chargeLimitOn || limit != s.chargeLimitPct) { app.settings.setRaw(K_HELD, ""); return false }
+        val pct = st.batteryPct ?: return true
+        return pct > stoppedAt - 3
+    }
 
     /** After LionFlow stopped a forced charge: once the car is unplugged, put it back on its daily limit. Returns true when it acted. */
     suspend fun restoreWhenUnplugged(app: LionFlowApp, st: VehicleStatus): Boolean {
@@ -144,7 +160,7 @@ object ChargeLimit {
         val windowOk = ChargeWindow.allowedNow(s)
         val what = when {
             st.chargeType != "Full" && (st.isCharging || st.chargingStatus == "Finished") -> "full"
-            st.chargeType == "Full" && st.chargingStatus == "Finished" && !st.isCharging && windowOk -> "start"
+            st.chargeType == "Full" && st.chargingStatus == "Finished" && !st.isCharging && windowOk && !heldAtLimit(app, st) -> "start"
             else -> return null
         }
         val p = app.settings.raw(K_FORCE).split(",")
@@ -193,6 +209,7 @@ object ChargeLimit {
             app.remote.addLog("charge limit $limit % → try ${s.tries + 1}: ${if (ok) "sent (delay to %02d:%02d)".format(h, m) else (r as CommandResult.Failed).reason}")
             if (ok) {
                 app.settings.setRaw(K_STOPPED, "${st.batteryPct ?: 0.0},${System.currentTimeMillis()},0")
+                app.settings.setRaw(K_HELD, "$limit,${st.batteryPct ?: 0.0}")
                 verifyLater(app)
             }
             // Forced mode: the car stays on "charge to 100 %" until it's unplugged. Switching it back to its daily limit

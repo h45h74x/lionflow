@@ -116,7 +116,7 @@ final class ChargeStop: ObservableObject {
     /// The "Stop charging" button. Reads the car first and acts only on that fresh status, never on what was read
     /// before. If the car can't be read, nothing is sent and a notification says so.
     @MainActor
-    func stop(_ model: AppModel, vin: String?) async {
+    func stop(_ model: AppModel, vin: String?, atLimit: Bool = false) async {
         let before = model.ui.lastRefresh
         // Started by the tap, the app may already be reading the car: wait for that read instead of skipping it.
         for _ in 0..<40 {
@@ -136,6 +136,8 @@ final class ChargeStop: ObservableObject {
             say(tr("Set up remote control first (Settings › Security)"))
             return
         }
+        // Only the charge limit's notification: the end of a charging time must not hold the next one back.
+        if atLimit { model.markStoppedAtLimit(st) }
         model.charging(false)
         // Wait for the car's answer while iOS lets the app run (the app says itself if it didn't go through).
         for _ in 0..<40 {
@@ -178,8 +180,9 @@ final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         let vin = response.notification.request.content.userInfo["vin"] as? String
+        let atLimit = response.notification.request.identifier.hasPrefix(ChargeStopIds.request(""))
         Task { @MainActor in
-            await ChargeStop.shared.stop(AppHolder.shared.model, vin: vin)
+            await ChargeStop.shared.stop(AppHolder.shared.model, vin: vin, atLimit: atLimit)
             completionHandler()
         }
     }

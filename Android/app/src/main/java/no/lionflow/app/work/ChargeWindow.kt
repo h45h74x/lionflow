@@ -73,11 +73,12 @@ object ChargeWindow {
     /** Called on every background status check. Returns a short message when it acted, else null. */
     suspend fun check(app: LionFlowApp, st: VehicleStatus): String? {
         val s = app.settings.value
+        val held = ChargeLimit.heldAtLimit(app, st)   // first, so it is also cleared on unplugging when the times are off
         if (!s.chargeWindowOn || !app.remote.isSetUp || sending) return null
         val now = minutesNow()
         val ws = windows(s)
         val inWindow = ChargeTimes.inside(now, ws)
-        val overLimit = s.chargeLimitOn && (st.batteryPct ?: 0.0) >= s.chargeLimitPct - 1
+        val overLimit = s.chargeLimitOn && ((st.batteryPct ?: 0.0) >= s.chargeLimitPct - 1 || held)
         val what = when {
             st.isCharging && !inWindow -> "stop"
             inWindow && st.plugged && !st.isCharging && st.chargingStatus != "Finished" && !overLimit && (st.batteryPct ?: 0.0) < 99 -> "start"
