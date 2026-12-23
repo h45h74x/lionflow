@@ -57,11 +57,20 @@ fun rememberRouteSetup(vm: AppViewModel, s: AppSettings): RouteSetup {
     var tick by remember { mutableIntStateOf(0) }
     var pick by remember { mutableStateOf(false) }
 
-    val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    // Android sometimes refuses "all the time" at once without showing its page (when location was turned off for the
+    // app earlier). An answer that quick wasn't given by a person: then show the way to the setting instead.
+    var bgAskedAt by remember { mutableStateOf(0L) }
+    var goToSettings by remember { mutableStateOf(false) }
+    val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        tick++
+        if (!granted && !RouteService.hasBackgroundLocation(ctx) && android.os.SystemClock.elapsedRealtime() - bgAskedAt < 700) goToSettings = true
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         tick++
-        if (RouteService.hasLocation(ctx) && !RouteService.hasBackgroundLocation(ctx) && Build.VERSION.SDK_INT >= 29)
+        if (RouteService.hasLocation(ctx) && !RouteService.hasBackgroundLocation(ctx) && Build.VERSION.SDK_INT >= 29) {
+            bgAskedAt = android.os.SystemClock.elapsedRealtime()
             bgLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
         if (RouteService.hasBluetooth(ctx) && s.routeBtAddr.isEmpty()) pick = true
     }
     val askAll: () -> Unit = {
@@ -76,6 +85,22 @@ fun rememberRouteSetup(vm: AppViewModel, s: AppSettings): RouteSetup {
         if (RouteService.hasLocation(ctx) && RouteService.hasBackgroundLocation(ctx)) then() else vm.routeDisclosure = then
     }
 
+    if (goToSettings) {
+        val c = LocalLf.current
+        AlertDialog(
+            onDismissRequest = { goToSettings = false }, containerColor = c.card,
+            title = { Text("Route tracking", color = c.text) },
+            text = { Text("On the next screens, allow location and choose \"Allow all the time\".", style = Type.body, color = c.text) },
+            confirmButton = { TextButton(onClick = {
+                goToSettings = false
+                try {
+                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) { }
+            }) { Text("Continue", color = c.accentInk) } },
+            dismissButton = { TextButton(onClick = { goToSettings = false }) { Text("Not now", color = c.muted) } },
+        )
+    }
     if (pick) BluetoothPicker(s.routeBtAddr, onDismiss = { pick = false }) { addr, name ->
         vm.settings.update { it.copy(routeBtAddr = addr, routeBtName = name) }
         pick = false
