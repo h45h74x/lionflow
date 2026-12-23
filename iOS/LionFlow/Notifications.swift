@@ -77,6 +77,16 @@ final class CarNotifier {
             }
         }
 
+        // Plug-in reminder: once a day, at the time chosen (or the first read after it), if the car isn't plugged
+        // in and the battery is low. Not only after a change, so it also comes on the first read.
+        if s.notifyPlugIn,
+           let day = PlugInReminder.dueDay(nowMin: ChargeTimes.minutesNow(), today: PlugInReminder.localDay(), at: s.plugInAt,
+                                           lastDay: Int64(model.settings.raw("plugInDay"))),
+           PlugInReminder.needsPlugging(energyType: st.energyType, plugged: st.plugged, batteryPct: st.batteryPct, belowPct: s.plugInBelowPct) {
+            model.settings.setRaw("plugInDay", String(day))
+            post("lf.plugIn", "Plug in the car", tr("The battery is at {0} % and the car isn't plugged in.").replacingOccurrences(of: "{0}", with: pct))
+        }
+
         let next = State(charging: st.chargingStatus ?? "", precond: st.preconditioningOn, unlockedSince: unlockedSince,
                          unlockedReport: unlockedReport, unlockedNotified: unlockedSince > 0 && warned, odo: odo,
                          low: lowNow, service: serviceSoon)

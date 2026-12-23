@@ -31,6 +31,10 @@ data class AppSettings(
     val notifyUnlocked: Boolean = true,
     val notifyLowBattery: Boolean = true,
     val notifyService: Boolean = false,
+    /** Plug-in reminder: at [plugInAt] (minutes after midnight), if the car isn't plugged in and below [plugInBelowPct]. */
+    val notifyPlugIn: Boolean = false,
+    val plugInAt: Int = 21 * 60 + 30,
+    val plugInBelowPct: Int = 40,
     val carName: String = "My Peugeot",
     val wakeOnOpen: Boolean = true,
     /**
@@ -136,6 +140,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         notifyUnlocked = p.getBoolean("nLock", true),
         notifyLowBattery = p.getBoolean("nLow", true),
         notifyService = p.getBoolean("nService", false),
+        notifyPlugIn = p.getBoolean("nPlugIn", false),
+        plugInAt = p.getInt("plugInAt", 21 * 60 + 30),
+        plugInBelowPct = p.getInt("plugInBelowPct", 40),
         carName = p.getString("carName", "My Peugeot") ?: "My Peugeot",
         wakeOnOpen = p.getBoolean("wakeOnOpen", true),
         smartMode = p.getString("smartMode", "") ?: "",
@@ -222,6 +229,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("nLock", s.notifyUnlocked)
             .putBoolean("nLow", s.notifyLowBattery)
             .putBoolean("nService", s.notifyService)
+            .putBoolean("nPlugIn", s.notifyPlugIn)
+            .putInt("plugInAt", s.plugInAt)
+            .putInt("plugInBelowPct", s.plugInBelowPct)
             .putString("carName", s.carName)
             .putBoolean("wakeOnOpen", s.wakeOnOpen)
             .putString("smartMode", s.smartMode)

@@ -26,6 +26,10 @@ struct AppSettings: Equatable {
     var notifyUnlocked = true
     var notifyLowBattery = true
     var notifyService = false
+    /** Plug-in reminder: at `plugInAt` (minutes after midnight), if the car isn't plugged in and below `plugInBelowPct`. */
+    var notifyPlugIn = false
+    var plugInAt = 21 * 60 + 30
+    var plugInBelowPct = 40
     var carName = "My Peugeot"
     var wakeOnOpen = true
     /** Smart pre-heat schedule: "" = off, "below" = only when colder than smartTemp, "above" = only when warmer. */
@@ -86,7 +90,7 @@ struct AppSettings: Equatable {
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
         ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
         ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
-        ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
+        ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("nPlugIn", \.notifyPlugIn), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),
         ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeWindow2On", \.chargeWindow2On), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
         ("bannerDriving", \.bannerDriving), ("bannerPrivacy", \.bannerPrivacy), ("bannerFog", \.bannerFog),
@@ -94,6 +98,7 @@ struct AppSettings: Equatable {
     private static let ints: [(String, WritableKeyPath<AppSettings, Int>)] = [
         ("smartTemp", \.smartTemp), ("bgWakeHours", \.bgWakeHours), ("chargeLimitPct", \.chargeLimitPct), ("chargeWindowFrom", \.chargeWindowFrom),
         ("chargeWindowTo", \.chargeWindowTo), ("chargeWindow2From", \.chargeWindow2From), ("chargeWindow2To", \.chargeWindow2To), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
+        ("plugInAt", \.plugInAt), ("plugInBelowPct", \.plugInBelowPct),
     ]
     private static let doubles: [(String, WritableKeyPath<AppSettings, Double>)] = [
         ("batteryKwh", \.batteryKwh), ("fuelPrice", \.fuelPrice), ("tankLiters", \.tankLiters),

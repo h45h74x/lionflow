@@ -486,6 +486,7 @@ struct SettingsView: View {
             ToggleRow(title: "Low battery", subtitle: "Below 20 %", on: s.notifyLowBattery) { v in
                 CarNotifier.ask(); model.update { $0.notifyLowBattery = v }
             }
+            PlugInReminderRows()
             ToggleRow(title: "Service reminders", subtitle: "Before the next service is due", on: s.notifyService, showDivider: false) { v in
                 CarNotifier.ask(); model.update { $0.notifyService = v }
             }
@@ -816,4 +817,48 @@ private extension Color {
 /// A battery size as typed: "73", or "46.3" with its decimal.
 private func kwhText(_ kwh: Double) -> String {
     kwh.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(kwh)) : String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), kwh)
+}
+
+/// "Plug-in reminder": on/off, the time, and the battery level below which it reminds (like Android's).
+private struct PlugInReminderRows: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.lf) private var c
+    @State private var pickTime = false
+
+    var body: some View {
+        let s = model.prefs
+        VStack(spacing: 0) {
+            ToggleRow(title: "Plug-in reminder", subtitle: "At a set time, if the car isn't plugged in and the battery is low",
+                      on: s.notifyPlugIn, showDivider: !s.notifyPlugIn) { v in
+                CarNotifier.ask(); model.update { $0.notifyPlugIn = v }
+            }
+            if s.notifyPlugIn {
+                HStack(spacing: 12) {
+                    T("Remind at").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                    Plain(TimeFmt.hm(s.plugInAt / 60, s.plugInAt % 60) + " ▾").font(LfType.label).foregroundColor(c.accentInk)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .tap { pickTime = true }
+                Menu {
+                    ForEach([20, 30, 40, 50, 60, 70, 80, 90], id: \.self) { pct in
+                        Button(action: { model.update { $0.plugInBelowPct = pct } }) { Text(verbatim: "\(pct) %") }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        T("If the battery is below").font(LfType.label).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                        Plain("\(s.plugInBelowPct) % ▾").font(LfType.label).foregroundColor(c.accentInk)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                LfDivider()
+            }
+        }
+        .sheet(isPresented: $pickTime) {
+            ScheduledStartSheet(title: "Remind at", hour: s.plugInAt / 60, minute: s.plugInAt % 60, canTurnOff: false,
+                                onSet: { h, m in pickTime = false; model.update { $0.plugInAt = h * 60 + m } },
+                                onTurnOff: {}, onCancel: { pickTime = false })
+        }
+    }
 }

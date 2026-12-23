@@ -287,6 +287,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         ToggleRow("Car left unlocked", "After about 10 minutes parked and unlocked", s.notifyUnlocked) { v -> set { it.copy(notifyUnlocked = v) } }
                         if (showChargingSettings) {
                             ToggleRow("Low battery", "Below 20 %", s.notifyLowBattery) { v -> set { it.copy(notifyLowBattery = v) } }
+                            PlugInReminderRows(s) { block -> set(block); no.lionflow.app.work.PlugInCheck.schedule(ctx, replace = true) }
                         }
                         ToggleRow("Service reminders", "Before the next service is due", s.notifyService, showDivider = false) { v -> set { it.copy(notifyService = v) } }
                     }
@@ -742,3 +743,45 @@ private fun AccentSlider(hue: Int, onHue: (Int) -> Unit) {
 /** A battery size as typed: "73", or "46.3" with its decimal. */
 private fun kwhText(kwh: Double): String =
     if (kwh % 1.0 == 0.0) kwh.toInt().toString() else String.format(java.util.Locale.US, "%.1f", kwh)
+
+/** "Plug-in reminder": on/off, the time, and the battery level below which it reminds. */
+@Composable
+private fun PlugInReminderRows(s: AppSettings, set: ((AppSettings) -> AppSettings) -> Unit) {
+    val c = LocalLf.current
+    var pickTime by remember { mutableStateOf(false) }
+    var pickPct by remember { mutableStateOf(false) }
+    ToggleRow("Plug-in reminder", "At a set time, if the car isn't plugged in and the battery is low", s.notifyPlugIn,
+        showDivider = !s.notifyPlugIn) { v -> set { it.copy(notifyPlugIn = v) } }
+    if (s.notifyPlugIn) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button) { pickTime = true }.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Remind at", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Text(no.lionflow.app.ui.l10n.TimeFmt.hm(s.plugInAt / 60, s.plugInAt % 60) + " ▾",
+                style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
+        }
+        Box {
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { pickPct = true }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("If the battery is below", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Text("${s.plugInBelowPct} % ▾", style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
+            }
+            androidx.compose.material3.DropdownMenu(expanded = pickPct, onDismissRequest = { pickPct = false }) {
+                listOf(20, 30, 40, 50, 60, 70, 80, 90).forEach { pct ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { androidx.compose.material3.Text("$pct %", style = Type.body, color = c.text) },
+                        onClick = { pickPct = false; set { it.copy(plugInBelowPct = pct) } },
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
+    }
+    if (pickTime) ClockDialog("Remind at", s.plugInAt, onClose = { pickTime = false }) { m ->
+        pickTime = false
+        set { it.copy(plugInAt = m) }
+    }
+}

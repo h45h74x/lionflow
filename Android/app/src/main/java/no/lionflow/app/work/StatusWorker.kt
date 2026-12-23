@@ -101,6 +101,9 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 val toFullMin = if (kw > 0.5) (100.0 - (st.batteryPct ?: 0.0)) / 100.0 * no.lionflow.app.model.ChargePower.usableKwh(st) / kw * 60.0 else 20.0
                 ChargeLimitAlarm.schedule(applicationContext, ((toFullMin - 3.0) * 60_000.0).toLong())
             } else ChargeLimitAlarm.cancel(applicationContext)
+            // Plug-in reminder: once a day, at the time chosen, if the car isn't plugged in and the battery is low.
+            PlugInCheck.check(app, st)?.let { notify(PlugInCheck.NOTIFY_ID, "Plug in the car", it) }
+            if (s.notifyPlugIn) PlugInCheck.schedule(app, replace = false)
             if (!anyOn) return Result.success()
             val prev = JSONObject(app.settings.notifySnapshot)
             val now = System.currentTimeMillis()

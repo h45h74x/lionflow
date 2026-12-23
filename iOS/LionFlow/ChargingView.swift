@@ -1301,7 +1301,7 @@ private struct PlaceEditor: View {
 }
 
 /// Picks the car's scheduled start time, like the timer button in the car.
-private struct ScheduledStartSheet: View {
+struct ScheduledStartSheet: View {
     @Environment(\.lf) private var c
     let title: String
     let canTurnOff: Bool
