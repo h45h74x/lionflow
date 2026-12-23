@@ -16,6 +16,8 @@ class FakeCar(
     private val keepAlivesBeforeClose: Int = 1,
     private val tripCount: Int = 0,
     private val storedTrip: Any? = null,
+    /** The trips in the car's queue, oldest first. AckTrip removes the first. Replaces tripCount/storedTrip when given. */
+    stored: List<Any?>? = null,
     /** Reply status by signal; "200" when not listed. */
     private val statuses: Map<String, String> = emptyMap(),
     /** Signals that get no reply. */
@@ -26,7 +28,12 @@ class FakeCar(
     private val notifyBefore: Map<String, List<Any?>> = emptyMap(),
     /** CurrentTrip events sent on the car's own, after the reply to TripCount. */
     private val notifyAfterCount: List<Any?> = emptyList(),
+    /** Signals that get no reply once the session is open (the hello and CarData still answer). */
+    private val silentOpen: Set<String> = emptySet(),
 ) : CeaLink {
+    private val queue = ArrayDeque(stored ?: List(tripCount) { storedTrip })
+    /** Trip numbers acknowledged, in order. */
+    val acked: MutableList<Any?> = Collections.synchronizedList(mutableListOf<Any?>())
     override val name = "TEST CAR"
     override val input = PipedInputStream(1 shl 16)
     private val toPhone = PipedOutputStream(input)
@@ -48,7 +55,6 @@ class FakeCar(
                 while (true) {
                     val m = JSONObject(CeaFrame.read(fromPhone))
                     received += m
-                    everything += m
                     val signal = m.getJSONObject("payload").getJSONArray("query").getJSONObject(0).keys().next()
                     val reply = JSONObject().put("id", m.getString("id")).put("sessionKey", m.getString("sessionKey"))
                         .put("srcid", "cea://TESTUNIT@001122334455:3").put("dstid", "cea://test.app@020000000000:3")
@@ -56,15 +62,19 @@ class FakeCar(
                     fun result(v: Any) = payload.put("result", JSONArray().put(JSONObject().put(signal, v)))
                     if (signal == "CEA.SmartApps.CurrentTrip") subscribeId = m.getString("id")
                     notifyBefore[signal]?.forEach { notify(it) }
-                    if (signal in silent) continue
+                    if (signal in silent || (signal in silentOpen && m.getString("sessionKey") == "test-key")) continue
                     when {
                         m.optString("sessioncmd") == "session.open" ->
                             if (++opens == acceptOpen) reply.put("sessioncmd", "Opened").put("sessionKey", "test-key")
                         signal == "CEA.VehicleData.Configuration.UIN" ->
                             result(JSONObject().put("CarData", "Q0FS").put("CarData_signature", "U0lH"))
                         signal == closeOn -> reply.put("id", "FFFFFFFF").put("sessioncmd", "Closed")
-                        signal == "CEA.SmartApps.TripCount" -> result(tripCount)
-                        signal == "CEA.SmartApps.StoredTrip" -> storedTrip?.let { result(it) }
+                        signal == "CEA.SmartApps.TripCount" -> result(queue.size)
+                        signal == "CEA.SmartApps.StoredTrip" -> queue.firstOrNull()?.let { result(it) }
+                        signal == "CEA.SmartApps.AckTrip" -> {
+                            acked += m.getJSONObject("payload").getJSONArray("query").getJSONObject(0).get(signal)
+                            queue.removeFirstOrNull()
+                        }
                         signal == "CEA.Protocol.SupportedVersions" && m.getString("sessionKey") == "test-key" && ++idle > keepAlivesBeforeClose && !sendingFlag.get() ->
                             reply.put("id", "FFFFFFFF").put("sessioncmd", "Closed")
                     }
@@ -90,9 +100,6 @@ class FakeCar(
     }
 
     companion object {
-        /** Everything any fake car has received, for the "never confirm a trip" check after each test. */
-        val everything: MutableList<JSONObject> = Collections.synchronizedList(mutableListOf<JSONObject>())
-        fun assertNoTripConfirmed() = org.junit.Assert.assertTrue("AckTrip sent", synchronized(everything) { everything.none { "AckTrip" in it.toString() } })
 
         /** A made-up trip as the car sends it. Times are local with a wrong Z. */
         fun trip(number: Int = 7, start: String = "2026-01-02T17:14:42.000Z", end: String = "2026-01-02T17:24:42.000Z"): JSONObject = JSONObject()

@@ -21,6 +21,13 @@ class BtSessionTest {
         BtSession.disconnected(vin); assertFalse(s.isConnected(vin))
     }
 
+    @Test fun connectedAtIsSetAndCleared() {
+        assertNull(s.connectedAt)
+        BtSession.connected(vin, 1234L); assertEquals(1234L, s.connectedAt)
+        BtSession.disconnected("OTHER"); assertEquals(1234L, s.connectedAt)
+        BtSession.disconnected(vin); assertNull(s.connectedAt)
+    }
+
     @Test fun sameTripCountsOnce() {
         BtSession.imported(vin, listOf("a", "b", "a")); BtSession.imported(vin, listOf("b"))
         BtSession.imported("OTHER", listOf("a"))

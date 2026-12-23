@@ -30,6 +30,10 @@ fun BtSessionLine(vin: String?, color: Color, style: TextStyle = Type.tiny) {
             LfIcon(if (connected) LfIcons.Check else LfIcons.Bluetooth, color, 12.dp) // the text carries the meaning
             Text(if (connected) "Connected" else "Not connected", style = style, color = color)
         }
+        s.connectedAt?.takeIf { connected }?.let {
+            val time = java.text.SimpleDateFormat(no.lionflow.app.ui.l10n.TimeFmt.pattern("HH:mm"), no.lionflow.app.ui.l10n.L10n.locale).format(java.util.Date(it))
+            Text("Connected to the car since $time", style = style, color = color)
+        }
         Text("Trips imported this session: ${s.importedCount(vin)}", style = style, color = color)
         s.problems[vin]?.let { Text(it, style = style, color = color) }
         if ((LocalContext.current.applicationContext as? LionFlowApp)?.settings?.value?.rememberMe == false) Text(REMEMBER_OFF, style = style, color = color)

@@ -22,6 +22,8 @@ object CeaLog {
             last[line] = t
         }
         runCatching { sink("car link: $line") }
+        // Debug builds only, so adb logcat / a bugreport shows the link. Lines hold no tokens; a stray VIN is cut to its last 4.
+        if (no.lionflow.app.BuildConfig.DEBUG) runCatching { android.util.Log.i("CeaLog", line.replace(VIN) { "*" + it.value.takeLast(4) }) }
     }
 
     /**
@@ -47,6 +49,7 @@ object CeaLog {
 
     internal fun reset() = synchronized(last) { last.clear() }
 
+    private val VIN = Regex("\\b[A-HJ-NPR-Z0-9]{17}\\b")
     private const val REPEAT_MS = 60_000L
     private val PLAIN = setOf(
         IOException::class.java, EOFException::class.java, CeaRefused::class.java, SecurityException::class.java,

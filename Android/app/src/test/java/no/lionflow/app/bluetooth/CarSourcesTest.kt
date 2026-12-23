@@ -52,6 +52,14 @@ class CarSourcesTest {
         assertTrue(CarSources.forVin("V1")!!.tripsJson("V1").isEmpty())
     }
 
+    @Test fun lastSyncIsLatestOfSnapshotAndSeen() {
+        store.add(car()); store.saveSnapshot("V1", null, null, 500)
+        assertEquals(500L, CarSources.forVin("V1")!!.lastSync("V1"))
+        store.markSeen("V1", 900); assertEquals(900L, CarSources.forVin("V1")!!.lastSync("V1"))
+        store.markSeen("V1", 100); assertEquals(500L, CarSources.forVin("V1")!!.lastSync("V1")) // older seen time loses to the snapshot
+        store.markSeen("V2", 1); assertNull(store.seenAt("V2")) // no car, nothing stored
+    }
+
     @Test fun lastSyncNullBeforeSync() { store.add(car()); assertNull(CarSources.forVin("V1")!!.lastSync("V1")) }
 
     @Test fun beforeInitStoreIsEmptyAndForVinNull() {

@@ -59,6 +59,6 @@ object CarSources {
         }
 
         override fun features(vin: String) = s.get(vin)?.features ?: emptySet()
-        override fun lastSync(vin: String) = s.snapshot(vin)?.syncedAtMillis
+        override fun lastSync(vin: String) = listOfNotNull(s.snapshot(vin)?.syncedAtMillis, s.seenAt(vin)).maxOrNull()
     }
 }

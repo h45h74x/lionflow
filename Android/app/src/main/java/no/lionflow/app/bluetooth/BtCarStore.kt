@@ -30,6 +30,7 @@ class BtCarStore(private val storage: BtStorage) {
     @Synchronized fun remove(vin: String) {
         storage.put(CAR + vin, null)
         storage.put(SNAP + vin, null)
+        storage.put(SEEN + vin, null)
         storage.put(TOKEN + vin, null)
     }
 
@@ -66,6 +67,7 @@ class BtCarStore(private val storage: BtStorage) {
         statusJson?.let { o.put("status", it) }
         tripsJson?.let { o.put("trips", it) }
         storage.put(SNAP + vin, o.toString())
+        CeaLog.add("snapshot saved, ${o.toString().length} bytes")
     }
 
     /**
@@ -113,6 +115,10 @@ class BtCarStore(private val storage: BtStorage) {
         return listOfNotNull(start(cea), cea.optString("id").substringAfterLast('-').toLongOrNull()).any { abs(it - at) <= 1 }
     }
 
+    /** Phone time of the last car connection or received trip (also a repeated one); only while the car exists. */
+    @Synchronized fun markSeen(vin: String, atMillis: Long) { if (get(vin) != null) storage.put(SEEN + vin, atMillis.toString()) }
+    fun seenAt(vin: String): Long? = storage.get(SEEN + vin)?.toLongOrNull()
+
     fun snapshot(vin: String): BtSnapshot? {
         val o = runCatching { JSONObject(storage.get(SNAP + vin) ?: return null) }.getOrNull() ?: return null
         return BtSnapshot(
@@ -139,5 +145,5 @@ class BtCarStore(private val storage: BtStorage) {
         )
     }.getOrNull()
 
-    private companion object { const val CAR = "car:"; const val SNAP = "snap:"; const val TOKEN = "cea:" }
+    private companion object { const val CAR = "car:"; const val SNAP = "snap:"; const val SEEN = "seen:"; const val TOKEN = "cea:" }
 }

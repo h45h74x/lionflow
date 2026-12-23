@@ -19,7 +19,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.*
-import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,8 +55,6 @@ class CeaRobustnessTest {
     private val a = car("TESTVINA000000001", "00:11:22:33:44:55", "", "cust-1")
     private val b = car("TESTVINB000000001", "00:11:22:33:44:66", "2", "cust-2")
 
-    @After fun neverAck() { FakeCar.assertNoTripConfirmed() }
-
     @Before fun setUp() {
         BtSession.reset()
         CeaService.active = null; CeaService.starting = false
@@ -79,6 +76,7 @@ class CeaRobustnessTest {
         val dev = app.getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(mac)
         CeaReceiver().onReceive(app, Intent(action).putExtra(BluetoothDevice.EXTRA_DEVICE, dev))
     }
+    private fun graceOver() { shadowOf(android.os.Looper.getMainLooper()).idleFor(11, java.util.concurrent.TimeUnit.SECONDS) }
     private fun stopped() = shadowOf(app as android.app.Application).nextStoppedService
 
     private val context get() = app as android.app.Application
@@ -86,8 +84,11 @@ class CeaRobustnessTest {
     @Test fun anotherCarLeavingKeepsTheLink() {
         CeaService.active = a
         acl(BluetoothDevice.ACTION_ACL_DISCONNECTED, b.deviceAddress)
+        graceOver()
         assertNull(stopped())
         acl(BluetoothDevice.ACTION_ACL_DISCONNECTED, a.deviceAddress)
+        assertNull("the service waits out the grace", stopped())
+        graceOver()
         assertNotNull(stopped())
     }
 
@@ -95,6 +96,7 @@ class CeaRobustnessTest {
         CeaService.active = a
         CarSources.store().remove(a.vin)
         acl(BluetoothDevice.ACTION_ACL_DISCONNECTED, a.deviceAddress)
+        graceOver()
         assertNotNull(stopped())
     }
 

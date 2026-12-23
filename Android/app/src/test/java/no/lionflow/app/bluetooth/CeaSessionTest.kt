@@ -1,11 +1,14 @@
 package no.lionflow.app.bluetooth
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Test
 
@@ -17,14 +20,15 @@ class CeaSessionTest {
     private val asked = mutableListOf<Pair<String, Boolean>>()
 
     private val trips = mutableListOf<JSONObject>()
+    private val backups = mutableListOf<JSONObject>()
     private var onTrip: (JSONObject) -> Unit = { trips += it }
+    private var backup: (JSONObject) -> Unit = { backups += it }
 
     @Before fun reset() = BtSession.reset()
-    @After fun neverAck() { FakeCar.assertNoTripConfirmed() }
 
     private fun session(car: FakeCar, give: JSONObject? = token) = CeaSession(
         car.input, car.output, car.name, "001122334455", "test.app",
-        token = { data, rejected -> asked += data to rejected; give }, onOpen = { opened++ }, onTrip = { onTrip(it) },
+        token = { data, rejected -> asked += data to rejected; give }, onOpen = { opened++ }, onTrip = { onTrip(it) }, backup = { backup(it) },
         timeoutMs = 300, keepAliveMs = 20,
     )
 
@@ -54,16 +58,50 @@ class CeaSessionTest {
     private fun numbers() = trips.map { it.getInt(number) }
     private fun keptAlive(car: FakeCar) = signals(car).last() == "CEA.Protocol.SupportedVersions"
 
-    @Test fun syncAsksInOrderAndReadsOneStoredTrip() = runBlocking {
-        val car = FakeCar(tripCount = 3, storedTrip = FakeCar.trip(1))
+    @Test fun syncAsksInOrderAndReadsEveryStoredTripAcknowledgingEach() = runBlocking {
+        val car = FakeCar(stored = listOf(FakeCar.trip(1), FakeCar.trip(2), FakeCar.trip(3)))
         session(car).run()
         val sync = sent(car).drop(3).take(4)
         assertEquals(SYNC + "CEA.SmartApps.StoredTrip", signals(car).subList(3, 7))
         assertEquals(listOf("SET", "SUBSCRIBE", "GET", "GET"), sync.map { it.getJSONObject("payload").getString("type") })
         assertEquals(1, sync[0].getJSONObject("payload").getJSONArray("query").getJSONObject(0).getInt("CEA.SmartApps.activate"))
-        assertEquals(1, signals(car).count { it == "CEA.SmartApps.StoredTrip" })
-        assertEquals(listOf(1), numbers())
+        val tail = "CEA.SmartApps.StoredTrip" to "CEA.SmartApps.AckTrip"
+        // Per trip: read, ack, count again; the car is empty at the end.
+        assertEquals(List(3) { listOf(tail.first, tail.second, "CEA.SmartApps.TripCount") }.flatten(), signals(car).drop(7))
+        assertEquals(listOf(1, 2, 3), numbers())
+        assertEquals(listOf(1, 2, 3), backups.map { it.getInt(number) })
+        assertEquals(listOf<Any?>(1, 2, 3), car.acked.toList())
         assertTrue(keptAlive(car))
+    }
+
+    @Test fun aFailingStoreMeansNoAck() = runBlocking {
+        onTrip = { error("disk full") }
+        val car = FakeCar(stored = listOf(FakeCar.trip(1), FakeCar.trip(2)))
+        session(car).run()
+        assertEquals(1, backups.size) // the loop stops at the first trip
+        assertTrue(car.acked.isEmpty())
+        assertEquals(1, signals(car).count { it == "CEA.SmartApps.StoredTrip" })
+        assertTrue(keptAlive(car))
+    }
+
+    @Test fun aFailingBackupMeansNeitherStoreNorAck() = runBlocking {
+        backup = { error("no space") }
+        val car = FakeCar(stored = listOf(FakeCar.trip(1)))
+        session(car).run()
+        assertTrue(trips.isEmpty())
+        assertTrue(car.acked.isEmpty())
+        assertTrue(keptAlive(car))
+    }
+
+    @Test fun aMissedKeepAliveDoesNotEndTheSession() = runBlocking {
+        val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
+        CeaLog.reset(); CeaLog.sink = { lines += it }
+        val car = FakeCar(silentOpen = setOf("CEA.Protocol.SupportedVersions"))
+        val job = launch(Dispatchers.IO) { runCatching { session(car).run() } }
+        withTimeout(10_000) { while (lines.none { "keep-alive missed" in it }) delay(20) }
+        assertTrue(job.isActive)
+        car.close() // the read error is what ends a session
+        withTimeout(10_000) { job.join() }
     }
 
     @Test fun noTripsMeansNoStoredTrip() = runBlocking {
@@ -122,13 +160,6 @@ class CeaSessionTest {
         session(car).run()
         assertTrue(keptAlive(car))
         assertEquals(1, sent(car).filter { "StoredTrip" in it.toString() }.map { it.getString("id") }.distinct().size)
-    }
-
-    @Test fun aFailingStoreKeepsTheSession() = runBlocking {
-        onTrip = { error("disk full") }
-        val car = FakeCar(tripCount = 1, storedTrip = FakeCar.trip(1))
-        session(car).run()
-        assertTrue(keptAlive(car))
     }
 
     @Test fun carClosingDuringTheSyncEndsTheSessionNormally() = runBlocking {

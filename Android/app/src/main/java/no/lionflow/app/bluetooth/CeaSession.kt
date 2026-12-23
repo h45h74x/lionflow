@@ -23,8 +23,8 @@ import org.json.JSONObject
 class CeaRefused(message: String) : IOException(message)
 
 /**
- * One session with the car over an open link: hello, CarData, session.open, one read of the trips, then keep-alive
- * until the car closes. It confirms no trip, so the car keeps them all for other apps.
+ * One session with the car over an open link: hello, CarData, session.open, then every stored trip (read, back up,
+ * store, AckTrip), then keep-alive until the car closes or the link drops. A missed keep-alive only gets logged.
  */
 class CeaSession(
     private val input: InputStream,
@@ -36,8 +36,10 @@ class CeaSession(
     /** The token to send for this CarData, or null when there is none. [rejected]: the car refused the last one. */
     private val token: suspend (carData: String, rejected: Boolean) -> JSONObject?,
     private val onOpen: () -> Unit,
-    /** A trip the car sent, stored or just ended. */
+    /** A trip the car sent, stored or just ended. Throws when it could not be saved: the trip is then not acknowledged. */
     private val onTrip: (JSONObject) -> Unit = {},
+    /** The raw copy written before each acknowledgement (see [TripBackup]). Throws when it failed: nothing is acknowledged then. */
+    private val backup: (JSONObject) -> Unit = {},
     private val timeoutMs: Long = 6_000,
     private val keepAliveMs: Long = 7_000,
 ) {
@@ -77,7 +79,8 @@ class CeaSession(
                 // While idle the car sends trip events, and the end of the session.
                 val closed = await(keepAliveMs) { m -> isClosed(m).also { if (!it && isNotify(m)) take(m, CURRENT_TRIP) } }
                 if (closed != null) return CeaLog.add("in: session closed by the car after $keepAlives keep-alives")
-                request(get(VERSIONS), quiet = true)
+                // Only a read error ends the session: a car that is slow to answer may still send the end of a drive.
+                if (send(get(VERSIONS), quiet = true) == null) CeaLog.add("keep-alive missed after $keepAlives, link kept")
                 keepAlives++
             }
         } catch (e: CeaRefused) {
@@ -85,14 +88,55 @@ class CeaSession(
         }
     }
 
-    /** Subscribes to ended drives and reads the oldest stored trip. The next one would need AckTrip, which is never sent. */
+    /** Subscribes to ended drives, then reads every stored trip: back it up, store it, only then AckTrip, until the car has none. */
     private suspend fun sync() {
         step(message("SET", ACTIVATE, 1))
         step(message("SUBSCRIBE", CURRENT_TRIP, ""), alsoOk = "409") // 409: the subscription exists already
-        val reply = step(get(TRIP_COUNT)) ?: return
-        val count = (result(reply, TRIP_COUNT) as? Number)?.toInt() ?: return CeaLog.add("trip count: bad data")
+        var count = tripCount() ?: return
         CeaLog.add("trips stored in the car: $count")
-        if (count > 0) step(get(STORED_TRIP))?.let { take(it, STORED_TRIP) }
+        var done = 0
+        var last: Any? = null
+        while (count > 0) {
+            if (done >= MAX_TRIPS) return CeaLog.add("trip loop: safety cap of $MAX_TRIPS reached, $count left in the car")
+            val trip = step(get(STORED_TRIP))?.let { result(it, STORED_TRIP) as? JSONObject } ?: return CeaLog.add("trip loop: no usable trip, stopped with $count in the car")
+            val number = trip.opt(TRIP_NUMBER)
+            if (number == null || number == last) return CeaLog.add("trip loop: no new trip number, stopped with $count in the car")
+            CeaLog.add("in: trip data ${CeaLog.word(STORED_TRIP)}")
+            if (!keep(trip)) return CeaLog.add("trip loop: not saved, trip stays in the car")
+            if (step(message("SET", ACK_TRIP, number)) == null) return CeaLog.add("trip loop: AckTrip not confirmed, stopped")
+            CeaLog.add("AckTrip confirmed")
+            last = number
+            done++
+            count = tripCount() ?: return
+        }
+        CeaLog.add("trip loop done: $done acknowledged, car has $count")
+    }
+
+    private suspend fun tripCount(): Int? {
+        val reply = step(get(TRIP_COUNT)) ?: return null
+        return (result(reply, TRIP_COUNT) as? Number)?.toInt().also { if (it == null) CeaLog.add("trip count: bad data") }
+    }
+
+    /** Raw backup first, then the store. True when both worked: only then may the car forget the trip. */
+    private fun keep(trip: JSONObject): Boolean {
+        try {
+            backup(trip)
+            CeaLog.add("trip backup written")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CeaLog.add("trip backup failed: ${CeaLog.error(e)}")
+            return false
+        }
+        try {
+            onTrip(trip)
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CeaLog.add("trip not stored: ${CeaLog.error(e)}")
+            return false
+        }
     }
 
     /** The reply when the car answered with success. A failed step is logged and the session goes on. */
@@ -104,16 +148,12 @@ class CeaSession(
         return null
     }
 
+    /** A trip from the CurrentTrip event: backed up and stored, but left in the car; the next connect's loop acknowledges it. */
     private fun take(m: JSONObject, signal: String) {
         // No object: the null event that follows each trip.
         val trip = result(m, signal) as? JSONObject ?: return
-        try {
-            onTrip(trip)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            CeaLog.add("trip not stored: ${CeaLog.error(e)}")
-        }
+        CeaLog.add("in: trip data ${CeaLog.word(signal)}")
+        keep(trip)
     }
 
     private suspend fun open(token: JSONObject) =
@@ -204,5 +244,8 @@ class CeaSession(
         const val CURRENT_TRIP = "CEA.SmartApps.CurrentTrip"
         const val TRIP_COUNT = "CEA.SmartApps.TripCount"
         const val STORED_TRIP = "CEA.SmartApps.StoredTrip"
+        const val ACK_TRIP = "CEA.SmartApps.AckTrip"
+        const val TRIP_NUMBER = "CEA.SmartApps.TripNumber"
+        const val MAX_TRIPS = 50
     }
 }

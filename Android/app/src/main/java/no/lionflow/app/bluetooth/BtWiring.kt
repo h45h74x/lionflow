@@ -22,8 +22,9 @@ object BtWiring {
     /** Stores a trip the car sent, unless the car was removed or signed out. Nothing about the trip is logged. */
     fun saveTrip(api: StellantisApi, car: BtCar, trip: JSONObject) {
         val t = CeaTrip.from(trip) ?: return CeaLog.add("trip from the car: not usable")
+        CarSources.store().markSeen(car.vin, System.currentTimeMillis())
         val added = CarSources.store().mergeIf(car.vin, listOf(t.trip), t.status, t.statusAt) { owns(api, car) }
-            ?: return CeaLog.add("trip from the car: nothing new to store")
+            ?: return CeaLog.add("trip from the car: nothing new to store").also { BtSession.dataChanged(car.vin) }
         BtSession.imported(car.vin.uppercase(), added)
         BtSession.dataChanged(car.vin)
         CeaLog.add("trip from the car stored, new trips: ${added.size}")

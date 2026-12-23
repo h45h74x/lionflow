@@ -13,6 +13,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -47,7 +49,7 @@ class CeaReceiver : BroadcastReceiver() {
         val dev: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             else intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)) ?: return CeaLog.add("$what: ignored, no device given")
         // Leaving is matched against the car being served, so it also works after sign-out or removal.
-        if (intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) CeaService.stopFor(ctx) { it.deviceAddress == dev.address }
+        if (intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED) CeaService.stopAfterGrace(ctx) { it.deviceAddress == dev.address }
         if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
         val cars = CarSources.store().all()
         val car = cars.firstOrNull { it.deviceAddress == dev.address && BtWiring.owns(app.api, it) }
@@ -118,9 +120,11 @@ class CeaService : Service() {
         CeaLog.add("RFCOMM listening")
         listener = l
         val tokens = BtWiring.tokens(app)
+        val tripBackup = TripBackup(SecureBtStorage(applicationContext, TripBackup.FILE))
         job = scope.launch {
             try {
-                CeaServer.serve(l, car, packageName, onTrip = { BtWiring.saveTrip(app.api, car, it) }) { carData, rejected ->
+                CeaServer.serve(l, car, packageName, onTrip = { BtWiring.saveTrip(app.api, car, it) },
+                    backup = { tripBackup.save(car.vin, it) }) { carData, rejected ->
                     tokens.tokenFor(car, carData, rejected)
                 }
             } catch (e: CancellationException) {
@@ -191,6 +195,7 @@ class CeaService : Service() {
 
         fun start(ctx: Context, car: BtCar) {
             active = car
+            cancelGrace() // the car is back
             starting = true
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, CeaService::class.java).putExtra(EXTRA_VIN, car.vin))
@@ -201,15 +206,51 @@ class CeaService : Service() {
             }
         }
 
+        /**
+         * The car's Bluetooth connection dropped. The socket's read error ends the session, so a trip-end event sent in
+         * the last second is still read; the service stops once no session is running after the grace time.
+         */
+        fun stopAfterGrace(ctx: Context, match: (BtCar) -> Boolean) {
+            val car = active ?: return
+            if (!match(car)) return
+            val app = ctx.applicationContext
+            cancelGrace()
+            CeaLog.add("service: car disconnected, grace of ${GRACE_MS / 1000} s started")
+            val check = object : Runnable {
+                override fun run() {
+                    if (active?.vin != car.vin) { pending = null; return }
+                    if (BtSession.state.value.connectedVin != null) {
+                        CeaLog.add("service: grace over, session still reading, waiting")
+                        handler.postDelayed(this, GRACE_MS)
+                        return
+                    }
+                    pending = null
+                    CeaLog.add("service: grace expired, stopping")
+                    stopFor(app) { it.vin == car.vin }
+                }
+            }
+            pending = check
+            handler.postDelayed(check, GRACE_MS)
+        }
+
+        private fun cancelGrace() {
+            pending?.let { handler.removeCallbacks(it); CeaLog.add("service: grace cancelled") }
+            pending = null
+        }
+
         /** Stops the link when the served car [match]es: it left, was removed, or its account signed out. */
         fun stopFor(ctx: Context, match: (BtCar) -> Boolean) {
             val car = active ?: return
             if (!match(car)) return
+            cancelGrace()
             CeaLog.add("service: stop requested (car left, removed or signed out)")
             active = null
             // Android crashes an app that stops a foreground service before it has called startForeground.
             if (!starting) ctx.stopService(Intent(ctx, CeaService::class.java))
         }
+        private const val GRACE_MS = 10_000L
+        private val handler get() = Handler(Looper.getMainLooper()) // not cached: a new main Looper per Robolectric test
+        private var pending: Runnable? = null
         private const val CHANNEL = "car_link"
         private const val ID = 43
         private val SERVICE: UUID = UUID.fromString("9c551414-03eb-11e7-93ae-92361f002671")

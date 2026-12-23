@@ -11,6 +11,7 @@ object BtSession {
     data class State(
         val connectedVin: String? = null, val imported: Set<Pair<String, String>> = emptySet(),
         val problems: Map<String, String> = emptyMap(),
+        val connectedAt: Long? = null, // phone time the current connection opened
     ) {
         fun isConnected(vin: String?) = vin != null && vin == connectedVin
         fun importedCount(vin: String) = imported.count { it.first == vin }
@@ -24,10 +25,15 @@ object BtSession {
     val changed = _changed.asSharedFlow()
     fun dataChanged(vin: String) { _changed.tryEmit(vin) }
 
-    fun connected(vin: String) = _state.update { it.copy(connectedVin = vin, problems = it.problems - vin) }
+    /** Also counts as a sync (phone time), so Home's "Updated" moves even when the car sends no new trip. */
+    fun connected(vin: String, now: Long = System.currentTimeMillis()) {
+        CarSources.store().markSeen(vin, now)
+        _state.update { it.copy(connectedVin = vin, connectedAt = now, problems = it.problems - vin) }
+        dataChanged(vin)
+    }
     /** Why the car link doesn't work (English, shown translated); null clears it. */
     fun problem(vin: String, text: String?) = _state.update { it.copy(problems = if (text == null) it.problems - vin else it.problems + (vin to text)) }
-    fun disconnected(vin: String) = _state.update { if (it.connectedVin == vin) it.copy(connectedVin = null) else it }
+    fun disconnected(vin: String) = _state.update { if (it.connectedVin == vin) it.copy(connectedVin = null, connectedAt = null) else it }
 
     /** [ids] are trips that were not stored before; one already counted stays counted once. */
     fun imported(vin: String, ids: Collection<String>) = _state.update { s -> s.copy(imported = s.imported + ids.map { vin to it }) }

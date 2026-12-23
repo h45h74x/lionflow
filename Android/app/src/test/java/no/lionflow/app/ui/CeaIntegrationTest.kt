@@ -28,7 +28,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,8 +60,6 @@ class CeaIntegrationTest {
     private lateinit var api: StellantisApi
     // Owned by the second account, with a brand and country unlike the active account's.
     private val car = BtCar("TESTVIN0000000001", "c", BtEnergy.Petrol, "00:11:22:33:44:55", emptySet(), "cust-2", "2", "opel", "DE")
-
-    @After fun neverAck() { FakeCar.assertNoTripConfirmed() }
 
     @Before fun setUp() {
         BtSession.reset()
@@ -124,9 +121,11 @@ class CeaIntegrationTest {
         assertNull(CarSources.store().token(car.vin))
     }
 
+    private val backedUp = mutableListOf<JSONObject>()
+
     private suspend fun drive(fake: FakeCar) {
         val tokens = tokens()
-        CeaServer.serve(FakeListener(fake), car, "test.app", onTrip = { BtWiring.saveTrip(api, car, it) }) { data, rejected ->
+        CeaServer.serve(FakeListener(fake), car, "test.app", onTrip = { BtWiring.saveTrip(api, car, it) }, backup = { backedUp += it }) { data, rejected ->
             tokens.tokenFor(car, data, rejected)
         }
     }
@@ -135,7 +134,10 @@ class CeaIntegrationTest {
         val lines = mutableListOf<String>()
         CeaLog.reset()
         CeaLog.sink = { lines += it }
-        repeat(2) { drive(FakeCar(tripCount = 1, storedTrip = FakeCar.trip())) }
+        val cars = List(2) { FakeCar(tripCount = 1, storedTrip = FakeCar.trip()) }
+        cars.forEach { drive(it) }
+        assertEquals("each read trip is backed up before its ack", 2, backedUp.size)
+        cars.forEach { assertEquals("each trip is acked once", listOf<Any?>(7), it.acked.toList()) }
         val snap = CarSources.store().snapshot(car.vin)!!
         assertEquals(1, org.json.JSONArray(snap.tripsJson).length())
         assertEquals(12343.3, JSONObject(snap.statusJson!!).getJSONObject("odometer").getDouble("mileage"), 0.0)
@@ -277,6 +279,7 @@ class CeaIntegrationTest {
         CeaService.active = car
         api.forgetSignIn("2")
         bluetooth(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(11, java.util.concurrent.TimeUnit.SECONDS) // the disconnect grace
         assertNotNull(shadowOf(app).nextStoppedService)
     }
 
