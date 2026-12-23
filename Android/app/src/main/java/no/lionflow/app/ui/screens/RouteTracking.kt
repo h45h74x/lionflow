@@ -26,7 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,34 +59,10 @@ import no.lionflow.app.ui.theme.Type
 fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
     val c = LocalLf.current
     val ctx = LocalContext.current
-    var tick by remember { mutableIntStateOf(0) } // re-read permissions after each request
-    var pick by remember { mutableStateOf(false) }
-    // Google Play's prominent disclosure: shown in the app before Android asks for location (including all the time).
-    var disclose by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun set(block: (AppSettings) -> AppSettings) = vm.settings.update(block)
+    val setup = rememberRouteSetup(vm, s)
 
-    val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        tick++
-        if (RouteService.hasLocation(ctx) && !RouteService.hasBackgroundLocation(ctx) && Build.VERSION.SDK_INT >= 29)
-            bgLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-        if (RouteService.hasBluetooth(ctx) && s.routeBtAddr.isEmpty()) pick = true
-    }
-    fun askAll() {
-        val perms = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        launcher.launch(perms.toTypedArray())
-    }
-
-    fun withDisclosure(then: () -> Unit) {
-        if (RouteService.hasLocation(ctx) && RouteService.hasBackgroundLocation(ctx)) then() else disclose = then
-    }
-
-    tick.let { } // read so permission state recomposes
+    setup.tick.let { } // read so permission state recomposes
     val loc = RouteService.hasLocation(ctx)
     val bg = RouteService.hasBackgroundLocation(ctx)
     val bt = RouteService.hasBluetooth(ctx)
@@ -115,19 +90,19 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
         Box(Modifier.fillMaxWidth().bringIntoViewRequester(bring).onSizeChanged { rowSize = it }
             .drawBehind { drawRect(c.accent.copy(alpha = 0.45f * flash.value)) }) {
             ToggleRow("Record routes", "Uses your phone's GPS while it's connected to the car over Bluetooth. Routes stay on this phone.", s.routeTracking) { on ->
-                if (on) withDisclosure { set { it.copy(routeTracking = true) }; askAll() }
+                if (on) setup.enable()
                 else { set { it.copy(routeTracking = false) }; RouteService.stop(ctx) }
             }
         }
         if (s.routeTracking) {
-            Column(Modifier.fillMaxWidth().clickable { if (bt) pick = true else askAll() }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(Modifier.fillMaxWidth().clickable { if (bt) setup.pickCar() else setup.withDisclosure { setup.askAll() } }.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Text("Car's Bluetooth", style = Type.label, color = c.text)
                 Text(s.routeBtName.ifEmpty { "Tap to choose your car" }, style = Type.small, color = if (s.routeBtName.isEmpty()) c.accentInk else c.muted)
             }
             // By hand: for a drive the Bluetooth connection didn't start (Android Auto came up before LionFlow, say).
             val rec by RouteService.recording.collectAsState()
             Divider()
-            Row(Modifier.fillMaxWidth().clickable { if (!RouteService.toggle(ctx)) askAll() }.padding(horizontal = 16.dp, vertical = 12.dp),
+            Row(Modifier.fillMaxWidth().clickable { if (!RouteService.toggle(ctx)) setup.withDisclosure { setup.askAll() } }.padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(12.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (rec) androidx.compose.ui.graphics.Color(0xFFE53935) else c.line2))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -145,10 +120,10 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
                 Divider()
                 Text("Needs permission: ${missing.joinToString(", ") { no.lionflow.app.ui.l10n.L10n.tr(it) }} — tap to fix", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
                     modifier = Modifier.fillMaxWidth().clickable {
-                        withDisclosure {
+                        setup.withDisclosure {
                             if (loc && !bg && Build.VERSION.SDK_INT >= 30) {
                                 ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                            } else askAll()
+                            } else setup.askAll()
                         }
                     }.padding(horizontal = 16.dp, vertical = 12.dp))
             }
@@ -157,32 +132,11 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
                 modifier = Modifier.fillMaxWidth().clickable { no.lionflow.app.route.Routes.deleteAll(ctx); vm.reloadRoutes() }.padding(horizontal = 16.dp, vertical = 12.dp))
         }
     }
-
-    disclose?.let { then ->
-        AlertDialog(
-            onDismissRequest = { disclose = null }, containerColor = c.card,
-            title = { Text("How LionFlow uses your location", color = c.text) },
-            text = {
-                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-                    Text("LionFlow collects location data to record your driving routes, even when the app is closed or not in use, while your phone is connected to your car over Bluetooth.", style = Type.small, color = c.text)
-                    Text("This location data is used only to show each drive as a route on a map, with its distance, under History. It is stored only on this phone, is never sent to LionFlow or anyone else, is not used for ads, and you can delete it at any time.", style = Type.small, color = c.text)
-                    Text("On the next screens, allow location and choose \"Allow all the time\".", style = Type.small, color = c.muted)
-                }
-            },
-            confirmButton = { TextButton(onClick = { disclose = null; then() }) { Text("Continue", color = c.accentInk) } },
-            dismissButton = { TextButton(onClick = { disclose = null }) { Text("Not now", color = c.muted) } },
-        )
-    }
-
-    if (pick) BluetoothPicker(s.routeBtAddr, onDismiss = { pick = false }) { addr, name ->
-        set { it.copy(routeBtAddr = addr, routeBtName = name) }
-        pick = false
-    }
 }
 
 @SuppressLint("MissingPermission")
 @Composable
-private fun BluetoothPicker(selected: String?, onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
+internal fun BluetoothPicker(selected: String?, onDismiss: () -> Unit, onPick: (String, String) -> Unit) {
     val ctx = LocalContext.current
     val devices = remember {
         try {

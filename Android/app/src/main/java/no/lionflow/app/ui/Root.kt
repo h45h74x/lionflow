@@ -77,7 +77,19 @@ val LocalPlatform = staticCompositionLocalOf<Platform> { error("No platform") }
 val LocalConfirm = staticCompositionLocalOf<(String, () -> Unit) -> Unit> { { _, action -> action() } }
 
 @Composable
-fun LionFlowRoot(vm: AppViewModel, platform: Platform) {
+fun LionFlowRoot(vm: AppViewModel, activity: Platform) {
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
+    var askMapLocation by remember { mutableStateOf(false) }
+    // Every question for location goes through a short explanation first.
+    val platform = remember(activity) {
+        object : Platform by activity {
+            override fun requestLocation() {
+                val has = androidx.core.content.ContextCompat.checkSelfPermission(appCtx, android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (has) activity.requestLocation() else askMapLocation = true
+            }
+        }
+    }
     val settings by vm.settings.state.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
     var pinFor by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -99,16 +111,25 @@ fun LionFlowRoot(vm: AppViewModel, platform: Platform) {
         CompositionLocalProvider(LocalPlatform provides platform, LocalConfirm provides confirm) {
             val c = LocalLf.current
             Box(Modifier.fillMaxSize().background(c.bg)) {
+                // First time with a car: offer route recording, with the location it needs explained.
+                val offer = ui.phase == Phase.Ready && !settings.routeOffered && !settings.routeTracking
+                // Already on from an earlier version: that counts as answered.
+                LaunchedEffect(settings.routeTracking) { if (settings.routeTracking && !settings.routeOffered) vm.settings.update { it.copy(routeOffered = true) } }
                 when (ui.phase) {
                     Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LionLogo(96.dp) }
                     Phase.SignedOut -> SignInScreen(vm, ui, settings)
                     Phase.SetupRemote -> RemoteSetupScreen(vm, ui)
                     Phase.Locked -> LockScreen(vm, settings)
-                    Phase.Ready -> MainShell(vm, ui, settings)
+                    Phase.Ready -> if (!offer) MainShell(vm, ui, settings)
                 }
+                if (ui.phase == Phase.Ready) no.lionflow.app.ui.screens.RouteOffer(vm, settings, offer)
+                if (askMapLocation) no.lionflow.app.ui.screens.MapLocationDialog(
+                    onAgree = { askMapLocation = false; vm.settings.update { it.copy(mapLocationAsked = true) }; activity.requestLocation() },
+                    onNotNow = { askMapLocation = false; vm.settings.update { it.copy(mapLocationAsked = true) } },
+                )
                 // After an update: what changed since the version last opened.
                 val since = vm.whatsNewSince
-                if (since != null && ui.phase == Phase.Ready && (ui.update == null || ui.updateDismissed)) {
+                if (since != null && !offer && ui.phase == Phase.Ready && (ui.update == null || ui.updateDismissed)) {
                     val list = vm.releases.filter { it.versionCode > since && it.versionCode <= no.lionflow.app.BuildConfig.VERSION_CODE }
                     if (list.isNotEmpty()) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { vm.dismissWhatsNew() }, containerColor = c.card,
@@ -118,7 +139,7 @@ fun LionFlowRoot(vm: AppViewModel, platform: Platform) {
                     )
                 }
                 val upd = ui.update
-                if (upd != null && !ui.updateDismissed) {
+                if (upd != null && !offer && !ui.updateDismissed) {
                     val busy = ui.updateStatus?.let { it.startsWith("Downloading") || it.startsWith("Installing") } == true
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { if (!busy) vm.dismissUpdate() },

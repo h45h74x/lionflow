@@ -78,6 +78,8 @@ data class AppSettings(
     val serviceMonths: Int = 0,         // service interval in months; 0 = default
     val keepTrips: Boolean = false,     // save the trips downloaded from Peugeot on this phone (the server keeps ~2 months)
     val routeTracking: Boolean = false, // record routes with the phone's GPS while connected to the car over Bluetooth
+    val routeOffered: Boolean = false,  // the first-time screen about recording routes (location in the background) was answered
+    val mapLocationAsked: Boolean = false, // the map explained once why it asks for location
     val routeBtAddr: String = "",       // the car's Bluetooth address
     val routeBtName: String = "",
     val batteryKwh: Double = 0.0,       // usable battery size for kW maths; 0 = use what the car reports (else 73)
@@ -173,6 +175,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         chargeWindow2From = p.getInt("chargeWindow2From", 12 * 60),
         chargeWindow2To = p.getInt("chargeWindow2To", 14 * 60),
         routeTracking = p.getBoolean("routeTracking", false),
+        routeOffered = p.getBoolean("routeOffered", false),
+        mapLocationAsked = p.getBoolean("mapLocationAsked", false),
         keepTrips = p.getBoolean("keepTrips", false),
         oilChangeMillis = p.getLong("oilChangeMillis", 0L),
         serviceKm = p.getInt("serviceKm", 0),
@@ -261,6 +265,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putInt("chargeWindow2From", s.chargeWindow2From)
             .putInt("chargeWindow2To", s.chargeWindow2To)
             .putBoolean("routeTracking", s.routeTracking)
+            .putBoolean("routeOffered", s.routeOffered)
+            .putBoolean("mapLocationAsked", s.mapLocationAsked)
             .putBoolean("keepTrips", s.keepTrips)
             .putLong("oilChangeMillis", s.oilChangeMillis)
             .putInt("serviceKm", s.serviceKm)

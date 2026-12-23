@@ -229,7 +229,8 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         }
     }
     LaunchedEffect(Unit) {
-        if (ui.myLat == null) platform.requestLocation()
+        // By itself only the first time; after "Not now" the position button asks.
+        if (ui.myLat == null && !vm.settings.state.value.mapLocationAsked) platform.requestLocation()
         if (ui.chargers.isEmpty()) vm.loadChargers()
     }
 
