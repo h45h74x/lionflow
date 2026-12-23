@@ -24,7 +24,7 @@ interface CeaListener : Closeable {
 /** Takes the car's connections one at a time until the listener is closed. */
 object CeaServer {
     suspend fun serve(
-        listener: CeaListener, car: BtCar, appId: String,
+        listener: CeaListener, car: BtCar, appId: String, onTrip: (JSONObject) -> Unit = {},
         token: suspend (carData: String, rejected: Boolean) -> JSONObject?,
     ) {
         while (true) {
@@ -45,7 +45,7 @@ object CeaServer {
                 try {
                     CeaSession(
                         link.input, link.output, link.name, link.address.replace(":", "").uppercase(), appId, token,
-                        onOpen = { BtSession.connected(car.vin) },
+                        onOpen = { BtSession.connected(car.vin) }, onTrip = onTrip,
                     ).run()
                     CeaLog.add("session ended")
                 } catch (e: CancellationException) {

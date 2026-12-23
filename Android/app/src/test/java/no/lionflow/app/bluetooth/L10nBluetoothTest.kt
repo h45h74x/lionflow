@@ -29,6 +29,11 @@ class L10nBluetoothTest {
         assertEquals(k.size, k.toSet().size)
     }
 
+    @Test fun germanAddressesTheUserFormally() {
+        val de = bt[0].indexOf("de")
+        assertEquals(emptyList<String>(), bt.drop(1).map { it[de] }.filter { Regex("\\b([Dd]u|[Dd]ein\\w*)\\b").containsMatchIn(it) })
+    }
+
     @Test fun signInNoticeIsTranslated() {
         assertTrue((bt + rows("l10n.tsv")).any { it[0] == "Signed out — please sign in again" })
     }

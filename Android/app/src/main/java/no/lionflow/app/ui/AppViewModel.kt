@@ -234,6 +234,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         decideStartPhase()
         checkForUpdate(force = false)
         viewModelScope.launch { kotlinx.coroutines.yield(); checkWhatsNew() }
+        viewModelScope.launch { no.lionflow.app.bluetooth.BtSession.changed.collect { if (it == _ui.value.vehicle?.vin && no.lionflow.app.bluetooth.CarSources.isBluetooth(it)) { refresh(); loadTrips() } } } // HOOK: the car link stored new data
     }
 
     private fun decideStartPhase() {
@@ -283,6 +284,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val canAddBtCars: Boolean get() = api.isSignedIn && api.customerId != null
     /** The server knows no car on this account and no Bluetooth car is shown. */
     val showNoCar: Boolean get() = api.knownNoCars && btNoCar()
+    val newCarConnection get() = if (api.knownNoCars) no.lionflow.app.bluetooth.Connection.Bluetooth else no.lionflow.app.bluetooth.Connection.Online // HOOK
     fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, api.customerId)
     fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState) {
         val acc = settings.accounts().firstOrNull { it.id == settings.activeAccount }
@@ -509,16 +511,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.saveAccounts(if (accs.any { it.id == cur }) accs.map { if (it.id == cur) it.copy(brand = settings.value.brand, country = settings.value.country) else it }
             else accs + no.lionflow.app.data.SettingsStore.Account(cur, settings.value.brand, settings.value.country))
         v?.let { no.lionflow.app.model.ChargeLog.setVin(it.vin); no.lionflow.app.model.ChargePower.setVin(it.vin) }
-        _ui.update { it.copy(vehicle = v, vehicles = btShown(all), signingIn = false, noCar = null, phase = if (keepRemote) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
-        if (keepRemote) { remote.addLog("signed in again · remote control kept"); onUnlocked() }
+        _ui.update { it.copy(vehicle = v, vehicles = btShown(all), signingIn = false, noCar = null, phase = if (keepRemote || all.isEmpty()) Phase.Ready else Phase.SetupRemote, photoPath = v?.vin?.let { vin -> settings.photoFor(vin) }) }
+        if (keepRemote) remote.addLog("signed in again · remote control kept")
+        if (keepRemote || all.isEmpty()) onUnlocked() // HOOK: no server car, nothing to set up remote control for
         if (v == null && !withoutCar) toast("No car found on this account — add it in the MyPeugeot app first")
     }
 
     /** After "no car for this country": go on into the app anyway (the map and the trip planner work without a car). */
-    fun continueWithoutCar() {
+    fun continueWithoutCar(addCar: Boolean = false) { // HOOK
         if (_ui.value.noCar == null || !api.isSignedIn) { _ui.update { it.copy(noCar = null) }; return }
         finishSignIn(emptyList(), withoutCar = true)
-        if (btNoCar()) openAddCar() // HOOK: no car from the server, offer a Bluetooth car
+        if (addCar) openAddCar() // HOOK: asked for a Bluetooth car
     }
 
     fun requestSms() {

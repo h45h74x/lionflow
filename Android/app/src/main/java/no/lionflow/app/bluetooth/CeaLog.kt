@@ -52,7 +52,7 @@ object CeaLog {
         IOException::class.java, EOFException::class.java, CeaRefused::class.java, SecurityException::class.java,
         IllegalStateException::class.java, java.net.SocketTimeoutException::class.java, java.net.ConnectException::class.java,
     )
-    private val WORD = Regex("[0-9]{3}|Opened|Closed|session\\.[a-z]{1,10}|GET|SET|REPLY|NOTIFY|CEA(\\.[A-Za-z]{1,30}){1,4}")
+    private val WORD = Regex("[0-9]{3}|Opened|Closed|session\\.[a-z]{1,10}|GET|SET|SUBSCRIBE|REPLY|NOTIFY|CEA(\\.[A-Za-z]{1,30}){1,4}")
     /** A second guard: addresses, URLs, e-mails, coordinates, long numbers and anything that looks like a key. */
     private val SECRETS = listOf(
         Regex("\\w+://\\S+"),

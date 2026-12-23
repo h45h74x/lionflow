@@ -1,6 +1,8 @@
 package no.lionflow.app.bluetooth
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -16,6 +18,11 @@ object BtSession {
 
     private val _state = MutableStateFlow(State())
     val state = _state.asStateFlow()
+
+    private val _changed = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** The VIN of a car whose stored data the car link has just changed; the open app reloads it. */
+    val changed = _changed.asSharedFlow()
+    fun dataChanged(vin: String) { _changed.tryEmit(vin) }
 
     fun connected(vin: String) = _state.update { it.copy(connectedVin = vin, problems = it.problems - vin) }
     /** Why the car link doesn't work (English, shown translated); null clears it. */

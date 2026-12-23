@@ -26,18 +26,9 @@ object MypImport {
     fun firstVin(text: String): String? = runCatching { parse(text).firstOrNull()?.vin?.uppercase() }.getOrNull()
 
     fun apply(store: BtCarStore, v: MypVehicle): Int {
-        val old = store.snapshot(v.vin)
-        val merged = LinkedHashMap<String, JSONObject>()
-        for (json in listOfNotNull(old?.tripsJson, v.tripsJson)) { // imported last, so it wins
-            val a = JSONArray(json)
-            for (i in 0 until a.length()) a.getJSONObject(i).let { merged[it.optString("id")] = it }
-        }
-        val known = old?.tripsJson?.let { j -> JSONArray(j).let { a -> (0 until a.length()).map { a.getJSONObject(it).optString("id") } } }.orEmpty().toSet()
-        val oldAt = old?.syncedAtMillis
-        val newer = v.syncMillis != null && (oldAt == null || v.syncMillis > oldAt)
-        val status = if (newer) v.statusJson else old?.statusJson
-        store.saveSnapshot(v.vin, status, JSONArray(merged.values.toList()).toString(), maxOf(oldAt ?: 0, v.syncMillis ?: 0))
-        BtSession.imported(v.vin.uppercase(), merged.keys - known) // after saving: only what is really stored counts
+        val trips = JSONArray(v.tripsJson).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+        val added = store.merge(v.vin, trips, v.statusJson, v.syncMillis).orEmpty()
+        BtSession.imported(v.vin.uppercase(), added) // after saving: only what is really stored counts
         return v.tripCount
     }
 

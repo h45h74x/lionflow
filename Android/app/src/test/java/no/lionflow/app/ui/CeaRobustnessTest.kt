@@ -19,6 +19,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +55,8 @@ class CeaRobustnessTest {
         BtCar(vin, "c", BtEnergy.Petrol, mac, emptySet(), cust, prof, "peugeot", "NO")
     private val a = car("TESTVINA000000001", "00:11:22:33:44:55", "", "cust-1")
     private val b = car("TESTVINB000000001", "00:11:22:33:44:66", "2", "cust-2")
+
+    @After fun neverAck() { FakeCar.assertNoTripConfirmed() }
 
     @Before fun setUp() {
         BtSession.reset()

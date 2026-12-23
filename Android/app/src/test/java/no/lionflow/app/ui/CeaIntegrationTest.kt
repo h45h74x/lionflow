@@ -28,6 +28,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +61,8 @@ class CeaIntegrationTest {
     private lateinit var api: StellantisApi
     // Owned by the second account, with a brand and country unlike the active account's.
     private val car = BtCar("TESTVIN0000000001", "c", BtEnergy.Petrol, "00:11:22:33:44:55", emptySet(), "cust-2", "2", "opel", "DE")
+
+    @After fun neverAck() { FakeCar.assertNoTripConfirmed() }
 
     @Before fun setUp() {
         BtSession.reset()
@@ -119,6 +122,114 @@ class CeaIntegrationTest {
         app.secure.profile = "2"
         api.signOut()
         assertNull(CarSources.store().token(car.vin))
+    }
+
+    private suspend fun drive(fake: FakeCar) {
+        val tokens = tokens()
+        CeaServer.serve(FakeListener(fake), car, "test.app", onTrip = { BtWiring.saveTrip(api, car, it) }) { data, rejected ->
+            tokens.tokenFor(car, data, rejected)
+        }
+    }
+
+    @Test fun theStoredTripReachesTheStoreAndIsCountedOnce() = runBlocking {
+        val lines = mutableListOf<String>()
+        CeaLog.reset()
+        CeaLog.sink = { lines += it }
+        repeat(2) { drive(FakeCar(tripCount = 1, storedTrip = FakeCar.trip())) }
+        val snap = CarSources.store().snapshot(car.vin)!!
+        assertEquals(1, org.json.JSONArray(snap.tripsJson).length())
+        assertEquals(12343.3, JSONObject(snap.statusJson!!).getJSONObject("odometer").getDouble("mileage"), 0.0)
+        assertEquals(1, BtSession.state.value.importedCount(car.vin))
+        val all = lines.joinToString("\n")
+        listOf("12343", "59.1234", "10.1234", car.vin, "2026-01-02").forEach { assertTrue(it, it !in all) }
+    }
+
+    @Test fun nothingIsStoredForARemovedOrSignedOutCar() {
+        CarSources.store().remove(car.vin)
+        BtWiring.saveTrip(api, car, FakeCar.trip())
+        assertNull(CarSources.store().snapshot(car.vin))
+        CarSources.store().add(car)
+        api.forgetSignIn("2")
+        BtWiring.saveTrip(api, car, FakeCar.trip())
+        assertNull(CarSources.store().snapshot(car.vin))
+        assertEquals(0, BtSession.state.value.importedCount(car.vin))
+    }
+
+    @Test fun aWrongCarClockDoesNotFreezeTheStatus() {
+        BtWiring.saveTrip(api, car, FakeCar.trip(1, "2099-01-02T17:14:42.000Z", "2099-01-02T17:24:42.000Z"))
+        fun snap() = CarSources.store().snapshot(car.vin)!!
+        assertEquals("the trip is kept", 1, org.json.JSONArray(snap().tripsJson).length())
+        assertNull(snap().statusJson)
+        assertEquals(0L, snap().syncedAtMillis)
+        BtWiring.saveTrip(api, car, FakeCar.trip(2))
+        assertNotNull(snap().statusJson)
+    }
+
+    @Test fun theServiceStoresTheTripTheCarSends() {
+        app.api = api
+        shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        val fake = FakeCar(tripCount = 1, storedTrip = FakeCar.trip())
+        val listener = FakeListener(fake)
+        CeaService.listenerFactory = { listener }
+        val controller = org.robolectric.Robolectric.buildService(CeaService::class.java).create()
+        try {
+            controller.get().onStartCommand(Intent().putExtra(CeaService.EXTRA_VIN, car.vin), 0, 1)
+            val until = System.currentTimeMillis() + 10_000
+            while (CarSources.store().snapshot(car.vin) == null && System.currentTimeMillis() < until) Thread.sleep(20)
+            assertEquals(1, org.json.JSONArray(CarSources.store().snapshot(car.vin)!!.tripsJson).length())
+        } finally {
+            controller.destroy()
+            fake.close()
+            CeaService.listenerFactory = null
+        }
+    }
+
+    @Test fun theOpenAppShowsANewTripAtOnce() {
+        app.api = api
+        app.remote = no.lionflow.app.api.RemoteControl(api, app.secure)
+        CarSources.init(CarSources.store(), { api.selectedVin }, { "cust-2" }, { true }, { api.blankStatus(BtVehicles.toVehicle(it)) })
+        CarSources.store().add(car.copy(features = BtFeature.values().toSet()))
+        app.secure.profile = "2"
+        api.selectedVin = car.vin
+        val vm = AppViewModel(app)
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        main.idle()
+        assertEquals(car.vin, vm.ui.value.vehicle?.vin)
+        assertEquals(0, vm.ui.value.trips.size)
+        BtWiring.saveTrip(api, car, FakeCar.trip())
+        main.idle()
+        assertEquals(1, vm.ui.value.trips.size)
+        assertEquals(12343.3, vm.ui.value.status!!.odometerKm!!, 0.0)
+        assertTrue("no server call", requests.isEmpty())
+    }
+
+    @Test fun theNotificationSaysConnectedOnlyWhileASessionIsOpen() {
+        shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
+        val gate = CountDownLatch(1)
+        CeaService.listenerFactory = {
+            object : CeaListener {
+                override fun accept(): CeaLink { gate.await(); throw java.io.IOException("closed") }
+                override fun close() = gate.countDown()
+            }
+        }
+        try {
+            val controller = org.robolectric.Robolectric.buildService(CeaService::class.java).create()
+            val service = controller.get()
+            service.onStartCommand(Intent().putExtra(CeaService.EXTRA_VIN, car.vin), 0, 1)
+            val nm = shadowOf(app.getSystemService(NotificationManager::class.java))
+            fun title(): String {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                return nm.allNotifications.single().extras.getString(android.app.Notification.EXTRA_TITLE)!!
+            }
+            assertEquals("Waiting for your car", title())
+            BtSession.connected(car.vin)
+            assertEquals("Connected to your car", title())
+            BtSession.disconnected(car.vin)
+            assertEquals("Waiting for your car", title())
+            controller.destroy()
+        } finally {
+            CeaService.listenerFactory = null
+        }
     }
 
     @Test fun deadRefreshTokenSignsOutOnlyThatAccount() {

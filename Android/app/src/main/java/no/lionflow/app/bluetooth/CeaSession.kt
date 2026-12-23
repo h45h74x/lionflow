@@ -8,11 +8,14 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlin.concurrent.thread
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -20,8 +23,8 @@ import org.json.JSONObject
 class CeaRefused(message: String) : IOException(message)
 
 /**
- * One session with the car over an open link: hello, CarData, session.open, then keep-alive until the car closes.
- * It reads no trips and confirms none.
+ * One session with the car over an open link: hello, CarData, session.open, one read of the trips, then keep-alive
+ * until the car closes. It confirms no trip, so the car keeps them all for other apps.
  */
 class CeaSession(
     private val input: InputStream,
@@ -33,6 +36,8 @@ class CeaSession(
     /** The token to send for this CarData, or null when there is none. [rejected]: the car refused the last one. */
     private val token: suspend (carData: String, rejected: Boolean) -> JSONObject?,
     private val onOpen: () -> Unit,
+    /** A trip the car sent, stored or just ended. */
+    private val onTrip: (JSONObject) -> Unit = {},
     private val timeoutMs: Long = 6_000,
     private val keepAliveMs: Long = 7_000,
 ) {
@@ -56,7 +61,7 @@ class CeaSession(
         hello.optString("srcid").takeIf { it.isNotEmpty() }?.let { target = it }
         hello.optString("dstid").takeIf { it.isNotEmpty() }?.let { source = it }
 
-        val carData = value(request(get(CAR_DATA)), CAR_DATA) ?: throw CeaRefused("no CarData")
+        val carData = result(request(get(CAR_DATA)), CAR_DATA) as? JSONObject ?: throw CeaRefused("no CarData")
         CeaLog.add("CarData received")
         var open = open(token(carData.toString(), false) ?: run { CeaLog.add("no token: session not opened"); return })
         if (!opened(open)) open = open(token(carData.toString(), true) ?: throw CeaRefused("not opened"))
@@ -66,16 +71,48 @@ class CeaSession(
         CeaLog.add("session open, keep-alive runs")
 
         var keepAlives = 0
-        while (true) {
-            // Anything the car sends on its own while idle matters only when it ends the session.
-            val closed = withTimeoutOrNull(keepAliveMs) {
-                while (!isClosed(replies.receive())) Unit
-                true
+        try {
+            sync()
+            while (true) {
+                // While idle the car sends trip events, and the end of the session.
+                val closed = await(keepAliveMs) { m -> isClosed(m).also { if (!it && isNotify(m)) take(m, CURRENT_TRIP) } }
+                if (closed != null) return CeaLog.add("in: session closed by the car after $keepAlives keep-alives")
+                request(get(VERSIONS), quiet = true)
+                keepAlives++
             }
-            if (closed == true) return CeaLog.add("in: session closed by the car after $keepAlives keep-alives")
-            try { request(get(VERSIONS), quiet = true); keepAlives++ } catch (e: CeaRefused) {
-                return CeaLog.add("keep-alive ended after $keepAlives: ${CeaLog.error(e)}")
-            }
+        } catch (e: CeaRefused) {
+            CeaLog.add("keep-alive ended after $keepAlives: ${CeaLog.error(e)}")
+        }
+    }
+
+    /** Subscribes to ended drives and reads the oldest stored trip. The next one would need AckTrip, which is never sent. */
+    private suspend fun sync() {
+        step(message("SET", ACTIVATE, 1))
+        step(message("SUBSCRIBE", CURRENT_TRIP, ""), alsoOk = "409") // 409: the subscription exists already
+        val reply = step(get(TRIP_COUNT)) ?: return
+        val count = (result(reply, TRIP_COUNT) as? Number)?.toInt() ?: return CeaLog.add("trip count: bad data")
+        CeaLog.add("trips stored in the car: $count")
+        if (count > 0) step(get(STORED_TRIP))?.let { take(it, STORED_TRIP) }
+    }
+
+    /** The reply when the car answered with success. A failed step is logged and the session goes on. */
+    private suspend fun step(msg: JSONObject, alsoOk: String = "200"): JSONObject? {
+        val reply = send(msg) ?: return null
+        val status = reply.optJSONObject("payload")?.optString("status")
+        if (status == "200" || status == alsoOk) return reply
+        CeaLog.add("failed: ${name(msg)}, status=${CeaLog.word(status)}")
+        return null
+    }
+
+    private fun take(m: JSONObject, signal: String) {
+        // No object: the null event that follows each trip.
+        val trip = result(m, signal) as? JSONObject ?: return
+        try {
+            onTrip(trip)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CeaLog.add("trip not stored: ${CeaLog.error(e)}")
         }
     }
 
@@ -84,6 +121,7 @@ class CeaSession(
 
     private fun opened(reply: JSONObject) = reply.optString("sessioncmd") == "Opened" && reply.optString("sessionKey").isNotEmpty()
     private fun isClosed(m: JSONObject) = m.optString("sessioncmd") == "Closed"
+    private fun isNotify(m: JSONObject) = m.optJSONObject("payload")?.optString("type") == "NOTIFY"
 
     private fun get(signal: String) = message("GET", signal, "")
 
@@ -94,22 +132,23 @@ class CeaSession(
         .apply { command?.let { put("sessioncmd", it) } }
         .put("payload", JSONObject().put("type", type).put("query", JSONArray().put(JSONObject().put(signal, value))))
 
-    /** Sends [msg] and waits for the reply with its id; sends it again when the car stays silent. */
-    private suspend fun request(msg: JSONObject, quiet: Boolean = false): JSONObject {
+    private suspend fun request(msg: JSONObject, quiet: Boolean = false): JSONObject =
+        send(msg, quiet) ?: throw IOException("the car doesn't answer")
+
+    /** Sends [msg] and waits for the reply with its id; sends it again when the car stays silent. Null: no reply. */
+    private suspend fun send(msg: JSONObject, quiet: Boolean = false): JSONObject? {
         val name = name(msg)
         // org.json writes "/" as "\/": send base64 as it is, like the car does.
         val bytes = CeaFrame.encode(msg.toString().replace("\\/", "/"))
         repeat(3) { attempt ->
             if (!quiet) CeaLog.add("out: $name (try ${attempt + 1} of 3)")
             withContext(Dispatchers.IO) { output.write(bytes); output.flush() }
-            val reply = withTimeoutOrNull(timeoutMs) {
-                var m = replies.receive()
-                while (m.optString("id") != msg.getString("id")) {
-                    CeaLog.add("in: unrelated ${describe(m)}")
-                    if (isClosed(m)) throw CeaRefused("closed by the car")
-                    m = replies.receive()
-                }
-                m
+            val reply = await(timeoutMs) { m ->
+                // An event carries the id of the SUBSCRIBE: it is never a reply.
+                if (!isNotify(m) && m.optString("id") == msg.getString("id")) return@await true
+                if (isNotify(m)) take(m, CURRENT_TRIP) else CeaLog.add("in: unrelated ${describe(m)}")
+                if (isClosed(m)) throw CeaRefused("closed by the car")
+                false
             }
             if (reply != null) {
                 if (!quiet) CeaLog.add("in: reply to $name: ${describe(reply)}")
@@ -118,7 +157,25 @@ class CeaSession(
             CeaLog.add("no reply to $name (try ${attempt + 1} of 3)")
             delay(1) // lets cancellation in between tries
         }
-        throw IOException("the car doesn't answer")
+        return null
+    }
+
+    /**
+     * The first message [wanted] accepts within [ms] in total, or null. With select a message is either received or
+     * stays queued: a timeout around receive() can drop one that arrives as the time runs out.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class) // onTimeout
+    private suspend fun await(ms: Long, wanted: (JSONObject) -> Boolean): JSONObject? {
+        val end = System.nanoTime() + ms * 1_000_000
+        while (true) {
+            val left = end - System.nanoTime()
+            if (left <= 0) return null
+            val m = select<JSONObject?> {
+                replies.onReceive { it }
+                onTimeout(left / 1_000_000 + 1) { null }
+            } ?: return null
+            if (wanted(m)) return m
+        }
     }
 
     /** For the log: the message's type, signal name and command, never its values. */
@@ -132,9 +189,9 @@ class CeaSession(
     private fun describe(m: JSONObject) =
         "status=${CeaLog.word(m.optJSONObject("payload")?.optString("status"))} sessioncmd=${CeaLog.word(m.optString("sessioncmd"))}"
 
-    private fun value(reply: JSONObject, signal: String): JSONObject? {
+    private fun result(reply: JSONObject, signal: String): Any? {
         val result = reply.optJSONObject("payload")?.optJSONArray("result") ?: return null
-        return (0 until result.length()).firstNotNullOfOrNull { result.optJSONObject(it)?.optJSONObject(signal) }
+        return (0 until result.length()).firstNotNullOfOrNull { result.optJSONObject(it)?.opt(signal) }
     }
 
     private companion object {
@@ -143,5 +200,9 @@ class CeaSession(
         const val VERSIONS = "CEA.Protocol.SupportedVersions"
         const val CAR_DATA = "CEA.VehicleData.Configuration.UIN"
         const val CEA_PERMISSION = "CEA.Permission.List"
+        const val ACTIVATE = "CEA.SmartApps.activate"
+        const val CURRENT_TRIP = "CEA.SmartApps.CurrentTrip"
+        const val TRIP_COUNT = "CEA.SmartApps.TripCount"
+        const val STORED_TRIP = "CEA.SmartApps.StoredTrip"
     }
 }

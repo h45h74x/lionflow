@@ -1,5 +1,7 @@
 package no.lionflow.app.bluetooth
 
+import java.time.Instant
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -64,6 +66,51 @@ class BtCarStore(private val storage: BtStorage) {
         statusJson?.let { o.put("status", it) }
         tripsJson?.let { o.put("trips", it) }
         storage.put(SNAP + vin, o.toString())
+    }
+
+    /**
+     * Adds [trips] to the snapshot, for the import and the car. A trip with a stored id replaces it, except a car
+     * trip: the car repeats it at each connect, and another phone time zone would move it. A trip that is stored
+     * under the other source's id is skipped. The status is replaced only when [atMillis] is newer, and never by a
+     * repeated car trip.
+     * Returns the ids of the added trips, or null when nothing changed.
+     */
+    @Synchronized fun merge(vin: String, trips: List<JSONObject>, statusJson: String?, atMillis: Long?): Set<String>? {
+        val old = snapshot(vin)
+        val merged = LinkedHashMap<String, JSONObject>()
+        old?.tripsJson?.let { j -> JSONArray(j).let { a -> (0 until a.length()).forEach { i -> a.getJSONObject(i).let { merged[it.optString("id")] = it } } } }
+        val added = LinkedHashSet<String>()
+        var changed = old == null
+        var repeated = false
+        for (t in trips) {
+            val id = t.optString("id")
+            val stored = merged[id]
+            if (stored == null) {
+                if (merged.values.any { sameTrip(it, t) }) continue
+                added += id
+            } else if (id.startsWith("cea-")) { repeated = true; continue }
+            if (stored?.toString() != t.toString()) { merged[id] = t; changed = true }
+        }
+        val oldAt = old?.syncedAtMillis
+        val newer = !repeated && atMillis != null && (oldAt == null || atMillis > oldAt)
+        if (!changed && !newer) return null
+        saveSnapshot(vin, if (newer) statusJson else old?.statusJson, JSONArray(merged.values.toList()).toString(), maxOf(oldAt ?: 0, atMillis ?: 0))
+        return added
+    }
+
+    /** [merge] only while the car exists and [allowed]; one step against [remove]. */
+    @Synchronized fun mergeIf(vin: String, trips: List<JSONObject>, statusJson: String?, atMillis: Long?, allowed: () -> Boolean): Set<String>? =
+        if (get(vin) == null || !allowed()) null else merge(vin, trips, statusJson, atMillis)
+
+    /** A trip from the car and the same one from a MyPeugeot import. It is unknown whether the import has the car's false Z. */
+    private fun sameTrip(a: JSONObject, b: JSONObject): Boolean {
+        val cea = if (a.optString("id").startsWith("cea-")) a else b
+        val myp = if (cea === a) b else a
+        if (!cea.optString("id").startsWith("cea-") || !myp.optString("id").startsWith("myp-")) return false
+        if (abs(cea.optDouble("distance") - myp.optDouble("distance")) > 0.2 + 1e-6) return false
+        fun start(t: JSONObject) = runCatching { Instant.parse(t.getString("startedAt")).epochSecond }.getOrNull()
+        val at = start(myp) ?: return false
+        return listOfNotNull(start(cea), cea.optString("id").substringAfterLast('-').toLongOrNull()).any { abs(it - at) <= 1 }
     }
 
     fun snapshot(vin: String): BtSnapshot? {

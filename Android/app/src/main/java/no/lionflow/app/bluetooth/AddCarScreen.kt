@@ -57,7 +57,7 @@ private fun pairedDevices(ctx: android.content.Context): List<Pair<String, Strin
 fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
     val c = LocalLf.current
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(AddCarState()) }
+    var s by remember { mutableStateOf(AddCarState(connection = vm.newCarConnection)) }
     var tick by remember { mutableIntStateOf(0) } // bumps after the permission answer, to list the devices
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val devices = remember(tick) { pairedDevices(ctx) }

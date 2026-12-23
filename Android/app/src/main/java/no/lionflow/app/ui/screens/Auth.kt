@@ -151,6 +151,9 @@ private fun NoCarCard(vm: AppViewModel, noCar: no.lionflow.app.ui.NoCar, onTryCo
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("No car found for ${countryName(noCar.country)}", style = Type.label, color = c.text)
             Text("Peugeot found no car on this account for that country. If the car shows in MyPeugeot, pick the country that account is from and sign in again. Some cars can't be reached by any app other than MyPeugeot.", style = Type.tiny.copy(lineHeight = 17.sp), color = c.text2)
+            // HOOK: exactly these cars can be linked over Bluetooth
+            Text("If your car has no connected services, LionFlow can link to it over Bluetooth instead.", style = Type.tiny.copy(lineHeight = 17.sp), color = c.text2)
+            PrimaryButton("Add a car over Bluetooth", Modifier.fillMaxWidth()) { vm.continueWithoutCar(addCar = true) }
             SecondaryButton("Try another country", Modifier.fillMaxWidth()) { onTryCountry() }
             Text("Continue without a car", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
                 modifier = Modifier.clickable { vm.continueWithoutCar() }.padding(vertical = 6.dp))

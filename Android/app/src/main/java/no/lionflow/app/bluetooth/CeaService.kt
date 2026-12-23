@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import no.lionflow.app.LionFlowApp
@@ -70,6 +72,16 @@ class CeaService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        // On the main thread, like onDestroy: no update can follow the removal of the notification.
+        scope.launch(Dispatchers.Main) {
+            BtSession.state.map { it.connectedVin != null }.distinctUntilChanged().collect {
+                if (serving != null) getSystemService(NotificationManager::class.java).notify(ID, notification())
+            }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as LionFlowApp
         val car = intent?.getStringExtra(EXTRA_VIN)?.let { CarSources.store().get(it) }
@@ -108,7 +120,9 @@ class CeaService : Service() {
         val tokens = BtWiring.tokens(app)
         job = scope.launch {
             try {
-                CeaServer.serve(l, car, packageName) { carData, rejected -> tokens.tokenFor(car, carData, rejected) }
+                CeaServer.serve(l, car, packageName, onTrip = { BtWiring.saveTrip(app.api, car, it) }) { carData, rejected ->
+                    tokens.tokenFor(car, carData, rejected)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -159,7 +173,7 @@ class CeaService : Service() {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, tr("Car link"), NotificationManager.IMPORTANCE_LOW))
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(tr("Connected to your car"))
+            .setContentTitle(tr(if (BtSession.state.value.connectedVin != null) "Connected to your car" else "Waiting for your car"))
             .setContentText(tr("Car link over Bluetooth"))
             .setOngoing(true)
             .setContentIntent(PendingIntent.getActivity(this, 9, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
