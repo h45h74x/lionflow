@@ -70,7 +70,10 @@ class MainActivity : FragmentActivity(), Platform {
             val s by vm.settings.state.collectAsState()
             var phoneAnyway by remember { mutableStateOf(false) }
             LaunchedEffect(inCar) { if (!inCar) phoneAnyway = false }
-            if (inCar && fromPlay && s.carHidesPhone && !phoneAnyway) no.lionflow.app.ui.InCarScreen { phoneAnyway = true }
+            // Signed out (Peugeot ended the session): the car's screen can't sign in, so the phone shows the sign-in.
+            val ui by vm.ui.collectAsState()
+            val signedOut = ui.phase == no.lionflow.app.ui.Phase.SignedOut
+            if (inCar && fromPlay && s.carHidesPhone && !phoneAnyway && !signedOut) no.lionflow.app.ui.InCarScreen { phoneAnyway = true }
             else LionFlowRoot(vm, this)
         }
     }
