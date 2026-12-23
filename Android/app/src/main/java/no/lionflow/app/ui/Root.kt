@@ -112,9 +112,9 @@ fun LionFlowRoot(vm: AppViewModel, activity: Platform) {
             val c = LocalLf.current
             Box(Modifier.fillMaxSize().background(c.bg)) {
                 // First time with a car: offer route recording, with the location it needs explained.
-                val offer = ui.phase == Phase.Ready && !settings.routeOffered && !settings.routeTracking
-                // Already on from an earlier version: that counts as answered.
-                LaunchedEffect(settings.routeTracking) { if (settings.routeTracking && !settings.routeOffered) vm.settings.update { it.copy(routeOffered = true) } }
+                // Decided when the app opens, so switching recording off in Settings doesn't bring it up right away.
+                val recordingAtStart = remember { settings.routeTracking }
+                val offer = ui.phase == Phase.Ready && !settings.routeOffered && !recordingAtStart
                 when (ui.phase) {
                     Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LionLogo(96.dp) }
                     Phase.SignedOut -> SignInScreen(vm, ui, settings)
