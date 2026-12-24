@@ -32,6 +32,7 @@ import org.robolectric.annotation.Config
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 /** Edge cases of the car link. Nothing reaches a network: every request is answered by the interceptor. */
 class CeaRobustnessTest {
+    @org.junit.After fun realClient() { no.lionflow.app.api.Http.testClient = null }
     private val app get() = RuntimeEnvironment.getApplication() as SwitchTestApp
     private val paths = mutableListOf<String>()
     private val auths = mutableListOf<String>()
@@ -63,7 +64,8 @@ class CeaRobustnessTest {
         for ((p, c) in listOf("" to "cust-1", "2" to "cust-2")) {
             app.secure.put(StellantisApi.K_REFRESH, "r$p", p); app.secure.put(StellantisApi.K_CUSTOMER, c, p)
         }
-        api = StellantisApi(app, app.secure, app.settings, http)
+        no.lionflow.app.api.Http.testClient = http
+        api = StellantisApi(app, app.secure, app.settings)
         app.api = api
         CarSources.store().add(a); CarSources.store().add(b)
     }

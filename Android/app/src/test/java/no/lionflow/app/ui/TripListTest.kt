@@ -33,6 +33,7 @@ import org.robolectric.annotation.Config
 @Config(application = SwitchTestApp::class, sdk = [34])
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 class TripListTest {
+    @org.junit.After fun realClient() { no.lionflow.app.api.Http.testClient = null }
     private val app get() = RuntimeEnvironment.getApplication() as SwitchTestApp
     private val vinA = "VF3SYNTHETIC000001"
     private val vinB = "VF3SYNTHETIC000002"
@@ -51,7 +52,8 @@ class TripListTest {
             Response.Builder().request(c.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }.build()
-        app.api = StellantisApi(app, app.secure, app.settings, http)
+        no.lionflow.app.api.Http.testClient = http
+        app.api = StellantisApi(app, app.secure, app.settings)
     }
 
     // Day [d] at [h] o'clock, 30 minutes long.

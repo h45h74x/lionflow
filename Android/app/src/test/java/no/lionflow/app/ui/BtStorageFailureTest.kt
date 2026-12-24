@@ -8,6 +8,7 @@ import no.lionflow.app.api.StellantisApi
 import no.lionflow.app.bluetooth.*
 import no.lionflow.app.data.SecureStore
 import no.lionflow.app.model.TripImport
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -142,7 +143,7 @@ class BtStorageFailureTest {
     @Test fun theSignInStoreBehavesAsBefore() {
         val main = SecureStore(disk)
         disk.failing += "lf_secure"
-        main.put(StellantisApi.K_REFRESH, "rotated", now = true)
+        main.put(StellantisApi.K_REFRESH, "rotated", vital = true)
         assertEquals("rotated", main.get(StellantisApi.K_REFRESH))
     }
 
@@ -307,4 +308,161 @@ class BtStorageFailureTest {
         app.api.signOut()
         assertEquals("nothing is written", before, prefs.all)
     }
+
+    /** After a new key nothing of the old Bluetooth data can be read: it goes, and Bluetooth works as with no car. */
+    private fun keyReplaced(loseKey: (onRequest: () -> Unit) -> Unit) {
+        store.saveToken(vin, "{}"); store.merge(vin, trip(1), "{}", 1)
+        TripBackup(SecureBtStorage(app, TripBackup.FILE)).save(vin, FakeCar.trip(1))
+        loseKey {}
+        assertEquals("new", app.secure.get(StellantisApi.K_REFRESH, "2"))
+        assertTrue(store.all().isEmpty())
+        assertNull(CarSources.forVin(vin))
+        assertFalse(BtWiring.saveTrip(app.api, car, FakeCar.trip(1)))
+        assertEquals(emptyList<String>(), AppViewModel(app).ui.value.vehicles.map { it.vin })
+        store.add(car)
+        TripBackup(SecureBtStorage(app, TripBackup.FILE)).save(vin, FakeCar.trip(1))
+        assertEquals(listOf(vin), store.all().map { it.vin })
+    }
+
+    private fun server(onRequest: () -> Unit) {
+        no.lionflow.app.api.Http.testClient = okhttp3.OkHttpClient.Builder().addInterceptor { c ->
+            onRequest()
+            okhttp3.Response.Builder().request(c.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("x")
+                .body("""{"access_token":"a","refresh_token":"new","expires_in":3600}""".toResponseBody(null)).build()
+        }.build()
+    }
+
+    @Test fun keyReplacedAtSignInLeavesBluetoothUsable() = keyReplaced {
+        keys["lionflow_master_key"] = javax.crypto.spec.SecretKeySpec(ByteArray(3), "AES")
+        server {}
+        app.secure.profile = "2"
+        runBlocking { app.api.exchangeCode("code") }
+    }
+
+    @Test fun keyReplacedDuringARenewalLeavesBluetoothUsable() = keyReplaced {
+        server { keys.clear() }
+        runBlocking { app.api.renewProfile("2", "opel", "DE") }
+    }
+
+    private fun listed(vm: AppViewModel) = vm.ui.value.vehicles.map { it.vin }
+    private fun screenWithTheCar(): AppViewModel {
+        server {}
+        app.secure.profile = "2"
+        app.api.selectedVin = vin
+        return AppViewModel(app).also { assertEquals(listOf(vin), listed(it)) }
+    }
+
+    @Test fun aCarTheStoreNoLongerHasLeavesTheScreenAtTheNextRefresh() {
+        val vm = screenWithTheCar()
+        prefs.edit().clear().commit() // what a new key does
+        vm.refresh()
+        assertEquals(emptyList<String>(), listed(vm))
+        assertNull(vm.ui.value.vehicle)
+        assertTrue("Add a car opens, as after removing the only car", vm.ui.value.addCar)
+    }
+
+    @Test fun aCarThatIsOnlyUnreadableStaysOnTheScreen() {
+        val vm = screenWithTheCar()
+        for (key in listOf("_keys", "car:$vin")) {
+            val restore = garble(key)
+            vm.refresh()
+            assertEquals(key, listOf(vin), listed(vm))
+            restore()
+        }
+    }
+
+    /** Requests for the customer id, and what the server answers them. */
+    private val asked = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var answer: () -> Pair<Int, String> = { 200 to """[{"customer":"cust-2"}]""" }
+
+    private fun customerServer() {
+        no.lionflow.app.api.Http.testClient = okhttp3.OkHttpClient.Builder().addInterceptor { c ->
+            val path = c.request().url.encodedPath
+            val (code, body) = if (path.endsWith("car-associations")) { asked.incrementAndGet(); answer() }
+                else 200 to if (path.endsWith("access_token")) """{"access_token":"a","refresh_token":"new","expires_in":3600}""" else "{}"
+            okhttp3.Response.Builder().request(c.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("x")
+                .body(body.toResponseBody(null)).build()
+        }.build()
+        CarSources.init(store, { app.api.selectedVin }, { app.api.customerId }, { app.api.isSignedIn }, { app.api.blankStatus(BtVehicles.toVehicle(it)) })
+    }
+
+    private fun idle() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+    private fun waitFor(what: String, done: () -> Boolean) {
+        repeat(500) { idle(); if (done()) return; Thread.sleep(10) }
+        org.junit.Assert.fail("timeout: $what")
+    }
+    /** The open app of account 2, whose sign-in is still good; [id] false: its customer id is gone. */
+    private fun screen(id: Boolean, car: String? = null): AppViewModel {
+        app.secure.profile = "2"
+        app.secure.put(StellantisApi.K_ACCESS, "a")
+        app.secure.put(StellantisApi.K_EXPIRES, (System.currentTimeMillis() + 3_600_000).toString())
+        if (!id) app.secure.put(StellantisApi.K_CUSTOMER, null)
+        if (car != null) app.secure.put(StellantisApi.K_VEHICLES, """[{"id":"1","vin":"$car"}]""")
+        return AppViewModel(app).also { idle() }
+    }
+    private fun refreshed(vm: AppViewModel) { waitFor("refresh") { !vm.ui.value.refreshing }; vm.refresh(); waitFor("refresh") { !vm.ui.value.refreshing }; repeat(20) { idle(); Thread.sleep(10) } }
+
+    @Test fun theRefreshDoesNotWaitForTheCustomerId() {
+        customerServer()
+        val release = java.util.concurrent.CountDownLatch(1)
+        answer = { release.await(10, java.util.concurrent.TimeUnit.SECONDS); 200 to """[{"customer":"cust-2"}]""" }
+        val vm = screen(id = false, car = "VF3ONLINE00000001")
+        waitFor("status") { vm.ui.value.status != null }
+        assertEquals(1, asked.get())
+        assertNull(app.api.customerId)
+        vm.refresh(); idle()
+        assertEquals("never two at the same time", 1, asked.get())
+        release.countDown()
+        waitFor("id") { vm.canAddBtCars }
+    }
+
+    @Test fun aCustomerIdThatIsThereIsNotAskedFor() {
+        customerServer()
+        refreshed(screen(id = true))
+        assertEquals(0, asked.get())
+    }
+
+    @Test fun anAccountWithoutACustomerIdIsAskedOnce() {
+        customerServer()
+        answer = { 200 to "[]" }
+        val vm = screen(id = false)
+        refreshed(vm); refreshed(vm)
+        assertEquals(1, asked.get())
+    }
+
+    @Test fun aFailedLoadIsTriedAgainAtALaterRefresh() {
+        customerServer()
+        answer = { 500 to "{}" }
+        val vm = screen(id = false)
+        refreshed(vm)
+        assertFalse(vm.canAddBtCars)
+        answer = { 200 to """[{"customer":"cust-2"}]""" }
+        refreshed(vm)
+        assertTrue(vm.canAddBtCars)
+    }
+
+    @Test fun theCarShowsOnceTheCustomerIdIsBack() {
+        customerServer()
+        val vm = screen(id = false)
+        refreshed(vm)
+        assertEquals(listOf(vin), listed(vm))
+    }
+
+    @Test fun afterANewKeyTheCarCanBeAddedAgainWithoutSigningOut() {
+        val vm = screenWithTheCar()
+        server { keys.clear() }
+        runBlocking { app.api.renewProfile("2", "opel", "DE") }
+        customerServer()
+        assertNull(app.api.customerId)
+        // What a screen does: it draws again only when what it read has changed.
+        val canAdd = androidx.compose.runtime.derivedStateOf { vm.canAddBtCars }
+        assertFalse(canAdd.value)
+        vm.refresh()
+        waitFor("id") { app.api.customerId != null }
+        waitFor("screen") { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); canAdd.value }
+        assertTrue(vm.addBluetoothCar(car))
+        assertEquals(listOf(vin), listed(vm))
+    }
+
+    @org.junit.After fun realClient() { no.lionflow.app.api.Http.testClient = null }
 }

@@ -27,6 +27,6 @@ class TripBackup(private val storage: BtStorage, private val now: () -> Long = S
     }
 
     companion object {
-        const val FILE = "lf_bluetooth_trip_backup"
+        const val FILE = no.lionflow.app.data.SecureStore.BT_BACKUP_FILE
     }
 }

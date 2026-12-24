@@ -17,14 +17,21 @@ class ApiException(val code: Int, message: String) : Exception(message) {
 }
 
 object Http {
-    val client: OkHttpClient = OkHttpClient.Builder()
+    /** Tests only: stands in for both clients, so no request leaves the machine. */
+    internal var testClient: OkHttpClient? = null
+
+    val client: OkHttpClient get() = testClient ?: realClient
+
+    private val realClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .callTimeout(90, TimeUnit.SECONDS)
         .build()
 
     /** For requests that must never be sent twice (renewing the sign-in): no silent retry after a dropped connection. */
-    val noRetryClient: OkHttpClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+    val noRetryClient: OkHttpClient get() = testClient ?: realNoRetryClient
+
+    private val realNoRetryClient by lazy { realClient.newBuilder().retryOnConnectionFailure(false).build() }
 
     /** Sent to Peugeot and everything else. */
     const val USER_AGENT = "LionFlow/1.0"

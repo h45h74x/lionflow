@@ -40,6 +40,7 @@ import org.robolectric.annotation.Config
 @Config(application = SwitchTestApp::class, sdk = [34])
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 class CeaIntegrationTest {
+    @org.junit.After fun realClient() { no.lionflow.app.api.Http.testClient = null }
     private val app get() = RuntimeEnvironment.getApplication() as SwitchTestApp
     private val requests = mutableListOf<Request>()
     private var refreshAnswer = 200 to """{"access_token":"access-new","refresh_token":"refresh-new","expires_in":3600}"""
@@ -69,7 +70,8 @@ class CeaIntegrationTest {
         app.secure.put(StellantisApi.K_REFRESH, "refresh-active")
         app.secure.put(StellantisApi.K_REFRESH, "refresh-old", "2")
         app.secure.put(StellantisApi.K_CUSTOMER, "cust-2", "2")
-        api = StellantisApi(app, app.secure, app.settings, http)
+        no.lionflow.app.api.Http.testClient = http
+        api = StellantisApi(app, app.secure, app.settings)
         CarSources.store().add(car)
     }
 

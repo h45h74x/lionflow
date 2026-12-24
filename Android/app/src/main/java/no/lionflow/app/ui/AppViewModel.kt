@@ -117,6 +117,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             { _ui.value.myLat?.let { la -> _ui.value.myLon?.let { lo -> la to lo } } })
     }
     private var ticker: Job? = null
+    private var customerLoad: Job? = null
+    /** Counts the loads of the customer id: its readers read this too, so the screens draw again once it is there. */
+    private var customerLoads by androidx.compose.runtime.mutableIntStateOf(0)
+    private val customerId: String? get() { customerLoads; return api.customerId }
     private val vehicleMetadataLock = Mutex()
     private val brandingAttempts = HashSet<Pair<String, String>>()
 
@@ -126,7 +130,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Store screenshots: demo without the "Demo mode" banner. */
     var hideDemoBanner by androidx.compose.runtime.mutableStateOf(false)
     /** False when Peugeot has no remote-services link for this car — then don't offer setup at all. */
-    val remotePossible: Boolean get() = ((api.customerId != null || remote.isSetUp) && no.lionflow.app.bluetooth.CarSources.selected() == null) || isDemo // HOOK
+    val remotePossible: Boolean get() = ((customerId != null || remote.isSetUp) && no.lionflow.app.bluetooth.CarSources.selected() == null) || isDemo // HOOK
     fun commandLog(): String = energyLog() + remote.log.joinToString("\n").ifEmpty { "No commands sent since the app was opened." }
 
     /**
@@ -287,11 +291,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun btNoCar() = no.lionflow.app.bluetooth.CarSources.store().visibleFor(api.customerId, api.isSignedIn).isEmpty()
     fun closeAddCar() = _ui.update { it.copy(addCar = false) }
     fun openAddCar() = _ui.update { it.copy(addCar = true) }
-    val canAddBtCars: Boolean get() = api.isSignedIn && api.customerId != null
+    val canAddBtCars: Boolean get() = api.isSignedIn && customerId != null
     /** The server knows no car on this account and no Bluetooth car is shown. */
     val showNoCar: Boolean get() = api.knownNoCars && btNoCar()
     val newCarConnection get() = if (api.knownNoCars) no.lionflow.app.bluetooth.Connection.Bluetooth else no.lionflow.app.bluetooth.Connection.Online // HOOK
-    fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, api.customerId)
+    fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, customerId)
     fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState): Boolean {
         val acc = settings.accounts().firstOrNull { it.id == settings.activeAccount }
         return addBluetoothCar(no.lionflow.app.bluetooth.AddCarModel.toCar(s, api.customerId, api.profile, acc?.brand ?: settings.value.brand, acc?.country ?: settings.value.country))
@@ -322,8 +326,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val server = api.cachedVehicles()
         val shown = btShown(server)
         _ui.update { it.copy(vehicles = shown) }
-        if (_ui.value.vehicle?.vin != vin) return
-        val next = btCurrent(server) ?: shown.firstOrNull()
+        if (_ui.value.vehicle?.vin == vin) leaveOpenCar(btCurrent(server) ?: shown.firstOrNull())
+    }
+
+    /** The open car is gone: on to [next], or to the empty state. */
+    private fun leaveOpenCar(next: no.lionflow.app.api.Vehicle?) {
         if (next != null) selectVehicle(next)
         else _ui.update { it.copy(vehicle = null, status = null, trips = emptyList(), ownTrips = null, tripsLoading = false, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
     }
@@ -381,7 +388,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (id == settings.activeAccount) { _ui.value.vehicles.firstOrNull { it.vin == vin }?.let { selectVehicle(it) }; return }
         ticker?.cancel()
         // An account that was started but never signed in is dropped when leaving it.
-        if (!api.isSignedIn) settings.saveAccounts(settings.accounts().filter { it.id != settings.activeAccount })
+        if (!api.hasStoredSignIn) settings.saveAccounts(settings.accounts().filter { it.id != settings.activeAccount })
         _ui.value.vehicle?.let { settings.setNameFor(it.vin, settings.value.carName) } // Garage only knows server cars
         val entry = no.lionflow.app.model.Garage.allEntries(app).firstOrNull { it.accountId == id && (vin == null || it.vehicle.vin == vin) }
             ?: vin?.let { no.lionflow.app.bluetooth.CarSources.store().get(it) } // HOOK: Bluetooth cars are not in the Garage
@@ -916,6 +923,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(status = no.lionflow.app.demo.Demo.status(), lastRefresh = now, now = now) }
             return
         }
+        loadCustomerId()
+        if (dropLostBtCars()) return
         no.lionflow.app.bluetooth.CarSources.forVin(_ui.value.vehicle?.vin)?.let { src -> applyBluetoothStatus(src); return }
         viewModelScope.launch {
             _ui.update { it.copy(refreshing = true) }
@@ -982,6 +991,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (_ui.value.refreshing && api.profile == profile) _ui.update { it.copy(refreshing = false) }
             }
+        }
+    }
+
+    /** Takes Bluetooth cars the store no longer has (a new key empties it) off the screen. True: the open car was one. */
+    private fun dropLostBtCars(): Boolean {
+        // vins() throws when the store can't be read just now: then every car stays.
+        val kept = runCatching { no.lionflow.app.bluetooth.CarSources.store().vins() }.getOrNull() ?: return false
+        val lost = _ui.value.vehicles.filter { it.id.startsWith("bt:") && it.vin !in kept }
+        if (lost.isEmpty()) return false
+        val shown = _ui.value.vehicles - lost.toSet()
+        val open = lost.any { it.vin == _ui.value.vehicle?.vin }
+        _ui.update { it.copy(vehicles = shown) }
+        if (!open) return false
+        leaveOpenCar(shown.firstOrNull())
+        return shown.isNotEmpty()
+    }
+
+    /** The screens need the customer id, which a new key leaves unreadable: loaded beside the refresh, which doesn't wait. */
+    private fun loadCustomerId() {
+        if (customerLoad?.isActive == true || !api.needsCustomerId) return
+        customerLoad = viewModelScope.launch {
+            try { api.loadUserInfo() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch } // a dead sign-in is the refresh's to handle
+            customerLoads++
+            _ui.update { s -> s.copy(vehicles = btShown(api.cachedVehicles().ifEmpty { s.vehicles })) }
         }
     }
 

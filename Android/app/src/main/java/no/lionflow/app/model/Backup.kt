@@ -16,8 +16,8 @@ import java.util.zip.ZipOutputStream
  */
 object Backup {
     private const val MARK = "lionflow-backup.txt"
-    // lf_bluetooth.xml (HOOK: Bluetooth cars) is encrypted with this install's key, so it can't be read after a restore elsewhere.
-    internal val skipPrefs = setOf("lf_secure.xml", "lf_door_secure.xml", "lf_bluetooth.xml", "demo.xml", "charge_log_demo.xml")
+    // The encrypted files can't be read after a restore elsewhere: they need this install's key.
+    internal val skipPrefs = no.lionflow.app.data.SecureStore.FILES.map { "$it.xml" }.toSet() + setOf("demo.xml", "charge_log_demo.xml")
 
     fun export(ctx: Context): File {
         val data = ctx.applicationInfo.dataDir.let(::File)

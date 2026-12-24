@@ -27,9 +27,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** An in-memory AndroidKeyStore, so SecureStore works under Robolectric. */
-private val keys = HashMap<String, SecretKey>()
+internal val keys = HashMap<String, SecretKey>()
+/** Makes a lookup fail, as a Keystore fault does. */
+internal var lookupFails: () -> Boolean = { false }
 class Ks : java.security.KeyStoreSpi() {
-    override fun engineGetKey(a: String, p: CharArray?): Key? = keys[a]
+    override fun engineGetKey(a: String, p: CharArray?): Key? =
+        if (lookupFails()) throw java.security.UnrecoverableKeyException("down") else keys[a]
     override fun engineGetEntry(a: String, p: KeyStore.ProtectionParameter?) = keys[a]?.let { KeyStore.SecretKeyEntry(it) }
     override fun engineLoad(s: java.io.InputStream?, p: CharArray?) {}
     override fun engineStore(s: java.io.OutputStream?, p: CharArray?) {}
@@ -51,7 +54,7 @@ class Gen : KeyGeneratorSpi() {
     override fun engineInit(r: java.security.SecureRandom?) {}
     override fun engineInit(s: AlgorithmParameterSpec?, r: java.security.SecureRandom?) {}
     override fun engineInit(n: Int, r: java.security.SecureRandom?) {}
-    override fun engineGenerateKey(): SecretKey = SecretKeySpec(ByteArray(32) { 7 }, "AES").also { keys["lionflow_master_key"] = it }
+    override fun engineGenerateKey(): SecretKey = SecretKeySpec(ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }, "AES").also { keys["lionflow_master_key"] = it }
 }
 class Fake : Provider("AndroidKeyStore", 1.0, "fake") {
     init { put("KeyStore.AndroidKeyStore", Ks::class.java.name); put("KeyGenerator.AES", Gen::class.java.name) }
@@ -157,5 +160,22 @@ class SwitchCarTest {
         app.settings.setRaw("campRemind", "0")
         assertNull(kotlinx.coroutines.runBlocking { CampMode.tick(app) })
         assertEquals("still on", true, CampMode.isOn(app))
+    }
+
+    @Test fun oneFailedLookupDuringASwitchDoesNotDropTheAccount() {
+        for (first in 1..12) {
+            app.secure.profile = ""
+            signIn("", "c1"); signIn("a2", "c2")
+            app.settings.saveAccounts(listOf(SettingsStore.Account("", "peugeot", "NO"), SettingsStore.Account("a2", "opel", "DE")))
+            app.settings.activeAccount = ""
+            CarSources.store().add(car("VIN0000000000000A", "c1", "")); CarSources.store().add(car("VIN0000000000000B", "c2", "a2"))
+            val vm = AppViewModel(app as Application)
+            shadowOf(Looper.getMainLooper()).idle()
+            var n = 0
+            lookupFails = { ++n == first }
+            try { vm.switchTo("a2", "VIN0000000000000B") } finally { lookupFails = { false } }
+            shadowOf(Looper.getMainLooper()).idle()
+            org.junit.Assert.assertTrue("lookup $first", app.settings.accounts().any { it.id == "" })
+        }
     }
 }
