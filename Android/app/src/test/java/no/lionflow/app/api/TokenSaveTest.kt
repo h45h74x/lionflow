@@ -1,5 +1,6 @@
 package no.lionflow.app.api
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -60,12 +61,16 @@ class TokenSaveTest {
 
     /** Runs when the server is asked, before it answers: (request is a token request) -> HTTP code. */
     private var server: (Boolean) -> Int = { 200 }
+    private var others = "[]"
+    /** How often the server was asked whose account this is. */
+    private var customerAsked = 0
 
     @Before fun setUp() {
         Http.testClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             val token = chain.request().url.encodedPath.endsWith("access_token")
+            if (chain.request().url.encodedPath.endsWith("car-associations")) customerAsked++
             val code = server(token)
-            val body = if (token) """{"access_token":"access2","refresh_token":"refresh2","expires_in":3600}""" else "[]"
+            val body = if (token) """{"access_token":"access2","refresh_token":"refresh2","expires_in":3600}""" else others
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
         }).build()
@@ -161,5 +166,92 @@ class TokenSaveTest {
         assertEquals(e.toString(), true, e is IOException)
         assertEquals(1, asked)
         assertEquals("newest", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    private val c1 = """[{"customer":"c1"}]"""
+    @Test fun theCustomerIdIsStoredAlsoWhenTheRequestRenewedFirst() {
+        others = c1
+        assertNull(failure { api.loadUserInfo() })
+        assertEquals("c1", api.customerId)
+        assertEquals("refresh2", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    private fun stillSignedIn() = secure.put(StellantisApi.K_EXPIRES, (System.currentTimeMillis() + 3_600_000).toString())
+
+    @Test fun theCustomerIdGoesToTheAccountItWasAskedFor() {
+        others = c1
+        stillSignedIn()
+        server = { secure.profile = "2"; 200 }
+        assertNull(failure { api.loadUserInfo() })
+        assertEquals("c1", secure.get(StellantisApi.K_CUSTOMER, ""))
+        assertNull(secure.stored(StellantisApi.K_CUSTOMER, "2"))
+    }
+
+    @Test fun aSwitchBeforeTheRequestSendsNoneAsTheOtherAccount() {
+        others = c1
+        secure.put(StellantisApi.K_REFRESH, "r2", "2")
+        secure.put(StellantisApi.K_ACCESS, "a2", "2")
+        secure.put(StellantisApi.K_EXPIRES, (System.currentTimeMillis() + 3_600_000).toString(), "2")
+        server = { token -> if (token) secure.profile = "2"; 200 } // switched while the first account renews
+        failure { api.loadUserInfo() }
+        assertEquals(0, customerAsked)
+        assertNull(secure.stored(StellantisApi.K_CUSTOMER, ""))
+        assertNull(secure.stored(StellantisApi.K_CUSTOMER, "2"))
+    }
+
+    @Test fun aSignOutWhileTheCustomerIdIsAskedForBringsNothingBack() {
+        others = c1
+        stillSignedIn()
+        server = { api.signOut(); 200 }
+        failure { api.loadUserInfo() }
+        assertEquals(1, customerAsked)
+        assertNull(secure.stored(StellantisApi.K_CUSTOMER))
+    }
+
+    @Test fun anotherAccountsTokenIsNotUsedAfterASwitchThereAndBack() = runBlocking {
+        others = c1
+        for (p in listOf("2", "3")) {
+            secure.put(StellantisApi.K_REFRESH, "r$p", p)
+            secure.put(StellantisApi.K_EXPIRES, "0", p)
+        }
+        stillSignedIn()
+        val renewing = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        var renewals = 0
+        server = { token ->
+            if (token && ++renewals == 1) { renewing.countDown(); answer.await(5, TimeUnit.SECONDS) }
+            else if (token) secure.profile = "" // back again while account 2 renews
+            200
+        }
+        secure.profile = "3"
+        val other = launch(Dispatchers.Default) { runCatching { api.requestSmsCode() } } // renews account 3, holding the token lock
+        renewing.await(5, TimeUnit.SECONDS)
+        secure.profile = ""
+        val load = launch(start = CoroutineStart.UNDISPATCHED) { runCatching { api.loadUserInfo() } } // for the first account
+        secure.profile = "2"
+        answer.countDown()
+        other.join(); load.join()
+        assertEquals(2, renewals)
+        assertEquals(0, customerAsked)
+        assertNull(secure.stored(StellantisApi.K_CUSTOMER, ""))
+    }
+
+    @Test fun anOldSignInsAnswerWithoutAnIdDoesNotCountForTheNewOne() {
+        stillSignedIn()
+        server = { secure.put(StellantisApi.K_REFRESH, "new"); 200 }
+        assertNull(failure { api.loadUserInfo() })
+        assertEquals(true, api.needsCustomerId)
+    }
+
+    @Test fun onlyAListCountsAsAnAnswer() {
+        stillSignedIn()
+        for (body in listOf("{}", "<html>", "")) {
+            others = body
+            failure { api.loadUserInfo() }
+            assertEquals(body, true, api.needsCustomerId)
+        }
+        others = "[]"
+        assertNull(failure { api.loadUserInfo() })
+        assertEquals(false, api.needsCustomerId)
     }
 }

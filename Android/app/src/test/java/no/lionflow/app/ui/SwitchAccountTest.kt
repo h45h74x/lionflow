@@ -32,7 +32,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 
 /** An in-memory AndroidKeyStore, so the app's own SecureStore works here and its lookups can be made to fail. */
-private var accountKey: SecretKey? = null
+internal var accountKey: SecretKey? = null
+private var accountKeys = 0
 private var accountLookupFails: () -> Boolean = { false }
 
 class AccountKeyStore : java.security.KeyStoreSpi() {
@@ -58,7 +59,7 @@ class AccountKeyGenerator : KeyGeneratorSpi() {
     override fun engineInit(r: java.security.SecureRandom?) {}
     override fun engineInit(s: AlgorithmParameterSpec?, r: java.security.SecureRandom?) {}
     override fun engineInit(n: Int, r: java.security.SecureRandom?) {}
-    override fun engineGenerateKey(): SecretKey = SecretKeySpec(ByteArray(32) { 7 }, "AES").also { accountKey = it }
+    override fun engineGenerateKey(): SecretKey = SecretKeySpec(ByteArray(32).also { it[0] = (++accountKeys).toByte() }, "AES").also { accountKey = it }
 }
 class AccountKeyProvider : Provider("AndroidKeyStore", 1.0, "fake") {
     init {
