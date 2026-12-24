@@ -315,6 +315,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.tags.tagOf("x1")?.name, "Holiday")
         XCTAssertNil(m.tags.tagOf("x2"))
 
+        // Nothing new, a mix, and only trips where the car was not driven.
+        await m.importTripsCsv { other }.value
+        XCTAssertEqual(m.ui.message, "No new trips. Already there: 2. Left out, car not driven: 0.")
+        let header = "id,start,end,distance_km,duration_min,energy_kwh,avg_kwh_per_100km,avg_speed_kmh,tag\n"
+        let still = "csv-still,2031-01-05 08:00,2031-01-05 08:01,0.0,1,,,,\n"
+        let mix = other + "x3,2031-01-03 08:00,2031-01-03 08:30,5.0,30,,,10,\n" + still
+        await m.importTripsCsv { mix }.value
+        XCTAssertEqual(m.ui.message, "Imported trips: 1. Already there: 2. Left out, car not driven: 1.")
+        await m.importTripsCsv { header + still }.value
+        XCTAssertEqual(m.ui.message, "No new trips. Already there: 0. Left out, car not driven: 1.")
+
+        // A trip twice in one file counts once, driven or not.
+        let x4 = "x4,2031-01-04 08:00,2031-01-04 08:30,5.0,30,,,10,\n"
+        await m.importTripsCsv { header + x4 + x4 + still + still }.value
+        XCTAssertEqual(m.ui.message, "Imported trips: 1. Already there: 0. Left out, car not driven: 1.")
+
+        // A second import that only adds litres stores them.
+        let trip = #"{"id":1,"startDateTime":1925020800,"endDateTime":1925022600,"distance":25.0"#
+        let dry = #"[{"vin":"VF3TEST0000000001","trips":["# + trip + "}]}]"
+        let wet = #"[{"vin":"VF3TEST0000000001","trips":["# + trip + #","fuelConsumption":500000}]}]"#
+        await m.importTripsCsv { dry }.value
+        XCTAssertFalse(m.settings.importedTripsJson.contains("liters"))
+        await m.importTripsCsv { wet }.value
+        XCTAssertEqual(m.ui.message, "No new trips. Already there: 1. Left out, car not driven: 0.")
+        XCTAssertTrue(m.settings.importedTripsJson.contains("liters"))
+
         await m.importTripsCsv { "nothing to see here" }.value
         XCTAssertEqual(m.ui.message, "Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it.")
     }
