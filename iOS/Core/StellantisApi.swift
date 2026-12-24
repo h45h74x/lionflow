@@ -29,6 +29,8 @@ final class StellantisApi: @unchecked Sendable {
     }
 
     var isSignedIn: Bool { secure.get(Self.kRefresh) != nil }
+    /** Signed in, but the Keychain can't say so just now. */
+    var signInUnreadable: Bool { secure.unreadable(Self.kRefresh) }
     var customerId: String? { secure.get(Self.kCustomer) }
 
     private func clientQuery() -> String { "client_id=\(cfg.clientId)&locale=\(locale())" }
@@ -72,21 +74,20 @@ final class StellantisApi: @unchecked Sendable {
     /// token is saved in the Keychain before anything else is done with the answer, and it goes to the account the
     /// renewal was started for, even if another car or account was picked while the request was out.
     private func refreshOauth(_ prof: String) async throws {
-        guard let refresh = secure.get(Self.kRefresh, prof) else {
-            // Stored but not readable just now (the Keychain can refuse for a moment, e.g. before the first unlock
-            // after a restart): an error to try again later, never a reason to sign out (#68).
-            if secure.unreadable(Self.kRefresh, prof) { throw ApiException(0, "The stored sign-in couldn't be read just now") }
+        // Stored but not readable just now (the Keychain can refuse for a moment, e.g. before the first unlock after a
+        // restart) throws an error to try again later: never a reason to sign out (#68).
+        guard let refresh = try secure.getOrThrow(Self.kRefresh, prof) else {
             throw AuthExpiredException(detail: "no refresh token stored")
         }
         let base = "\(cfg.oauthUrl)/am/oauth2/access_token?grant_type=refresh_token&refresh_token="
         do {
-            try await tokenRequest(base + urlEncode(refresh), prof)
+            try await tokenRequest(base + urlEncode(refresh), prof, old: refresh)
         } catch let e as ApiException {
             if tokenIsDead(e) {
                 // A newer refresh token may have been saved meanwhile (by Siri, a widget or the watch, which run on
                 // their own): try that one before giving up.
-                if let now = secure.get(Self.kRefresh, prof), now != refresh {
-                    try await tokenRequest(base + urlEncode(now), prof)
+                if let now = try secure.getOrThrow(Self.kRefresh, prof), now != refresh {
+                    try await tokenRequest(base + urlEncode(now), prof, old: now)
                     return
                 }
                 throw AuthExpiredException(detail: "renewing the sign-in → \(e.code) · \(e.message.prefix(300))")
@@ -106,7 +107,14 @@ final class StellantisApi: @unchecked Sendable {
         return e.code == 401 && !m.contains("invalid_client")
     }
 
-    private func tokenRequest(_ url: String, _ prof: String) async throws {
+    /** `old` is the refresh token a renewal is made with; nil at a sign-in. */
+    private func tokenRequest(_ url: String, _ prof: String, old: String? = nil) async throws {
+        // Once asked, the server has given up the old token: a caller that is cancelled must not stop the new one being
+        // saved. A task of its own doesn't inherit the cancellation.
+        try await Task { try await self.requestAndSave(url, prof, old) }.value
+    }
+
+    private func requestAndSave(_ url: String, _ prof: String, _ old: String?) async throws {
         let req = try Http.request(url, method: "POST", headers: [
             ("Content-Type", "application/x-www-form-urlencoded"),
             ("Authorization", "Basic \(cfg.basicToken)"),
@@ -115,10 +123,29 @@ final class StellantisApi: @unchecked Sendable {
         guard case .object(let j)? = try await Http.json(req) else { throw ApiException(0, "Empty token response") }
         guard let access = j.str("access_token") else { throw ApiException(0, "No access token in response") }
         let expiresIn = j.optLong("expires_in", 3600)
+        // Signed out while a renewal was out: nothing of the answer may come back. A token that can't be read just now
+        // is not a sign-out.
+        var saved = old
+        let wanted = { () -> Bool in
+            if old == nil { return true }
+            do { return try self.secure.getOrThrow(Self.kRefresh, prof) == saved } catch { return true }
+        }
+        let signedOut = ApiException(0, "Signed out while the sign-in was being renewed")
         // The new refresh token first, and saved before anything else: the old one is already dead on the server.
-        if let r = j.str("refresh_token") { secure.put(Self.kRefresh, r, prof, now: true) }
-        secure.put(Self.kAccess, access, prof)
-        secure.put(Self.kExpires, String(nowMillis() + expiresIn * 1000), prof)
+        if let r = j.str("refresh_token") {
+            guard try await secure.save(Self.kRefresh, r, prof, onlyIf: wanted) else { throw signedOut }
+            saved = r
+        }
+        // At a sign-in the refresh token is what counts: if one of these two can't be saved, it is removed and the next
+        // request renews it. A renewal fails instead, or a missing value would read as signed out.
+        for (key, value) in [(Self.kAccess, access), (Self.kExpires, String(nowMillis() + expiresIn * 1000))] {
+            do {
+                guard try await secure.save(key, value, prof, onlyIf: wanted) else { throw signedOut }
+            } catch {
+                if old != nil { throw error }
+                secure.put(key, nil, prof)
+            }
+        }
     }
 
     private func accessToken() async throws -> String {
@@ -126,7 +153,7 @@ final class StellantisApi: @unchecked Sendable {
             let prof = self.secure.profile
             let exp = Int64(self.secure.get(Self.kExpires, prof) ?? "") ?? 0
             if self.secure.get(Self.kAccess, prof) == nil || nowMillis() > exp - 5 * 60_000 { try await self.refreshOauth(prof) }
-            guard let t = self.secure.get(Self.kAccess, prof) else { throw AuthExpiredException() }
+            guard let t = try self.secure.getOrThrow(Self.kAccess, prof) else { throw AuthExpiredException() }
             return t
         }
     }
@@ -156,7 +183,7 @@ final class StellantisApi: @unchecked Sendable {
             try await tokenLock.withLock { () -> Void in
                 if self.secure.get(Self.kAccess) == token { try await self.refreshOauth(self.secure.profile) }
             }
-            guard let renewed = secure.get(Self.kAccess) else { throw AuthExpiredException() }
+            guard let renewed = try secure.getOrThrow(Self.kAccess) else { throw AuthExpiredException() }
             return try await block(renewed)
         }
     }

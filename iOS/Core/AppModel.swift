@@ -419,7 +419,7 @@ final class AppModel: ObservableObject {
         }
         stopTicker()
         // An account that was started but never signed in is dropped when leaving it.
-        if !api.isSignedIn { settings.saveAccounts(settings.accounts().filter { $0.id != self.settings.activeAccount }) }
+        if !api.isSignedIn && !api.signInUnreadable { settings.saveAccounts(settings.accounts().filter { $0.id != self.settings.activeAccount }) }
         let car = api.isSignedInTo(id) ? api.cachedVehiclesOf(id).first(where: { vin == nil || $0.vin == vin }) : nil
         if let car = car {
             activate(id, car)
