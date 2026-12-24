@@ -208,12 +208,20 @@ struct SettingsView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: importKind == .backup ? [.json] : [.commaSeparatedText, .plainText, .json, .data]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
+            if importKind == .trips {
+                // Read in the background: the access to the file is given back only after that.
+                model.importTripsCsv {
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    return (try? Data(contentsOf: url)).map { TripImport.decode($0) }
+                }
+                return
+            }
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url) else {
                 model.toastText("Couldn't read that file")
                 return
             }
-            if importKind == .backup { checkBackup(data) } else { model.importTripsCsv(TripImport.decode(data)) }
+            checkBackup(data)
         }
         .onAppear { updates.checkIfDue(soon: true) }
     }
