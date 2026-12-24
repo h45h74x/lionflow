@@ -31,14 +31,17 @@ class TripTags(load: () -> String, private val save: (String) -> Unit) {
 
     fun tagOf(tripId: String): TripTag? = data.marks[tripId]?.tag?.takeIf { it.isNotEmpty() }?.let { id -> data.tags.firstOrNull { it.id == id } }
     fun isAuto(tripId: String): Boolean = data.marks[tripId]?.auto == true
-    fun byName(name: String): TripTag? = data.tags.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+    fun byName(name: String): TripTag? = named(data.tags, name)
 
     fun create(name: String, color: Int): TripTag {
         byName(name)?.let { return it }
-        val t = TripTag("t" + System.currentTimeMillis().toString(36) + data.tags.size, name.trim().take(MAX_NAME), color.coerceIn(0, COLORS - 1))
+        val t = newTag(name, color, data.tags.size)
         put(data.copy(tags = data.tags + t))
         return t
     }
+
+    private fun newTag(name: String, color: Int, count: Int) =
+        TripTag("t" + System.currentTimeMillis().toString(36) + count, name.trim().take(MAX_NAME), color.coerceIn(0, COLORS - 1))
 
     fun edit(id: String, name: String, color: Int, from: TagPlace?, to: TagPlace?) =
         put(data.copy(tags = data.tags.map { if (it.id == id) it.copy(name = name.trim().take(MAX_NAME), color = color.coerceIn(0, COLORS - 1), from = from, to = to) else it }))
@@ -48,11 +51,28 @@ class TripTags(load: () -> String, private val save: (String) -> Unit) {
 
     /** The user's own choice for a trip; null takes the tag off. */
     fun set(trip: Trip, tagId: String?, ends: TripEnds? = null) {
-        val mark = TagMark(tagId.orEmpty(), false, trip.distanceKm, speedOf(trip), trip.startMillis ?: System.currentTimeMillis(), ends)
+        val mark = byHand(trip, tagId, ends)
         // A trip that never had a tag just goes back to having none.
         val marks = if (tagId == null && data.marks[trip.id]?.auto != true) data.marks - trip.id else data.marks + (trip.id to mark)
         put(data.copy(marks = marks))
     }
+
+    /** Like [set] for many trips, by tag name (missing tags are created), with one write: saving per trip blocks for long. */
+    fun setByName(picks: List<Pair<Trip, String>>) {
+        if (picks.isEmpty()) return
+        val tags = data.tags.toMutableList()
+        val marks = data.marks.toMutableMap()
+        for ((trip, name) in picks) {
+            val tag = named(tags, name) ?: newTag(name, tags.size % COLORS, tags.size).also { tags += it }
+            marks[trip.id] = byHand(trip, tag.id, null)
+        }
+        put(TagData(tags, marks))
+    }
+
+    private fun named(tags: List<TripTag>, name: String) = tags.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+
+    private fun byHand(trip: Trip, tagId: String?, ends: TripEnds?) =
+        TagMark(tagId.orEmpty(), false, trip.distanceKm, speedOf(trip), trip.startMillis ?: System.currentTimeMillis(), ends)
 
     /**
      * Tags trips that look like a trip the user tagged before: about the same distance and average speed.

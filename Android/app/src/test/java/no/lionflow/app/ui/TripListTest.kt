@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import no.lionflow.app.api.StellantisApi
 import no.lionflow.app.api.Vehicle
@@ -18,6 +19,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -89,6 +91,14 @@ class TripListTest {
         return vm
     }
 
+    private fun await(job: Job) {
+        val end = System.currentTimeMillis() + 10_000
+        do { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) } while (!job.isCompleted && System.currentTimeMillis() < end)
+        assertTrue("the import finished", job.isCompleted)
+    }
+
+    private fun AppViewModel.import(text: String) = await(importTripsCsv { text })
+
     private fun AppViewModel.reload(): List<String> { loadTrips(); settle(this); return ui.value.trips.map { it.id } }
 
     private fun handTag(vm: AppViewModel, id: String) = vm.tags.create("Work", 0).also { vm.tags.set(vm.ui.value.trips.first { t -> t.id == id }, it.id) }
@@ -132,7 +142,7 @@ class TripListTest {
     @Test fun importOnABluetoothCarSurvivesAReload() {
         btCar(vinA, drive("cea-1", 1))
         val vm = btModel(vinA)
-        vm.importTripsCsv("""[{"vin":"$vinA","trips":[{"id":7,"startDateTime":${at(2) / 1000},"endDateTime":${at(2) / 1000 + 600},"distance":5}]}]""")
+        vm.import("""[{"vin":"$vinA","trips":[{"id":7,"startDateTime":${at(2) / 1000},"endDateTime":${at(2) / 1000 + 600},"distance":5}]}]""")
         val shown = vm.ui.value.trips.map { it.id }
         assertEquals(listOf("myp-000001-7", "cea-1"), shown)
         assertEquals(shown, vm.reload())
@@ -141,7 +151,7 @@ class TripListTest {
     @Test fun importKeepsSnapshotTripsOfTheOldFormat() {
         btCar(vinA, drive("myp-1001", 1))
         val vm = btModel(vinA)
-        vm.importTripsCsv("""[{"vin":"$vinA","trips":[{"id":7,"startDateTime":${at(2) / 1000},"endDateTime":${at(2) / 1000 + 600},"distance":5}]}]""")
+        vm.import("""[{"vin":"$vinA","trips":[{"id":7,"startDateTime":${at(2) / 1000},"endDateTime":${at(2) / 1000 + 600},"distance":5}]}]""")
         assertEquals(listOf("myp-000001-7", "myp-1001"), vm.ui.value.trips.map { it.id })
     }
 
@@ -227,7 +237,7 @@ class TripListTest {
         btCar(vinA, drive("cea-1", 1))
         val vm = btModel(vinA)
         vm.reload()
-        duringLoad(vm) { vm.importTripsCsv(oneImport) }
+        duringLoad(vm) { vm.import(oneImport) }
         assertEquals(listOf("myp-000001-7", "cea-1"), vm.ui.value.trips.map { it.id })
     }
 
@@ -237,7 +247,7 @@ class TripListTest {
         val vm = onlineModel()
         assertEquals(listOf("s1"), vm.reload())
         vm.deleteTrip(vm.ui.value.trips.first())
-        vm.importTripsCsv(oneImport.replace(vinA, vinOnline))
+        vm.import(oneImport.replace(vinA, vinOnline))
         assertEquals(listOf("myp-000003-7"), vm.ui.value.trips.map { it.id })
     }
 
@@ -261,5 +271,26 @@ class TripListTest {
         carChangesDuringLoad(vm)
         server = null
         carChangesDuringLoad(onlineModel())
+    }
+
+    @Test fun importStoredBeforeABluetoothLoadDeliversStays() {
+        btCar(vinA, drive("cea-1", 1))
+        val vm = btModel(vinA)
+        vm.reload()
+        // Both background parts finish before the main looper runs, so the two arrive in the order started.
+        val job = vm.importTripsCsv { oneImport }
+        Thread.sleep(800)
+        duringLoad(vm) { }
+        await(job)
+        assertEquals(listOf("myp-000001-7", "cea-1"), vm.ui.value.trips.map { it.id })
+    }
+
+    @Test fun switchingCarDuringALoadShowsNothingOfTheOldCar() {
+        btCar(vinA, drive("cea-a", 1)); btCar(vinB, drive("cea-b", 2))
+        val vm = btModel(vinA)
+        vm.reload()
+        duringLoad(vm) { vm.selectVehicle(vm.ui.value.vehicles.first { it.vin == vinB }) }
+        assertEquals(listOf("cea-b"), vm.ui.value.trips.map { it.id })
+        assertEquals(vinB, vm.ui.value.ownTrips?.first)
     }
 }
