@@ -52,6 +52,10 @@ l10n = swap(l10n, 'var lang by mutableStateOf("en")', 'var lang = "en"')
 l10n = swap(l10n, 'fun init(ctx: Context, preference: String)', 'fun init(ctx: java.io.File, preference: String)')
 l10n = swap(l10n, 'private fun load(ctx: Context)', 'private fun load(ctx: java.io.File)')
 l10n = swap(l10n, 'ctx.assets.open("l10n.tsv").bufferedReader(Charsets.UTF_8).readLines()', 'ctx.readLines(Charsets.UTF_8)')
+# The Bluetooth texts are Android-only, so the fixtures leave them out. Code without that line has nothing to take out.
+if 'l10n-bluetooth' in l10n:
+    l10n = swap(l10n, ' +\n                try { ctx.assets.open("l10n-bluetooth.tsv").bufferedReader(Charsets.UTF_8).readLines().drop(1) } catch (_: java.io.FileNotFoundException) { emptyList() }', '')
+assert 'ctx.assets' not in l10n, 'L10n.kt changed: still uses the phone'
 l10n = l10n.replace('android.util.Log.', 'OracleLog.')
 # Android's log is not there on a desktop: the same lines go to the terminal instead.
 write('L10n.kt', l10n + '''

@@ -1,6 +1,7 @@
 package no.lionflow.app.bluetooth
 
 import no.lionflow.app.model.VehicleStatus
+import no.lionflow.app.ui.Caps
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +30,7 @@ object CarSources {
     ) {
         this.store = store; this.selectedVin = selectedVin; this.customerId = customerId
         this.signedIn = signedIn; this.blank = blank
+        Caps.limits = { selected()?.car?.let(BtCaps::limits) } // HOOK: a selected Bluetooth car limits the app
     }
 
     fun store(): BtCarStore = store ?: empty
@@ -46,6 +48,7 @@ object CarSources {
 
     internal fun reset() {
         store = null; selectedVin = { null }; customerId = { null }; signedIn = { false }; blank = { JSONObject() }
+        Caps.limits = { null }
     }
 
     private class Source(val s: BtCarStore, override val car: BtCar) : CarSource {

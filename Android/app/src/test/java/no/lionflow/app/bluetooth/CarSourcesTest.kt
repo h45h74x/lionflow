@@ -1,5 +1,7 @@
 package no.lionflow.app.bluetooth
 
+import no.lionflow.app.ui.Caps
+import no.lionflow.app.ui.Tab
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -20,6 +22,15 @@ class CarSourcesTest {
     }
 
     @After fun tearDown() = CarSources.reset()
+
+    @Test fun selectedBluetoothCarLimitsTheApp() {
+        assertNull(Caps.limits())
+        store.add(car())
+        assertFalse(Caps.climate(null)); assertFalse(Caps.lockState(null))
+        assertTrue(Caps.tab(Tab.Trips, null)); assertFalse(Caps.tab(Tab.Map, null))
+        CarSources.reset()
+        assertTrue(Caps.climate(null))
+    }
 
     @Test fun forVinNullForOnlineCar() { store.add(car()); assertNull(CarSources.forVin("ONLINE")) }
     @Test fun isBluetoothOnlyForVisibleBluetoothCar() {
