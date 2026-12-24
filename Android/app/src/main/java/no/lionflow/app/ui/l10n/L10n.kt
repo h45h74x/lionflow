@@ -101,16 +101,17 @@ object L10n {
         return b.toString()
     }
 
-    private fun toRegex(t: String): Regex {
+    internal fun toRegex(t: String): Regex {
         val sb = StringBuilder("^")
-        var i = 0
+        val seen = HashSet<String>()
         val m = Regex("\\{(\\d)\\}")
         var last = 0
         for (r in m.findAll(t)) {
             sb.append(Regex.escape(t.substring(last, r.range.first)))
-            sb.append("(?<p").append(r.groupValues[1]).append(">.+?)")
+            val n = r.groupValues[1]
+            // A repeat must hold the same value; a second group of the same name is a syntax error.
+            sb.append(if (seen.add(n)) "(?<p$n>.+?)" else "\\k<p$n>")
             last = r.range.last + 1
-            i++
         }
         sb.append(Regex.escape(t.substring(last))).append("$")
         return Regex(sb.toString(), RegexOption.DOT_MATCHES_ALL)
