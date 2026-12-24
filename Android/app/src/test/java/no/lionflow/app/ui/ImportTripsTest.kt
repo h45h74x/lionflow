@@ -1,5 +1,7 @@
 package no.lionflow.app.ui
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Looper
 import kotlinx.coroutines.Job
 import no.lionflow.app.LionFlowApp
@@ -89,5 +91,18 @@ class ImportTripsTest {
         await(vm.importTripsCsv { throw java.io.IOException("gone") })
         assertNull(vm.ui.value.message)
         assertEquals(emptySet<String>(), stored())
+    }
+
+    @Test fun manyTaggedTripsSaveTheTagsOnce() {
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("lf_settings", Context.MODE_PRIVATE)
+        var writes = 0
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "tripTags") writes++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        val rows = (1..50).joinToString("") { "t$it,2031-01-01 08:00,2031-01-01 08:30,25.0,30,4.50,18.0,50,Tag ${it % 3}\n" }
+        importing(csv("a", 1).substringBefore('\n') + "\n" + rows)
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        assertEquals(1, writes)
+        assertEquals(3, vm.tags.data.tags.size)
+        assertEquals(50, vm.tags.data.marks.size)
     }
 }
