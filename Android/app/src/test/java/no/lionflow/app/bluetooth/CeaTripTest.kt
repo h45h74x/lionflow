@@ -66,6 +66,17 @@ class CeaTripTest {
         assertNotNull("0.1 km counts", CeaTrip.from(with("CEA.SmartApps.TripEnd.Mileage", "12340.1"), zone, now))
     }
 
+    @Test fun aTimeThatCanNeverBeStoredGivesNothing() {
+        // No place in a time zone, then no epoch milliseconds.
+        listOf("+1000000000-12-31T23:59:59Z", "-1000000000-01-01T00:00:00Z", "+300000000-01-01T00:00:00Z", "-300000000-01-01T00:00:00Z")
+            .forEach { time ->
+                listOf("CEA.SmartApps.TripStart.Time", "CEA.SmartApps.TripEnd.Time").forEach { key ->
+                    assertNull("$key $time", CeaTrip.from(with(key, time), zone, now))
+                }
+                assertNull(time, CeaTrip.from(FakeCar.trip(start = time, end = time), zone, now))
+            }
+    }
+
     @Test fun badOptionalFieldsAreLeftOut() {
         val t = FakeCar.trip()
             .put("CEA.SmartApps.TripFuelConsumption", "Infinity")

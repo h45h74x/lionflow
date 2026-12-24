@@ -20,14 +20,19 @@ class CeaTrip private constructor(val trip: JSONObject, val status: String?, val
         /** Null when the car's data is not a usable trip. A bad optional field is left out. */
         fun from(t: JSONObject, zone: ZoneId = ZoneId.systemDefault(), now: Instant = Instant.now()): CeaTrip? {
             fun num(key: String) = t.optDouble(key).takeIf { it.isFinite() }
-            // The car sends its local time with a "Z".
-            fun raw(key: String) = runCatching { Instant.parse(t.optString(key)).truncatedTo(ChronoUnit.SECONDS) }.getOrNull()
-            fun zoned(local: Instant) = local.atZone(ZoneOffset.UTC).toLocalDateTime().atZone(zone)
+            // The car sends its local time with a "Z". Null also for a time that can never be stored:
+            // Instant.parse accepts years that have no place in a time zone or no epoch milliseconds.
+            fun time(key: String) = runCatching {
+                val raw = Instant.parse(t.optString(key)).truncatedTo(ChronoUnit.SECONDS)
+                val zoned = raw.atZone(ZoneOffset.UTC).toLocalDateTime().atZone(zone)
+                zoned.toInstant().toEpochMilli() // throws when out of range
+                raw to zoned
+            }.getOrNull()
 
             val number = num("${APPS}TripNumber")?.toLong() ?: return null
-            val rawStart = raw("${APPS}TripStart.Time") ?: return null
-            val start = zoned(rawStart).toInstant()
-            val localEnd = zoned(raw("${APPS}TripEnd.Time") ?: return null)
+            val (rawStart, localStart) = time("${APPS}TripStart.Time") ?: return null
+            val start = localStart.toInstant()
+            val (_, localEnd) = time("${APPS}TripEnd.Time") ?: return null
             // shortcut: a local time in the repeated autumn hour is ambiguous; read as the first one unless the end then precedes the start.
             val end = localEnd.toInstant().let { if (it.isBefore(start)) localEnd.withLaterOffsetAtOverlap().toInstant() else it }
             val from = num("${APPS}TripStart.Mileage") ?: return null

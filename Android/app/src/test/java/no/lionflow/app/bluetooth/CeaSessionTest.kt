@@ -102,12 +102,29 @@ class CeaSessionTest {
         assertTrue(keptAlive(car))
     }
 
+    @Test fun aTripWithAnAbsurdDateDoesNotBlockTheNextOne() = runBlocking {
+        // Like BtWiring.saveTrip: a trip that is not usable stays only in the backup and is acknowledged.
+        onTrip = { if (CeaTrip.from(it) != null) trips.add(it); true }
+        val absurd = "+1000000000-12-31T23:59:59Z"
+        val car = FakeCar(stored = listOf(FakeCar.trip(1, absurd, absurd), FakeCar.trip(2)))
+        session(car).run()
+        assertEquals(listOf(2), numbers())
+        assertEquals(listOf<Any?>(1, 2), car.acked.toList())
+    }
+
+    @Test fun aJsonNullTripNumberIsNotAcknowledged() = runBlocking {
+        // After a good one: as the first trip, NULL.equals(null) already stops the loop.
+        val car = FakeCar(stored = listOf(FakeCar.trip(1), FakeCar.trip(2).put(number, JSONObject.NULL)))
+        session(car).run()
+        assertEquals(listOf<Any?>(1), car.acked.toList())
+    }
+
     @Test fun aMissedKeepAliveDoesNotEndTheSession() = runBlocking {
         val lines = java.util.Collections.synchronizedList(mutableListOf<String>())
         CeaLog.reset(); CeaLog.sink = { lines += it }
         val car = FakeCar(silentOpen = setOf("CEA.Protocol.SupportedVersions"))
         val job = launch(Dispatchers.IO) { runCatching { session(car).run() } }
-        withTimeout(10_000) { while (lines.none { "keep-alive missed" in it }) delay(20) }
+        withTimeout(10_000) { while (synchronized(lines) { lines.none { "keep-alive missed" in it } }) delay(20) }
         assertTrue(job.isActive)
         car.close() // the read error is what ends a session
         withTimeout(10_000) { job.join() }

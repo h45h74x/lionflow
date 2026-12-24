@@ -99,7 +99,7 @@ class CeaSession(
         while (count > 0) {
             if (done >= MAX_TRIPS) return CeaLog.add("trip loop: safety cap of $MAX_TRIPS reached, $count left in the car")
             val trip = step(get(STORED_TRIP))?.let { result(it, STORED_TRIP) as? JSONObject } ?: return CeaLog.add("trip loop: no usable trip, stopped with $count in the car")
-            val number = trip.opt(TRIP_NUMBER)
+            val number = trip.opt(TRIP_NUMBER).takeUnless { it == JSONObject.NULL }
             if (number == null || number == last) return CeaLog.add("trip loop: no new trip number, stopped with $count in the car")
             CeaLog.add("in: trip data ${CeaLog.word(STORED_TRIP)}")
             if (!keep(trip)) return CeaLog.add("trip loop: not saved, trip stays in the car")
