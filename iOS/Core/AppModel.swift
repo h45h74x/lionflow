@@ -1834,14 +1834,29 @@ final class AppModel: ObservableObject {
     }
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
-    func importTripsCsv(_ text: String) {
-        // The official app's export also lists "trips" where the car was started but not driven: left out.
-        let rows = ((try? TripImport.parse(text)) ?? []).filter { r in
-            let id = r.json.optString("id")
-            return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
+    @discardableResult
+    func importTripsCsv(_ read: @escaping @Sendable () -> String?) -> Task<Void, Never> {
+        toast("Loading…")
+        return Task {
+            // Reading and parsing a large file takes seconds: off the main actor. The stored list is changed back on it,
+            // in one step, so two imports can't lose each other's rows.
+            let parsed = await Task.detached(priority: .userInitiated) { () -> (rows: [TripImport.Row], noTrips: Bool)? in
+                guard let text = read() else { return nil }
+                // The official app's export also lists "trips" where the car was started but not driven: left out.
+                let rows = ((try? TripImport.parse(text)) ?? []).filter { r in
+                    let id = r.json.optString("id")
+                    return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
+                }
+                return (rows, rows.isEmpty && TripImport.holdsNoTrips(text))
+            }.value
+            guard let parsed else { toast("Couldn't read that file"); return }
+            storeImport(parsed.rows, noTrips: parsed.noTrips)
         }
+    }
+
+    private func storeImport(_ rows: [TripImport.Row], noTrips: Bool) {
         if rows.isEmpty {
-            if TripImport.holdsNoTrips(text) { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
+            if noTrips { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
         }

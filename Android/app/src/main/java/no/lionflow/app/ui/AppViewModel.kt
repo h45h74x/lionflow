@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import no.lionflow.app.LionFlowApp
 import no.lionflow.app.api.AuthExpiredException
 import no.lionflow.app.api.Charger
@@ -1542,12 +1544,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
-    fun importTripsCsv(text: String) {
-        // The official app's export also lists "trips" where the car was started but not driven: left out.
-        val rows = (try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() })
-            .filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
+    fun importTripsCsv(read: () -> String?): Job = viewModelScope.launch {
+        toast("Loading…")
+        // Reading and parsing a large file takes seconds: off the main thread. The stored list is changed back on it, in
+        // one step, so two imports can't lose each other's rows.
+        val parsed = withContext(Dispatchers.Default) {
+            val text = try { read() } catch (_: Exception) { null } ?: return@withContext null
+            // The official app's export also lists "trips" where the car was started but not driven: left out.
+            val rows = (try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() })
+                .filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
+            rows to (rows.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text))
+        }
+        if (parsed == null) clearMessage() else storeImport(parsed.first, parsed.second)
+    }
+
+    private fun storeImport(rows: List<no.lionflow.app.model.TripImport.Row>, noTrips: Boolean) {
         if (rows.isEmpty()) {
-            if (no.lionflow.app.model.TripImport.holdsNoTrips(text)) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return }
+            if (noTrips) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
         }
