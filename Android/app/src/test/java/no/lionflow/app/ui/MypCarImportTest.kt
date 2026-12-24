@@ -3,6 +3,7 @@ package no.lionflow.app.ui
 import android.app.Application
 import java.io.File
 import java.time.Instant
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import no.lionflow.app.api.StellantisApi
 import no.lionflow.app.api.Vehicle
@@ -98,7 +99,7 @@ class MypCarImportTest {
 
     @Test fun aSecondImportAddsAndCountsNothing() {
         import(); import()
-        assertEquals("Imported 0 trips", vm.ui.value.message)
+        assertEquals("No new trips. Already there: 3. Left out, car not driven: 0.", vm.ui.value.message)
         assertEquals(3, imported().size)
         assertEquals(3, count())
         BtSession.reset() // next app session, trips already stored
@@ -123,7 +124,7 @@ class MypCarImportTest {
         import()
         assertEquals(listOf("myp-1001"), shown())
         assertEquals(listOf("myp-1001"), reload())
-        assertEquals("Imported 0 trips", vm.ui.value.message)
+        assertEquals("No new trips. Already there: 3. Left out, car not driven: 0.", vm.ui.value.message)
         assertEquals(0, count())
         assertEquals(listOf("myp-1001", "myp-1002", "myp-p3"), snapshotIds())
     }
@@ -133,7 +134,7 @@ class MypCarImportTest {
         store.merge(vin, listOf(trip("myp-1001", "2023-01-01T10:00:00Z", 3.0)), null, 1)
         import()
         assertEquals(1, shown().count { it.endsWith("1001") })
-        assertEquals("Imported 2 trips", vm.ui.value.message)
+        assertEquals("Imported trips: 2. Already there: 1. Left out, car not driven: 0.", vm.ui.value.message)
     }
 
     /** The car sends its local time (Oslo, +1 h then) with a "Z"; [raw] is what it sends. */
@@ -159,7 +160,7 @@ class MypCarImportTest {
             import()
             assertEquals(3, reload().size)
             assertEquals(id, shown().last())
-            assertEquals("Imported 2 trips", vm.ui.value.message)
+            assertEquals("Imported trips: 2. Already there: 1. Left out, car not driven: 0.", vm.ui.value.message)
             assertEquals(3, count()) // the car's trip and two new ones
         }
     }
@@ -221,7 +222,7 @@ class MypCarImportTest {
             reload()
             if (byDrivingData) importDrivingData(sample) else import()
             assertEquals(emptyList<String>(), imported())
-            assertEquals("Imported 0 trips", vm.ui.value.message)
+            assertEquals("No new trips. Already there: 3. Left out, car not driven: 0.", vm.ui.value.message)
         }
     }
 
@@ -269,6 +270,47 @@ class MypCarImportTest {
         import(sample.replace(vin, "VF3OTHER000000001"))
         assertEquals(emptyList<String>(), imported())
         assertEquals(null, store.snapshot(vin))
+    }
+
+    @Test fun theCarsOwnTripsCountAsAlreadyThereAndTheNumbersAddUp() {
+        sendFirst(trueTime)
+        val file = JSONArray(sample)
+        val trips = file.getJSONObject(0).getJSONArray("trips")
+        val still = JSONObject(trips.getJSONObject(1).toString()).put("id", 2000)
+        still.getJSONObject("end").put("mileage", still.getJSONObject("start").getDouble("mileage"))
+        still.remove("distance")
+        // The car's trip twice, two new ones, and one where the car was not driven, twice.
+        trips.put(JSONObject(trips.getJSONObject(0).toString())).put(still).put(still)
+        import(file.toString())
+        assertEquals("Imported trips: 2. Already there: 1. Left out, car not driven: 1.", vm.ui.value.message)
+        assertEquals(2, imported().size)
+        assertEquals(3, count())
+    }
+
+    @Test fun aBluetoothImportSaysNoSuccessWhenTheDiskWriteFails() {
+        val real = app.getSharedPreferences("lf_settings", android.content.Context.MODE_PRIVATE)
+        val good = app.settings
+        app.settings = no.lionflow.app.data.SettingsStore(object : android.content.SharedPreferences by real {
+            override fun edit(): android.content.SharedPreferences.Editor {
+                val e = real.edit()
+                return object : android.content.SharedPreferences.Editor by e {
+                    override fun putString(key: String?, value: String?) = also { e.putString(key, value) }
+                    override fun commit() = e.commit() && false
+                }
+            }
+        })
+        try {
+            vm = AppViewModel(app as Application)
+            settle(vm)
+            val said = ArrayList<String>()
+            runBlocking {
+                val watch = launch(kotlinx.coroutines.Dispatchers.Unconfined) { vm.ui.collect { s -> s.message?.let(said::add) } }
+                importInto(app, store.get(vin)!!, MypImport.parse(sample), vm)
+                watch.cancel()
+            }
+            assertEquals(true, "Couldn't save on this phone" in said)
+            assertEquals(emptyList<String>(), said.filter { it.startsWith("Imported") || it.startsWith("No new") })
+        } finally { app.settings = good }
     }
 
     @Test fun importsShowWithTripsSwitchedOff() {

@@ -1714,19 +1714,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Triple(rows, rows.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text),
                 no.lionflow.app.bluetooth.SameDrive.carsHave(no.lionflow.app.bluetooth.CarSources.store()))
         }
-        if (parsed == null) clearMessage() else storeImport(parsed.first, parsed.second, parsed.third)
+        if (parsed == null) toast("Couldn't read that file") else storeImport(parsed.first, parsed.second, parsed.third)
     }
 
     /**
-     * Adds [read] to the stored imports, says how many trips are new and returns their ids. A trip that a Bluetooth
-     * car already has ([inCar]) is not stored again. Main thread only.
+     * Adds [read] to the stored imports, says what happened and returns the ids of the new trips. A trip that a
+     * Bluetooth car already has ([inCar]) is not stored again. The list is stored before the first suspension.
+     * Main thread only.
      */
-    internal fun storeImport(
+    internal suspend fun storeImport(
         read: List<no.lionflow.app.model.TripImport.Row>, noTrips: Boolean, inCar: (no.lionflow.app.model.TripImport.Row) -> Boolean,
     ): Set<String> {
         // The official app's export also lists "trips" where the car was started but not driven: left out.
         val rows = read.filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
-        if (rows.isEmpty()) {
+        // Distinct ids, as for "already there": the numbers add up to the trips in the file.
+        fun ids(l: List<no.lionflow.app.model.TripImport.Row>) = l.mapTo(HashSet()) { it.json.optString("id") }.size
+        val notDriven = ids(read) - ids(rows)
+        if (rows.isEmpty() && notDriven == 0) {
             if (noTrips) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return emptySet() }
             toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return emptySet()
@@ -1746,9 +1750,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         settings.importedTripsJson = arr.toString()
         if (tagged.isNotEmpty()) tags.setByName(loadImportedTrips().mapNotNull { t -> tagged[t.id]?.let { t to it } })
-        toast("Imported ${added.size} trips")
+        val already = ids(rows) - added.size
         // The .myp trips are read again from storage, so that litres just filled in show.
         showTrips()
+        // Success is said only when it is on disk.
+        if (!withContext(Dispatchers.IO) { settings.flush() }) {
+            toast("Couldn't save on this phone")
+            return added
+        }
+        toast(when {
+            added.isEmpty() -> "No new trips. Already there: $already. Left out, car not driven: $notDriven."
+            already == 0 && notDriven == 0 -> "Imported ${added.size} trips"
+            else -> "Imported trips: ${added.size}. Already there: $already. Left out, car not driven: $notDriven."
+        })
         return added
     }
 
