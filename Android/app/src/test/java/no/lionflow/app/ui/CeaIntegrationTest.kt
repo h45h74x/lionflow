@@ -123,9 +123,9 @@ class CeaIntegrationTest {
 
     private val backedUp = mutableListOf<JSONObject>()
 
-    private suspend fun drive(fake: FakeCar) {
+    private suspend fun drive(fake: FakeCar, backup: (JSONObject) -> Unit = { backedUp += it }) {
         val tokens = tokens()
-        CeaServer.serve(FakeListener(fake), car, "test.app", onTrip = { BtWiring.saveTrip(api, car, it) }, backup = { backedUp += it }) { data, rejected ->
+        CeaServer.serve(FakeListener(fake), car, "test.app", onTrip = { BtWiring.saveTrip(api, car, it) }, backup = backup) { data, rejected ->
             tokens.tokenFor(car, data, rejected)
         }
     }
@@ -144,6 +144,39 @@ class CeaIntegrationTest {
         assertEquals(1, BtSession.state.value.importedCount(car.vin))
         val all = lines.joinToString("\n")
         listOf("12343", "59.1234", "10.1234", car.vin, "2026-01-02").forEach { assertTrue(it, it !in all) }
+    }
+
+    /** Two trips in the car; [gone] happens after the first one, while the second is being saved. */
+    private fun losesTheCarBetweenTwoTrips(gone: () -> Unit) = runBlocking {
+        val fake = FakeCar(stored = listOf(FakeCar.trip(1), FakeCar.trip(2)))
+        drive(fake) { backedUp += it; if (backedUp.size == 2) gone() }
+        assertEquals(2, backedUp.size)
+        assertEquals("the second trip stays in the car", listOf<Any?>(1), fake.acked.toList())
+    }
+
+    @Test fun noAckForATripAfterSignOutMidSync() = losesTheCarBetweenTwoTrips { api.forgetSignIn("2") }
+
+    @Test fun noAckForATripAfterTheCarIsRemovedMidSync() = losesTheCarBetweenTwoTrips { CarSources.store().remove(car.vin) }
+
+    private fun unusable() = JSONObject().put("CEA.SmartApps.TripNumber", 9)
+
+    @Test fun anUnusableTripWithARawCopyIsAcked() = runBlocking {
+        val fake = FakeCar(stored = listOf(unusable()))
+        drive(fake)
+        assertEquals(1, backedUp.size)
+        assertEquals(listOf<Any?>(9), fake.acked.toList())
+    }
+
+    @Test fun anUnusableTripWithoutARawCopyStaysInTheCar() = runBlocking {
+        val fake = FakeCar(stored = listOf(unusable()))
+        drive(fake) { error("no space") }
+        assertTrue(fake.acked.isEmpty())
+    }
+
+    @Test fun anUnusableTripAfterSignOutStaysInTheCar() = runBlocking {
+        val fake = FakeCar(stored = listOf(unusable()))
+        drive(fake) { api.forgetSignIn("2") }
+        assertTrue(fake.acked.isEmpty())
     }
 
     @Test fun nothingIsStoredForARemovedOrSignedOutCar() {

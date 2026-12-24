@@ -24,7 +24,7 @@ interface CeaListener : Closeable {
 /** Takes the car's connections one at a time until the listener is closed. */
 object CeaServer {
     suspend fun serve(
-        listener: CeaListener, car: BtCar, appId: String, onTrip: (JSONObject) -> Unit = {},
+        listener: CeaListener, car: BtCar, appId: String, onTrip: (JSONObject) -> Boolean = { true },
         backup: (JSONObject) -> Unit = {},
         token: suspend (carData: String, rejected: Boolean) -> JSONObject?,
     ) {

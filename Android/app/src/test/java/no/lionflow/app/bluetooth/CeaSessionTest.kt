@@ -21,7 +21,7 @@ class CeaSessionTest {
 
     private val trips = mutableListOf<JSONObject>()
     private val backups = mutableListOf<JSONObject>()
-    private var onTrip: (JSONObject) -> Unit = { trips += it }
+    private var onTrip: (JSONObject) -> Boolean = { trips.add(it) }
     private var backup: (JSONObject) -> Unit = { backups += it }
 
     @Before fun reset() = BtSession.reset()
@@ -81,6 +81,15 @@ class CeaSessionTest {
         assertEquals(1, backups.size) // the loop stops at the first trip
         assertTrue(car.acked.isEmpty())
         assertEquals(1, signals(car).count { it == "CEA.SmartApps.StoredTrip" })
+        assertTrue(keptAlive(car))
+    }
+
+    @Test fun aStoreThatKeepsNothingMeansNoAck() = runBlocking {
+        onTrip = { false }
+        val car = FakeCar(stored = listOf(FakeCar.trip(1), FakeCar.trip(2)))
+        session(car).run()
+        assertEquals(1, backups.size) // the loop stops at the first trip
+        assertTrue(car.acked.isEmpty())
         assertTrue(keptAlive(car))
     }
 

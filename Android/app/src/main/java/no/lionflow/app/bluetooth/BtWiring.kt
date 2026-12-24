@@ -19,15 +19,27 @@ object BtWiring {
     fun profileFor(api: StellantisApi, car: BtCar) = api.signedInProfile(car.customerId, car.profileId)
     fun owns(api: StellantisApi, car: BtCar) = profileFor(api, car) != null
 
-    /** Stores a trip the car sent, unless the car was removed or signed out. Nothing about the trip is logged. */
-    fun saveTrip(api: StellantisApi, car: BtCar, trip: JSONObject) {
-        val t = CeaTrip.from(trip) ?: return CeaLog.add("trip from the car: not usable")
+    /**
+     * Stores a trip the car sent, unless the car was removed or signed out. Nothing about the trip is logged.
+     * False: the car must keep the trip. True: it is stored, or it is not usable and only the raw backup holds it.
+     */
+    fun saveTrip(api: StellantisApi, car: BtCar, trip: JSONObject): Boolean {
+        val t = CeaTrip.from(trip) ?: run {
+            CeaLog.add("trip from the car: not usable")
+            return CarSources.store().get(car.vin) != null && owns(api, car)
+        }
         CarSources.store().markSeen(car.vin, System.currentTimeMillis())
-        val added = CarSources.store().mergeIf(car.vin, listOf(t.trip), t.status, t.statusAt) { owns(api, car) }
-            ?: return CeaLog.add("trip from the car: nothing new to store").also { BtSession.dataChanged(car.vin) }
-        BtSession.imported(car.vin.uppercase(), added)
+        // mergeIf also returns null for a trip that is already stored, so record whether it was allowed.
+        var allowed = false
+        val added = CarSources.store().mergeIf(car.vin, listOf(t.trip), t.status, t.statusAt) { owns(api, car).also { allowed = it } }
+        if (added == null) {
+            CeaLog.add(if (allowed) "trip from the car: nothing new to store" else "trip from the car: car removed or signed out")
+        } else {
+            BtSession.imported(car.vin.uppercase(), added)
+            CeaLog.add("trip from the car stored, new trips: ${added.size}")
+        }
         BtSession.dataChanged(car.vin)
-        CeaLog.add("trip from the car stored, new trips: ${added.size}")
+        return allowed
     }
 
     fun tokens(app: LionFlowApp) = CeaTokens(

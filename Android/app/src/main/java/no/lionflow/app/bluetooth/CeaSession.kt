@@ -36,8 +36,8 @@ class CeaSession(
     /** The token to send for this CarData, or null when there is none. [rejected]: the car refused the last one. */
     private val token: suspend (carData: String, rejected: Boolean) -> JSONObject?,
     private val onOpen: () -> Unit,
-    /** A trip the car sent, stored or just ended. Throws when it could not be saved: the trip is then not acknowledged. */
-    private val onTrip: (JSONObject) -> Unit = {},
+    /** A trip the car sent, stored or just ended. False or a throw: it was not saved and is not acknowledged. */
+    private val onTrip: (JSONObject) -> Boolean = { true },
     /** The raw copy written before each acknowledgement (see [TripBackup]). Throws when it failed: nothing is acknowledged then. */
     private val backup: (JSONObject) -> Unit = {},
     private val timeoutMs: Long = 6_000,
@@ -129,8 +129,7 @@ class CeaSession(
             return false
         }
         try {
-            onTrip(trip)
-            return true
+            return onTrip(trip)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
