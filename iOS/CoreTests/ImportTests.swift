@@ -117,6 +117,46 @@ final class ImportTests: ParityTestCase {
         XCTAssertEqual(left([s, trip("myp-123456-1", 100, 120)], vin: ""), ["s", "myp-123456-1"])
     }
 
+    func testMypFuelIsReadInLitresAndFilledIn() throws {
+        func row(_ id: Int, _ extra: String = "", _ at: String = "08:00") -> String {
+            "{\"id\":\(id),\"start\":{\"date\":\"2020-01-02T\(at):00.000Z\",\"mileage\":100},\"end\":{\"date\":\"2020-01-02T09:00:00.000Z\",\"mileage\":110},\"distance\":10\(extra)}"
+        }
+        func parse(_ rows: String...) throws -> [JSONObject] {
+            try TripImport.parse("[{\"vin\":\"VF3SYNTHETIC000001\",\"trips\":[\(rows.joined(separator: ","))]}]").map { $0.json }
+        }
+        let fuel = ",\"fuelConsumption\":500000"
+
+        let read = try parse(row(1, fuel))[0]
+        XCTAssertEqual(read.optDouble("liters"), 0.5, accuracy: 1e-9)
+        let shown = CarTrips.importedTrip(read)
+        XCTAssertEqual(shown.liters, 0.5)
+        XCTAssertEqual(shown.avgLPer100, 5.0)
+        XCTAssertNil(shown.fuelEndPct)
+
+        for none in ["", ",\"fuelConsumption\":0", ",\"fuelConsumption\":2147483600", ",\"fuelConsumption\":-1"] {
+            XCTAssertFalse(try parse(row(1, none))[0].has("liters"), none)
+        }
+
+        let pair = try parse(row(1), row(2, ",\"electricConsumption\":2" + fuel, "08:01"))
+        XCTAssertEqual(pair.count, 1)
+        XCTAssertEqual(pair[0].optDouble("liters"), 0.5, accuracy: 1e-9)
+
+        XCTAssertEqual(try parse(row(1, fuel), row(2, fuel)).count, 1)
+        XCTAssertEqual(try parse(row(1, fuel), row(2, fuel, "08:01")).count, 2)
+        XCTAssertEqual(try parse(row(1), row(2)).count, 2)
+
+        let stored = try JSONObject("{\"km\":10}")
+        TripImport.fillFuel(stored, try JSONObject("{\"km\":99,\"liters\":0.5}"))
+        TripImport.fillFuel(stored, try JSONObject("{\"liters\":0.9}"))
+        XCTAssertEqual(stored.optDouble("km"), 10)
+        XCTAssertEqual(stored.optDouble("liters"), 0.5)
+
+        var server = shown
+        server.id = "s"
+        let both = TripImport.oneCopyPerDrive([server, shown], "VF3SYNTHETIC000001", TripEdits(""), TagData())
+        XCTAssertEqual(FuelStats.liters(both), 0.5)
+    }
+
     /// A file exported on one phone reads the same on another, whatever its clock is set to: the times are written
     /// without a time zone, and read back in the phone's own.
     func testOwnFileKeepsItsClockTimes() throws {
