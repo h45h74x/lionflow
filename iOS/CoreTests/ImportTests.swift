@@ -70,6 +70,53 @@ final class ImportTests: ParityTestCase {
         XCTAssertGreaterThan(read, 40)
     }
 
+    func testServerCopyOfAnImportedTripIsLeftOut() {
+        let min: Int64 = 60_000
+        func trip(_ id: String, _ from: Int64, _ to: Int64?, _ km: Double = 10) -> Trip {
+            Trip(id: id, startMillis: from * min, endMillis: to.map { $0 * min }, distanceKm: km,
+                 durationSec: nil, kwh: nil, avgKwhPer100: nil, avgSpeedKmh: nil)
+        }
+        func left(_ trips: [Trip], vin: String = "VF3SYNTHETIC123456", edits: String = "", tags: TagData = TagData()) -> [String] {
+            TripImport.oneCopyPerDrive(trips, vin, TripEdits(edits), tags).map { $0.id }
+        }
+        let s = trip("s", 100, 120)
+        let a = trip("myp--a", 100, 120)
+        XCTAssertEqual(left([s, trip("myp--a", 101, 121)]), ["s"])
+        XCTAssertEqual(left([trip("csv-a", 100, 120), s]), ["s"])
+        XCTAssertEqual(left([s, trip("myp--a", 200, 220)]), ["s", "myp--a"])
+        XCTAssertEqual(left([a, trip("csv-b", 100, 120)]), ["myp--a", "csv-b"])
+        XCTAssertEqual(left([a, a]), ["myp--a"])
+        XCTAssertEqual(left([trip("s", 100, 110), trip("myp--a", 110, 120)]), ["s", "myp--a"])
+        XCTAssertEqual(left([trip("s", 100, 111), trip("csv-a", 110, 120)]), ["s", "csv-a"])
+        XCTAssertEqual(left([s, trip("imp-1", 100, 120), trip("car-1", 100, 120)]), ["s", "imp-1", "car-1"])
+        XCTAssertEqual(left([trip("car-1", 100, 120), a]), ["car-1", "myp--a"])
+        XCTAssertEqual(left([s, trip("myp--a", 100, nil), trip("myp--b", 100, 100)]), ["s", "myp--a", "myp--b"])
+        let row = trip("myp--a", 100, 220, 40)
+        XCTAssertEqual(left([trip("s", 100, 120, 20), trip("t", 200, 220, 20), row]), ["s", "t"])
+        XCTAssertEqual(left([trip("s", 100, 120, 12), row]), ["s", "myp--a"])
+        XCTAssertEqual(left([trip("s", 100, 160, 30), trip("myp--a", 100, 120, 15), trip("myp--b", 140, 160, 15)]), ["s"])
+        XCTAssertEqual(left([trip("s", 0, 16_000, 2), trip("myp--a", 500, 560, 40)]), ["s", "myp--a"])
+        XCTAssertEqual(left([trip("late", 900, 920), trip("myp--1", 300, 320), trip("long", 100, 400, 100),
+                             trip("myp--2", 900, 920), trip("short", 200, 210, 4)]), ["late", "long", "short"])
+
+        func mark(_ tag: String, _ auto: Bool) -> TagData {
+            TagData(marks: ["myp--a": TagMark(tag: tag, auto: auto, km: 10, speed: nil, at: 0)])
+        }
+        XCTAssertEqual(left([s, a], tags: mark("t1", false)), ["s", "myp--a"])
+        XCTAssertEqual(left([s, a], tags: mark("t1", true)), ["s"])
+        XCTAssertEqual(left([s, a], tags: mark("", false)), ["s"])
+        XCTAssertEqual(left([s, a], edits: "{\"edits\":{\"myp--a\":{\"km\":11}}}"), ["s", "myp--a"])
+        XCTAssertEqual(left([s, a], edits: "{\"deleted\":[\"s\"]}"), ["s", "myp--a"])
+        let later = trip("myp--a", 500, 520)
+        XCTAssertEqual(left([s, later], edits: "{\"edits\":{\"s\":{\"start\":30000000,\"end\":31200000}}}"), ["s"])
+        XCTAssertEqual(left([trip("s", 500, 520), later], edits: "{\"edits\":{\"s\":{\"km\":2}}}"), ["s", "myp--a"])
+
+        XCTAssertEqual(left([s, trip("myp-999999-1", 100, 120)]), ["s", "myp-999999-1"])
+        XCTAssertEqual(left([s, trip("myp-123456-1", 100, 120)]), ["s"])
+        XCTAssertEqual(left([s, trip("myp-abc12x-1", 100, 120)], vin: "VF3SYNTHETICABC12X"), ["s"])
+        XCTAssertEqual(left([s, trip("myp-123456-1", 100, 120)], vin: ""), ["s", "myp-123456-1"])
+    }
+
     /// A file exported on one phone reads the same on another, whatever its clock is set to: the times are written
     /// without a time zone, and read back in the phone's own.
     func testOwnFileKeepsItsClockTimes() throws {
