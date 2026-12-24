@@ -24,10 +24,18 @@ class CarSourcesTest {
     @After fun tearDown() = CarSources.reset()
 
     @Test fun selectedBluetoothCarLimitsTheApp() {
+        var selected = "V1"
+        CarSources.init(store, { selected }, { "c1" }, { signedIn }) { JSONObject() }
+        val petrol = BtVehicles.toVehicle(car()).parseStatus(JSONObject(), null, null, false).copy(energyType = "Fuel")
         assertNull(Caps.limits())
-        store.add(car())
-        assertFalse(Caps.climate(null)); assertFalse(Caps.lockState(null))
+        store.add(car()); store.add(car("V2", f = setOf(BtFeature.OdometerFuel)))
+        assertFalse(Caps.climate(null)); assertFalse(Caps.lockState(null)); assertFalse(Caps.fuel(petrol))
         assertTrue(Caps.tab(Tab.Trips, null)); assertFalse(Caps.tab(Tab.Map, null))
+        selected = "ONLINE"
+        assertNull(Caps.limits())
+        assertTrue(Caps.climate(null)); assertTrue(Caps.lockState(null)); assertTrue(Caps.fuel(petrol)); assertTrue(Caps.tab(Tab.Map, null))
+        selected = "V2"
+        assertFalse(Caps.climate(null)); assertTrue(Caps.fuel(petrol)); assertFalse(Caps.tab(Tab.Trips, null))
         CarSources.reset()
         assertTrue(Caps.climate(null))
     }

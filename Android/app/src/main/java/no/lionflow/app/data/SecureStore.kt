@@ -144,10 +144,6 @@ class SecureStore internal constructor(context: Context, file: String, private v
         }
     }
 
-    /** True when [name] is stored but can't be decrypted right now (the key store failed), as opposed to not stored. */
-    @Synchronized
-    fun unreadable(name: String, prof: String = profile): Boolean = prefs.contains(k(name, prof)) && get(name, prof) == null
-
     @Synchronized
     fun clear() {
         // Only the active account's keys.
