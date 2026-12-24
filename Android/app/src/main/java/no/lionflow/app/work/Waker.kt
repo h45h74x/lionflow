@@ -45,9 +45,11 @@ object Waker {
     }
 
     /** Wake, read the status, update the widget. */
-    suspend fun wakeAndRefresh(app: LionFlowApp) {
+    suspend fun wakeAndRefresh(app: LionFlowApp, logAs: String? = null) {
         val vehicle = app.api.cachedVehicle() ?: return
-        wake(app, spare12V = true)
+        val sent = wake(app, spare12V = true)
+        // In the log, so a report shows whether Android ran the background wake-up at all, and what came of it.
+        logAs?.let { app.remote.addLog("$it: ${if (sent) "sent" else "not sent (paused after unanswered wake-ups, or not possible right now)"}") }
         val st = no.lionflow.app.model.ChargePower.record(app.api.readStatus(vehicle))
         no.lionflow.app.widget.WidgetData.save(app, st)
         app.remote.disconnect()
@@ -78,6 +80,9 @@ class WakeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             return Result.success()
         }
         Waker.headsUp(app, "Waking your car to update LionFlow")
-        return try { Waker.wakeAndRefresh(app); Result.success() } catch (e: Exception) { Result.success() }
+        return try { Waker.wakeAndRefresh(app, "background wake-up (every ${s.bgWakeHours} h)"); Result.success() } catch (e: Exception) {
+            app.remote.addLog("background wake-up failed: ${no.lionflow.app.api.Http.describe(e)}")
+            Result.success()
+        }
     }
 }

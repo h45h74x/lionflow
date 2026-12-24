@@ -1188,6 +1188,10 @@ final class AppModel: ObservableObject {
                     serverRetries += 1
                     refreshIn(60_000 * UInt64(serverRetries))
                 }
+            } else if let e = error as? ApiException, e.noData, ui.vehicle == nil {
+                // No car yet, and the server says "No vehicle found" (40400): the car isn't reachable for apps,
+                // usually because its connected services aren't active. Say that instead of the bare error.
+                toast(tr("Peugeot finds no car on this account that apps can reach. This usually means the car's connected services aren't active yet: check them in MyPeugeot. Once they are, the car shows up here by itself."))
             } else {
                 toast("Couldn't update — \(msg)")
             }

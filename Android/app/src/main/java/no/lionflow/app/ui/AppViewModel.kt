@@ -887,6 +887,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         serverRetries++
                         viewModelScope.launch { kotlinx.coroutines.delay(60_000L * serverRetries); refresh() }
                     }
+                } else if (e is no.lionflow.app.api.ApiException && e.noData && _ui.value.vehicle == null) {
+                    // No car yet, and the server says "No vehicle found" (40400): the car isn't reachable for apps,
+                    // usually because its connected services aren't active. Say that instead of the bare error.
+                    toast(no.lionflow.app.ui.l10n.L10n.tr("Peugeot finds no car on this account that apps can reach. This usually means the car's connected services aren't active yet: check them in MyPeugeot. Once they are, the car shows up here by itself."))
                 } else toast("Couldn't update — $msg")
             } finally {
                 if (_ui.value.refreshing && api.profile == profile) _ui.update { it.copy(refreshing = false) }
