@@ -1,6 +1,7 @@
 package no.lionflow.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -60,7 +61,8 @@ class SecureStoreTest {
     @Test fun readWithNoKeyChangesNothing() {
         val key = storedThenKeyLost()
         assertNull(store().get("pin"))
-        assertEquals(true, store().unreadable("pin"))
+        assertNotNull(store().stored("pin"))
+        assertNull(store().get("pin"))
         assertEquals(0, keys.creates)
         keys.key = key
         assertEquals("1234", store().get("pin"))
@@ -105,7 +107,7 @@ class SecureStoreTest {
     @Test fun removingNeedsNoKey() {
         storedThenKeyLost()
         store().put("pin", null)
-        assertEquals(false, store().unreadable("pin"))
+        assertNull(store().stored("pin"))
         assertEquals(0, keys.creates)
     }
 
