@@ -2,8 +2,8 @@ import Foundation
 
 /// Reads trips exported from other apps: LionFlow's own CSV, the official MyPeugeot / MyCitroën / MyDS / MyOpel
 /// app's CSV export (columns named in the app's language, ";" or "," between them) and its full ".myp" export (JSON).
-/// Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed) and the tag
-/// name, if the file had one. The same rules as the Android app, so a file reads the same on both.
+/// Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed, and liters for a
+/// .myp trip with fuel data) and the tag name, if the file had one. The same rules as the Android app, so a file reads the same on both.
 enum TripImport {
     struct Row {
         var json: JSONObject
@@ -78,6 +78,11 @@ enum TripImport {
         }
     }
 
+    /// Gives `stored` the litres of `again`, the same trip read once more, if it has none yet.
+    static func fillFuel(_ stored: JSONObject, _ again: JSONObject) {
+        if !stored.has("liters") && again.has("liters") { stored.put("liters", again.optDouble("liters")) }
+    }
+
     /// True for an export of the official app that is valid but lists no trips at all: it exported an empty list.
     static func holdsNoTrips(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}").union(.whitespacesAndNewlines))
@@ -98,7 +103,8 @@ enum TripImport {
 
     /// The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
     /// from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one
-    /// trip: the first one listed, with the energy from the other.
+    /// trip: the first one listed, with the energy from the other. Rows with fuel and no energy are merged only when
+    /// start, end and distance are exactly the same: rows that are merely close could be two short drives.
     private static func merged(_ rows: [Row]) -> [Row] {
         var out: [Row] = []
         for r in rows {
@@ -108,12 +114,18 @@ enum TripImport {
             let kwh = j.optDouble("kwh")
             let twin = out.firstIndex { o in
                 let a = o.json
-                return abs(a.optLong("start") - start) <= 4 * 60_000 &&
-                    abs(a.optDouble("km") - km) <= max(1.0, 0.15 * max(a.optDouble("km"), km)) &&
+                let gap = a.optLong("start") - start
+                // Most rows are far apart: leave early, a file holds thousands of them.
+                if abs(gap) > 4 * 60_000 { return false }
+                let energyPair = abs(a.optDouble("km") - km) <= max(1.0, 0.15 * max(a.optDouble("km"), km)) &&
                     ((a.optDouble("kwh") > 0) != (kwh > 0))
+                let fuelRepeat = a.has("liters") && j.has("liters") && a.optDouble("kwh") <= 0 && kwh <= 0 &&
+                    gap == 0 && a.optLong("end") == j.optLong("end") && a.optDouble("km") == km
+                return energyPair || fuelRepeat
             }
             guard let t = twin else { out.append(r); continue }
             let a = out[t].json
+            fillFuel(a, j)
             if a.optDouble("kwh") <= 0 {
                 let k = a.optDouble("km")
                 a.put("kwh", kwh)
@@ -158,7 +170,10 @@ enum TripImport {
                 // "otherEnergyConsumption": the electric energy in Wh (when the other energy is electricity).
                 if !found, let wh = number(o, "otherEnergyConsumption"), wh >= 0, o.optInt("otherEnergyType", 1) == 1 { kwh = wh / 1000 }
                 let id = o.opt("id").map { $0.javaString } ?? String(start)
-                out.append(Row(json: try store("myp-\(vin)-\(id)", start, end ?? start, km, kwh), tag: nil))
+                let json = try store("myp-\(vin)-\(id)", start, end ?? start, km, kwh)
+                // Fuel used, in microlitres. Zero (as for a server trip driven on electricity) or 2e9 and up is "no data".
+                if let fuel = number(o, "fuelConsumption"), fuel > 0, fuel < 2_000_000_000 { json.put("liters", fuel / 1_000_000) }
+                out.append(Row(json: json, tag: nil))
             }
         }
         return out

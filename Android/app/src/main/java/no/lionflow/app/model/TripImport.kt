@@ -8,8 +8,8 @@ import java.util.Locale
 /**
  * Reads trips exported from other apps: LionFlow's own CSV, the official MyPeugeot / MyCitroën / MyDS / MyOpel
  * app's CSV export (columns named in the app's language, ";" or "," between them) and its full ".myp" export (JSON).
- * Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed) and the tag
- * name, if the file had one.
+ * Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed, and liters for a
+ * .myp trip with fuel data) and the tag name, if the file had one.
  */
 object TripImport {
     data class Row(val json: JSONObject, val tag: String?)
@@ -52,6 +52,11 @@ object TripImport {
         }
     }
 
+    /** Gives [stored] the litres of [again], the same trip read once more, if it has none yet. */
+    fun fillFuel(stored: JSONObject, again: JSONObject) {
+        if (!stored.has("liters") && again.has("liters")) stored.put("liters", again.getDouble("liters"))
+    }
+
     fun parse(text: String): List<Row> {
         val t = text.trimStart('﻿', ' ', '\n', '\r', '\t')
         return merged(if (t.startsWith("[") || t.startsWith("{")) parseMyp(t) else parseCsv(t))
@@ -77,7 +82,8 @@ object TripImport {
     /**
      * The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
      * from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one
-     * trip: the first one listed, with the energy from the other.
+     * trip: the first one listed, with the energy from the other. Rows with fuel and no energy are merged only when
+     * start, end and distance are exactly the same: rows that are merely close could be two short drives.
      */
     private fun merged(rows: List<Row>): List<Row> {
         val out = ArrayList<Row>()
@@ -86,12 +92,18 @@ object TripImport {
             val start = j.optLong("start"); val km = j.optDouble("km"); val kwh = j.optDouble("kwh")
             val twin = out.indexOfFirst { o ->
                 val a = o.json
-                Math.abs(a.optLong("start") - start) <= 4 * 60_000 &&
-                    Math.abs(a.optDouble("km") - km) <= maxOf(1.0, 0.15 * maxOf(a.optDouble("km"), km)) &&
+                val gap = a.optLong("start") - start
+                // Most rows are far apart: leave early, a file holds thousands of them.
+                if (Math.abs(gap) > 4 * 60_000) return@indexOfFirst false
+                val energyPair = Math.abs(a.optDouble("km") - km) <= maxOf(1.0, 0.15 * maxOf(a.optDouble("km"), km)) &&
                     ((a.optDouble("kwh") > 0) != (kwh > 0))
+                val fuelRepeat = a.has("liters") && j.has("liters") && a.optDouble("kwh") <= 0 && kwh <= 0 &&
+                    gap == 0L && a.optLong("end") == j.optLong("end") && a.optDouble("km") == km
+                energyPair || fuelRepeat
             }
             if (twin < 0) { out += r; continue }
             val a = out[twin].json
+            fillFuel(a, j)
             if (a.optDouble("kwh") <= 0) {
                 val k = a.optDouble("km")
                 a.put("kwh", kwh).put("avg", if (k > 0) kwh / k * 100 else 0.0)
@@ -126,7 +138,11 @@ object TripImport {
                 val otherWh = o.optDouble("otherEnergyConsumption", Double.NaN).takeIf { !it.isNaN() && it >= 0 && o.optInt("otherEnergyType", 1) == 1 }
                 val kwh = listOf("electricConsumption", "consumptionElectric", "energyConsumption").firstNotNullOfOrNull { key -> o.optDouble(key, Double.NaN).takeIf { !it.isNaN() } }
                     ?: otherWh?.let { it / 1000 } ?: 0.0
-                out += Row(store("myp-$vin-${o.opt("id") ?: start}", start, end, km, kwh), null)
+                val json = store("myp-$vin-${o.opt("id") ?: start}", start, end, km, kwh)
+                // Fuel used, in microlitres. Zero (as for a server trip driven on electricity) or 2e9 and up is "no data".
+                val fuel = o.optDouble("fuelConsumption", 0.0)
+                if (fuel > 0 && fuel < 2_000_000_000) json.put("liters", fuel / 1_000_000)
+                out += Row(json, null)
             }
         }
         return out
