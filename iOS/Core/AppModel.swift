@@ -1840,22 +1840,25 @@ final class AppModel: ObservableObject {
         return Task {
             // Reading and parsing a large file takes seconds: off the main actor. The stored list is changed back on it,
             // in one step, so two imports can't lose each other's rows.
-            let parsed = await Task.detached(priority: .userInitiated) { () -> (rows: [TripImport.Row], noTrips: Bool)? in
+            let parsed = await Task.detached(priority: .userInitiated) { () -> (rows: [TripImport.Row], notDriven: Int, noTrips: Bool)? in
                 guard let text = read() else { return nil }
                 // The official app's export also lists "trips" where the car was started but not driven: left out.
-                let rows = ((try? TripImport.parse(text)) ?? []).filter { r in
+                let all = (try? TripImport.parse(text)) ?? []
+                let rows = all.filter { r in
                     let id = r.json.optString("id")
                     return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
                 }
-                return (rows, rows.isEmpty && TripImport.holdsNoTrips(text))
+                // Distinct ids, as for "already there": the numbers add up to the trips in the file.
+                func ids(_ l: [TripImport.Row]) -> Int { Set(l.map { $0.json.optString("id") }).count }
+                return (rows, ids(all) - ids(rows), all.isEmpty && TripImport.holdsNoTrips(text))
             }.value
             guard let parsed else { toast("Couldn't read that file"); return }
-            storeImport(parsed.rows, noTrips: parsed.noTrips)
+            storeImport(parsed.rows, notDriven: parsed.notDriven, noTrips: parsed.noTrips)
         }
     }
 
-    private func storeImport(_ rows: [TripImport.Row], noTrips: Bool) {
-        if rows.isEmpty {
+    private func storeImport(_ rows: [TripImport.Row], notDriven: Int, noTrips: Bool) {
+        if rows.isEmpty && notDriven == 0 {
             if noTrips { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
@@ -1877,7 +1880,14 @@ final class AppModel: ObservableObject {
         if !tagged.isEmpty {
             tags.setByName(loadImportedTrips().compactMap { t in tagged[t.id].map { (t, $0) } })
         }
-        toast("Imported \(count) trips")
+        let already = Set(rows.map { $0.json.optString("id") }).count - count
+        if count == 0 {
+            toast("No new trips. Already there: \(already). Left out, car not driven: \(notDriven).")
+        } else if already == 0 && notDriven == 0 {
+            toast("Imported \(count) trips")
+        } else {
+            toast("Imported trips: \(count). Already there: \(already). Left out, car not driven: \(notDriven).")
+        }
         // The .myp trips are read again from storage, so that litres just filled in show.
         let others = ui.trips.filter { !$0.id.hasPrefix("myp-") }
         ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(oneCopyPerDrive(others + loadImportedTrips(), ui.vehicle?.vin)))

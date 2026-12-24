@@ -323,6 +323,9 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         get() = p.getString("importedTrips", "[]") ?: "[]"
         set(v) { p.edit().putString("importedTrips", v).apply() }
 
+    /** Waits until every change so far is on disk; false when it can't be written. */
+    fun flush(): Boolean = p.edit().commit()
+
     /** Last status snapshot used by the background notifier to detect changes. */
     /** Schedules just sent to the car, shown until Peugeot's status catches up ({"time":..,"programs":[..]}). */
     fun raw(key: String): String = p.getString(key, "") ?: ""
