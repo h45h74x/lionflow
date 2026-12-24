@@ -1507,7 +1507,7 @@ final class AppModel: ObservableObject {
     private func startTimeForCar() -> (Int, Int) {
         let ws = ChargeTimes.windows(prefs)
         if !ws.isEmpty {
-            let next = ChargeTimes.nextStart(ChargeTimes.minutesNow(), ws)
+            let next = ChargeTimes.nextStart(ChargeTimes.minutesNow(), ChargeTimes.dayNow(), ws)
             return (next / 60, next % 60)
         }
         return (ui.status?.nextDelayedHour ?? 1, ui.status?.nextDelayedMinute ?? 0)
@@ -1521,6 +1521,13 @@ final class AppModel: ObservableObject {
         // Times changed while the option is off: nothing to tell the car (sending would set its scheduled start).
         if !on && !was { return }
         sendChargeWindows()
+    }
+
+    /// The days a charging time is used on (`second`: the second one): every day, Monday to Friday or the weekend.
+    func setChargeWindowDays(_ second: Bool, _ days: Int) {
+        guard let st = ui.status, Caps.battery(st) else { return }
+        update { if second { $0.chargeWindow2Days = days } else { $0.chargeWindowDays = days } }
+        if prefs.chargeWindowOn { sendChargeWindows() }
     }
 
     /// Adds, changes or removes the second charging time (used together with the first one).
@@ -1551,7 +1558,7 @@ final class AppModel: ObservableObject {
         let held = heldAtLimit(st)   // first, so it is also cleared on unplugging when the times are off
         let ws = ChargeTimes.windows(prefs)
         guard !ws.isEmpty, !isDemo, remote.isSetUp, ui.commandInProgress == nil, Caps.battery(st), st.energyType != "Fuel" else { return }
-        let inside = ChargeTimes.inside(ChargeTimes.minutesNow(), ws)
+        let inside = ChargeTimes.inside(ChargeTimes.minutesNow(), ChargeTimes.dayNow(), ws)
         let pct = st.batteryPct ?? 0
         let overLimit = prefs.chargeLimitOn && (pct >= Double(prefs.chargeLimitPct - 1) || held)
         let what: String

@@ -79,6 +79,9 @@ data class AppSettings(
     val chargeWindow2On: Boolean = false,
     val chargeWindow2From: Int = 12 * 60,
     val chargeWindow2To: Int = 14 * 60,
+    /** The days each charging time is used on: ChargeTimes.EVERY_DAY, WEEKDAYS or WEEKENDS. */
+    val chargeWindowDays: Int = 0,
+    val chargeWindow2Days: Int = 0,
     val oilChangeMillis: Long = 0L,     // when the engine oil was last changed (plug-in hybrids): counts engine km since
     val serviceKm: Int = 0,             // service interval in km; 0 = default for the car type
     val serviceMonths: Int = 0,         // service interval in months; 0 = default
@@ -183,6 +186,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         chargeWindow2On = p.getBoolean("chargeWindow2On", false),
         chargeWindow2From = p.getInt("chargeWindow2From", 12 * 60),
         chargeWindow2To = p.getInt("chargeWindow2To", 14 * 60),
+        chargeWindowDays = p.getInt("chargeWindowDays", 0),
+        chargeWindow2Days = p.getInt("chargeWindow2Days", 0),
         routeTracking = p.getBoolean("routeTracking", false),
         routeDeclined = p.getBoolean("routeDeclined", false),
         mapLocationAsked = p.getBoolean("mapLocationAsked", false),
@@ -276,6 +281,8 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("chargeWindow2On", s.chargeWindow2On)
             .putInt("chargeWindow2From", s.chargeWindow2From)
             .putInt("chargeWindow2To", s.chargeWindow2To)
+            .putInt("chargeWindowDays", s.chargeWindowDays)
+            .putInt("chargeWindow2Days", s.chargeWindow2Days)
             .putBoolean("routeTracking", s.routeTracking)
             .putBoolean("routeDeclined", s.routeDeclined)
             .putBoolean("mapLocationAsked", s.mapLocationAsked)

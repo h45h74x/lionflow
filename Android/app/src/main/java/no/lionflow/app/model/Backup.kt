@@ -71,7 +71,7 @@ object Backup {
     // How the Android app keeps the settings the iPhone backup has as plain JSON values (see Settings.kt).
     private val floats = setOf("batteryKwh", "fuelPrice", "tankLiters")
     private val ints = setOf("smartTemp", "smartCold", "smartWarm", "bgWakeHours", "chargeLimitPct", "chargeWindowFrom", "chargeWindowTo",
-        "chargeWindow2From", "chargeWindow2To", "serviceKm", "serviceMonths", "plugInAt", "plugInBelowPct")
+        "chargeWindow2From", "chargeWindow2To", "chargeWindowDays", "chargeWindow2Days", "serviceKm", "serviceMonths", "plugInAt", "plugInBelowPct")
     private val longs = setOf("oilChangeMillis")
     /** Settings that belong to the sign-in on this phone, or to the iPhone only. */
     private val skipSettings = setOf("brand", "country", "siri")

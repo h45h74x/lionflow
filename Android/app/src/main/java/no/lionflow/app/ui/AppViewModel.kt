@@ -1184,6 +1184,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The days a charging time is used on ([second]: the second one): every day, Monday to Friday or the weekend. */
+    fun setChargeWindowDays(second: Boolean, days: Int) {
+        val status = _ui.value.status ?: return
+        if (!Caps.battery(status)) return
+        settings.update { if (second) it.copy(chargeWindow2Days = days) else it.copy(chargeWindowDays = days) }
+        if (isDemo || !settings.value.chargeWindowOn) return
+        viewModelScope.launch {
+            val r = no.lionflow.app.work.ChargeWindow.applyToCar(getApplication())
+            if (r is CommandResult.Failed) toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't send the charging times to the car") + ": " + r.reason)
+        }
+    }
+
     /**
      * Turns off the car's scheduled (delayed) start, so it charges as soon as it is plugged in. "Stop charging" (also
      * from the charge limit or charging times) works by setting that scheduled start, so it can stay on afterwards.

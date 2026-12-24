@@ -44,4 +44,31 @@ class ChargeTimesTest {
         assertEquals(60, ChargeTimes.minutesUntil(t(23), t(0)))
         assertEquals(1440, ChargeTimes.minutesUntil(t(5), t(5)))
     }
+
+    // 1 = Monday … 7 = Sunday. Night hours every day, and extra cheap hours at midday on the weekend only.
+    @Test fun weekendOnlyWindow() {
+        val ws = listOf(Window(t(1), t(7)), Window(t(11), t(17), ChargeTimes.WEEKENDS))
+        assertFalse(ChargeTimes.inside(t(12), 3, ws))
+        assertTrue(ChargeTimes.inside(t(12), 6, ws))
+        assertTrue(ChargeTimes.inside(t(3), 3, ws))
+        assertEquals(t(1), ChargeTimes.nextStart(t(7), 3, ws))    // Wednesday morning: the night, not midday
+        assertEquals(t(11), ChargeTimes.nextStart(t(7), 6, ws))   // Saturday morning: midday
+        assertEquals(t(1), ChargeTimes.nextStart(t(17), 7, ws))
+        assertEquals(ws[0], ChargeTimes.currentOrNext(t(9), 2, ws))
+        assertEquals(ws[1], ChargeTimes.currentOrNext(t(9), 6, ws))
+    }
+
+    @Test fun weekdayWindowOverMidnight() {
+        val w = Window(t(23), t(6), ChargeTimes.WEEKDAYS)
+        assertTrue(ChargeTimes.inside(t(2), 6, w))     // Friday night into Saturday
+        assertFalse(ChargeTimes.inside(t(23, 30), 6, w))
+        assertFalse(ChargeTimes.inside(t(2), 1, w))    // Sunday night into Monday
+        assertTrue(ChargeTimes.inside(t(23, 30), 1, w))
+        assertEquals(2 * 1440 + 16 * 60, ChargeTimes.minutesUntilStart(t(7), 6, w))   // Saturday 07:00 → Monday 23:00
+    }
+
+    @Test fun everyDayIsAsBefore() {
+        assertEquals(ChargeTimes.inside(t(3), edf), ChargeTimes.inside(t(3), 3, edf))
+        assertEquals(ChargeTimes.nextStart(t(7), edf), ChargeTimes.nextStart(t(7), 4, edf))
+    }
 }

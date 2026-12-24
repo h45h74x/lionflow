@@ -370,6 +370,13 @@ private struct ChargeTimesCard: View {
         }
     }
 
+    /// Every day, Monday to Friday or the weekend.
+    private func daysChoice(_ second: Bool, _ days: Int) -> some View {
+        Segmented(options: [("0", "Every day"), ("1", "Weekdays"), ("2", "Weekends")], selected: String(days), fill: true) { id in
+            model.setChargeWindowDays(second, Int(id) ?? 0)
+        }
+    }
+
     var body: some View {
         let s = model.prefs
         let two = s.chargeWindowOn && s.chargeWindow2On
@@ -386,6 +393,7 @@ private struct ChargeTimesCard: View {
                 }
             }
             pair("from", "to", s)
+            if s.chargeWindowOn { daysChoice(false, s.chargeWindowDays) }
             if two {
                 HStack {
                     T("And between").font(LfType.tiny).foregroundColor(c.muted).frame(maxWidth: .infinity, alignment: .leading)
@@ -393,6 +401,7 @@ private struct ChargeTimesCard: View {
                         .tap { model.setChargeWindow2(false, s.chargeWindow2From, s.chargeWindow2To) }
                 }
                 pair("from2", "to2", s)
+                daysChoice(true, s.chargeWindow2Days)
             } else if s.chargeWindowOn {
                 T("Add a second charging time").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 6)
                     .tap { model.setChargeWindow2(true, s.chargeWindow2From, s.chargeWindow2To) }

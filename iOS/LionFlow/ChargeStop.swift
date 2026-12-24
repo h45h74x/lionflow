@@ -205,8 +205,9 @@ final class ChargeWindowAlert {
         guard !model.isDemo, model.ui.phase == .ready, let vin = model.ui.vehicle?.vin, let st = model.ui.status else { return }
         let ws = ChargeTimes.windows(model.prefs)
         let nowMin = ChargeTimes.minutesNow()
+        let today = ChargeTimes.dayNow()
         guard model.remoteReady, st.plugged, st.chargingStatus != "Finished", (st.batteryPct ?? 0) < 99,
-              let w = ChargeTimes.currentOrNext(nowMin, ws), w.from != w.to else {
+              let w = ChargeTimes.currentOrNext(nowMin, today, ws), w.from != w.to else {
             cancel(vin)
             return
         }
@@ -214,7 +215,7 @@ final class ChargeWindowAlert {
         let start = Calendar.current.date(bySetting: .second, value: 0, of: Date()) ?? Date()
         let at = Int64(start.timeIntervalSince1970 * 1000) + Int64(ChargeTimes.minutesUntil(nowMin, w.to)) * 60_000
         if scheduled[vin] == at { return }
-        let next = ChargeTimes.nextStart(w.to, ws)
+        let next = ChargeTimes.nextStart(w.to, ChargeTimes.dayNow(Date(timeIntervalSince1970: Double(at) / 1000)), ws)
         let content = UNMutableNotificationContent()
         content.title = tr("LionFlow: your charging time ends")
         content.body = tr("Press and hold to stop charging. The car starts again at {0}.").replacingOccurrences(of: "{0}", with: TimeFmt.hm(next / 60, next % 60))

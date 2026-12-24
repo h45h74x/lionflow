@@ -14,7 +14,8 @@ import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 /**
- * "Only charge between" set times: one window, or two (e.g. cheap hours at midday and at night). The car's own
+ * "Only charge between" set times: one window, or two (e.g. cheap hours at midday and at night), each every day,
+ * Monday to Friday or at the weekend. The car's own
  * delayed start is set to the start of the next window, so it begins by itself. LionFlow stops charging when a
  * window ends (and sets the car's start to the next window), and starts it if the car is plugged in during a
  * window but waiting (it would otherwise wait for its start time).
@@ -27,24 +28,27 @@ object ChargeWindow {
 
     fun minutesNow(): Int = Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
 
+    /** Today, 1 = Monday … 7 = Sunday. */
+    fun dayNow(): Int = (Calendar.getInstance().get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+
     /** True when [min] (minutes after midnight) is inside the window; a window over midnight is fine. */
     fun inside(min: Int, from: Int, to: Int): Boolean = ChargeTimes.inside(min, from, to)
 
     /** The charging times in use (empty when the option is off). */
     fun windows(s: AppSettings): List<ChargeTimes.Window> =
         if (!s.chargeWindowOn) emptyList()
-        else listOfNotNull(ChargeTimes.Window(s.chargeWindowFrom, s.chargeWindowTo),
-            if (s.chargeWindow2On) ChargeTimes.Window(s.chargeWindow2From, s.chargeWindow2To) else null)
+        else listOfNotNull(ChargeTimes.Window(s.chargeWindowFrom, s.chargeWindowTo, s.chargeWindowDays),
+            if (s.chargeWindow2On) ChargeTimes.Window(s.chargeWindow2From, s.chargeWindow2To, s.chargeWindow2Days) else null)
 
     /** True when charging is allowed now: the option is off, or the time is inside one of the windows. */
-    fun allowedNow(s: AppSettings): Boolean = !s.chargeWindowOn || ChargeTimes.inside(minutesNow(), windows(s))
+    fun allowedNow(s: AppSettings): Boolean = !s.chargeWindowOn || ChargeTimes.inside(minutesNow(), dayNow(), windows(s))
 
     /** Sets the car's delayed charge to start at the next window's start (or back to normal when turned off). */
     suspend fun applyToCar(app: LionFlowApp): CommandResult? {
         if (!app.remote.isSetUp) return null
         val s = app.settings.value
         app.settings.setRaw(K_STATE, "")
-        val start = if (s.chargeWindowOn) ChargeTimes.nextStart(minutesNow(), windows(s)) else s.chargeWindowFrom
+        val start = if (s.chargeWindowOn) ChargeTimes.nextStart(minutesNow(), dayNow(), windows(s)) else s.chargeWindowFrom
         val r = app.remote.charging(!s.chargeWindowOn, start / 60, start % 60)
         fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
         app.remote.addLog("charging window ${if (s.chargeWindowOn) "on " + windows(s).joinToString(" + ") { hm(it.from) + "–" + hm(it.to) } + ", car starts at " + hm(start) else "off"} → ${if (r is CommandResult.Failed) r.reason else "sent"}")
@@ -77,7 +81,8 @@ object ChargeWindow {
         if (!s.chargeWindowOn || !app.remote.isSetUp || sending) return null
         val now = minutesNow()
         val ws = windows(s)
-        val inWindow = ChargeTimes.inside(now, ws)
+        val day = dayNow()
+        val inWindow = ChargeTimes.inside(now, day, ws)
         val overLimit = s.chargeLimitOn && ((st.batteryPct ?: 0.0) >= s.chargeLimitPct - 1 || held)
         val what = when {
             st.isCharging && !inWindow -> "stop"
@@ -91,7 +96,7 @@ object ChargeWindow {
         sending = true
         try {
             // The car's start time is always the next window's start: after a stop it waits for that by itself.
-            val next = ChargeTimes.nextStart(now, ws)
+            val next = ChargeTimes.nextStart(now, day, ws)
             val h = next / 60; val m = next % 60
             val r = app.remote.charging(what == "start", h, m)
             app.settings.setRaw(K_STATE, "$what,${System.currentTimeMillis()},${tries + 1}")

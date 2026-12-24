@@ -65,6 +65,9 @@ struct AppSettings: Equatable {
     var chargeWindow2On = false
     var chargeWindow2From = 12 * 60
     var chargeWindow2To = 14 * 60
+    /** The days each charging time is used on: ChargeTimes.everyDay, weekdays or weekends. */
+    var chargeWindowDays = 0
+    var chargeWindow2Days = 0
     var oilChangeMillis: Int64 = 0    // when the engine oil was last changed (plug-in hybrids): counts engine km since
     var serviceKm = 0                 // service interval in km; 0 = default for the car type
     var serviceMonths = 0             // service interval in months; 0 = default
@@ -103,7 +106,7 @@ struct AppSettings: Equatable {
     ]
     private static let ints: [(String, WritableKeyPath<AppSettings, Int>)] = [
         ("smartTemp", \.smartTemp), ("bgWakeHours", \.bgWakeHours), ("chargeLimitPct", \.chargeLimitPct), ("chargeWindowFrom", \.chargeWindowFrom),
-        ("chargeWindowTo", \.chargeWindowTo), ("chargeWindow2From", \.chargeWindow2From), ("chargeWindow2To", \.chargeWindow2To), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
+        ("chargeWindowTo", \.chargeWindowTo), ("chargeWindow2From", \.chargeWindow2From), ("chargeWindow2To", \.chargeWindow2To), ("chargeWindowDays", \.chargeWindowDays), ("chargeWindow2Days", \.chargeWindow2Days), ("serviceKm", \.serviceKm), ("serviceMonths", \.serviceMonths),
         ("plugInAt", \.plugInAt), ("plugInBelowPct", \.plugInBelowPct),
     ]
     private static let doubles: [(String, WritableKeyPath<AppSettings, Double>)] = [

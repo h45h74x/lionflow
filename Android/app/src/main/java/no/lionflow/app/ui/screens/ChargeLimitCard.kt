@@ -166,7 +166,15 @@ private fun ChargeWindowSection(vm: AppViewModel, s: AppSettings, st: no.lionflo
             }
         }
     }
+    @Composable
+    fun DaysChoice(second: Boolean, days: Int) {
+        if (!s.chargeWindowOn) return
+        Segmented(listOf("0" to "Every day", "1" to "Weekdays", "2" to "Weekends"), days.toString(), Modifier.fillMaxWidth()) {
+            vm.setChargeWindowDays(second, it.toInt())
+        }
+    }
     TimePair("from", "to", s.chargeWindowFrom, s.chargeWindowTo)
+    DaysChoice(false, s.chargeWindowDays)
     val two = s.chargeWindowOn && s.chargeWindow2On
     if (two) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -175,6 +183,7 @@ private fun ChargeWindowSection(vm: AppViewModel, s: AppSettings, st: no.lionflo
                 modifier = Modifier.clickable { vm.setChargeWindow2(false, s.chargeWindow2From, s.chargeWindow2To) }.padding(vertical = 6.dp))
         }
         TimePair("from2", "to2", s.chargeWindow2From, s.chargeWindow2To)
+        DaysChoice(true, s.chargeWindow2Days)
     } else if (s.chargeWindowOn) {
         Text("Add a second charging time", style = Type.label, color = c.accentInk,
             modifier = Modifier.clickable { vm.setChargeWindow2(true, s.chargeWindow2From, s.chargeWindow2To) }.padding(vertical = 6.dp))
@@ -251,10 +260,11 @@ private fun WindowEstimate(s: AppSettings, st: no.lionflow.app.model.VehicleStat
     val sessions by no.lionflow.app.model.ChargeLog.sessions.collectAsState()
     val (kw, known) = homeKw(st, sessions)
     val now = no.lionflow.app.work.ChargeWindow.minutesNow()
+    val day = no.lionflow.app.work.ChargeWindow.dayNow()
     // With two charging times: the one that is open now, or else the one that opens next.
-    val w = no.lionflow.app.model.ChargeTimes.currentOrNext(now, no.lionflow.app.work.ChargeWindow.windows(s.copy(chargeWindowOn = true)))
+    val w = no.lionflow.app.model.ChargeTimes.currentOrNext(now, day, no.lionflow.app.work.ChargeWindow.windows(s.copy(chargeWindowOn = true)))
     val from = w?.from ?: s.chargeWindowFrom; val to = w?.to ?: s.chargeWindowTo
-    val inside = no.lionflow.app.work.ChargeWindow.inside(now, from, to)
+    val inside = if (w != null) no.lionflow.app.model.ChargeTimes.inside(now, day, w) else no.lionflow.app.work.ChargeWindow.inside(now, from, to)
     val minutes = (if (inside) (to - now + 1440) % 1440 else (to - from + 1440) % 1440).let { if (it == 0) 1440 else it }
     val cap = if (s.chargeLimitOn) s.chargeLimitPct.toDouble() else 100.0
     val perMin = kw * 0.9 / no.lionflow.app.model.ChargePower.usableKwh(st) * 100 / 60.0   // ~10 % lost on the way into the battery
