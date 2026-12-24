@@ -1,5 +1,6 @@
 package no.lionflow.app.model
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -90,5 +91,56 @@ class TripImportTest {
     @Test fun overlappingAndUnsortedServerTrips() {
         assertEquals(listOf("late", "long", "short"),
             left(trip("late", 900, 920), trip("myp--1", 300, 320), trip("long", 100, 400, 100.0), trip("myp--2", 900, 920), trip("short", 200, 210, 4.0)))
+    }
+
+    private val plainKeys = setOf("id", "start", "end", "km", "min", "kwh", "avg", "speed")
+    private val fuel = ""","fuelConsumption":500000"""
+
+    private fun row(id: Int, extra: String = "", at: String = "08:00") =
+        """{"id":$id,"start":{"date":"2020-01-02T$at:00.000Z","mileage":100},"end":{"date":"2020-01-02T09:00:00.000Z","mileage":110},"distance":10$extra}"""
+
+    private fun parse(vararg rows: String) =
+        TripImport.parse("""[{"vin":"VF3SYNTHETIC000001","trips":[${rows.joinToString(",")}]}]""").map { it.json }
+
+    private fun keys(j: JSONObject) = j.keys().asSequence().toSet()
+
+    @Test fun mypFuelIsReadInLitres() {
+        val j = parse(row(1, fuel + ""","fuelLevel":60""")).single()
+        assertEquals(plainKeys + "liters", keys(j))
+        assertEquals(0.5, j.getDouble("liters"), 1e-9)
+    }
+
+    @Test fun mypWithoutFuelDataReadsAsBefore() {
+        for (none in listOf("", ""","fuelConsumption":0""", ""","fuelConsumption":2147483600""", ""","fuelConsumption":-1""")) {
+            assertEquals(none, plainKeys, keys(parse(row(1, none)).single()))
+        }
+    }
+
+    @Test fun fuelSurvivesTheTwinMerge() {
+        val j = parse(row(1), row(2, ""","electricConsumption":2""" + fuel, "08:01")).single()
+        assertEquals(2.0, j.getDouble("kwh"), 0.0); assertEquals(0.5, j.getDouble("liters"), 1e-9)
+    }
+
+    @Test fun sameFuelTripListedTwiceIsOneTrip() {
+        assertEquals("myp-000001-1", parse(row(1, fuel), row(2, fuel)).single().getString("id"))
+        // Only an exact repeat: a minute apart may be another short drive, and rows without fuel read as before.
+        assertEquals(2, parse(row(1, fuel), row(2, fuel, "08:01")).size)
+        assertEquals(2, parse(row(1), row(2)).size)
+    }
+
+    @Test fun reimportFillsOnlyMissingFuel() {
+        val stored = JSONObject().put("km", 10.0)
+        TripImport.fillFuel(stored, JSONObject().put("km", 99.0).put("liters", 0.5))
+        assertEquals(10.0, stored.getDouble("km"), 0.0); assertEquals(0.5, stored.getDouble("liters"), 0.0)
+        TripImport.fillFuel(stored, JSONObject().put("liters", 0.9))
+        assertEquals(0.5, stored.getDouble("liters"), 0.0)
+        val bare = JSONObject()
+        TripImport.fillFuel(bare, JSONObject())
+        assertEquals(emptySet<String>(), keys(bare))
+    }
+
+    @Test fun fuelOfADriveOnBothSidesCountsOnce() {
+        val both = listOf(trip("s", 100, 120).copy(liters = 0.5), trip("myp--1", 100, 120).copy(liters = 0.5))
+        assertEquals(0.5, FuelStats.liters(TripImport.oneCopyPerDrive(both, "", TripEdits(""), TagData())), 0.0)
     }
 }
