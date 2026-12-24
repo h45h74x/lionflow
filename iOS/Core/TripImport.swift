@@ -2,8 +2,8 @@ import Foundation
 
 /// Reads trips exported from other apps: LionFlow's own CSV, the official MyPeugeot / MyCitroën / MyDS / MyOpel
 /// app's CSV export (columns named in the app's language, ";" or "," between them) and its full ".myp" export (JSON).
-/// Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed) and the tag
-/// name, if the file had one. The same rules as the Android app, so a file reads the same on both.
+/// Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed, and liters for a
+/// .myp trip with fuel data) and the tag name, if the file had one. The same rules as the Android app, so a file reads the same on both.
 enum TripImport {
     struct Row {
         var json: JSONObject
@@ -27,6 +27,62 @@ enum TripImport {
         return merged((t.hasPrefix("[") || t.hasPrefix("{")) ? try parseMyp(t) : try parseCsv(t))
     }
 
+    /// One trip per id (the first wins), without the official app's trips (myp-, csv-) that the server has too, so a
+    /// drive counts once. Server trip and imported trip are the same drive when they share more than half of the shorter
+    /// one's time: times that only touch (files without seconds) don't count. A long imported row can cover several
+    /// server trips; it is left out only when those hold at least half its distance.
+    ///
+    /// `edits` are used to match only (the caller applies them to the list): a deleted server trip is no copy, a
+    /// corrected one counts as corrected. Imported trips the user edited or tagged by hand always stay. A myp- id names
+    /// its car (`vin`'s last 6 characters), so another car's trip stays; a csv- id names none and matches any car.
+    static func oneCopyPerDrive(_ trips: [Trip], _ vin: String, _ edits: TripEdits, _ tags: TagData) -> [Trip] {
+        var seen = Set<String>()
+        let once = trips.filter { seen.insert($0.id).inserted }
+        let server: [(start: Int64, end: Int64, km: Double)] = edits.apply(once).compactMap { t in
+            if ["myp-", "csv-", "imp-", "car-"].contains(where: { t.id.hasPrefix($0) }) { return nil }
+            guard let a = t.startMillis, let b = t.endMillis else { return nil }
+            return (a, b, t.distanceKm)
+        }.sorted { $0.start < $1.start }
+        if server.isEmpty { return once }
+        // reach[i]: the latest end among the first i + 1 server trips, where the search backwards can stop.
+        var latest = Int64.min
+        let reach = server.map { s -> Int64 in
+            latest = max(latest, s.end)
+            return latest
+        }
+        let byHand = Set(edits.edits.keys).union(tags.marks.filter { !$0.value.auto && !$0.value.tag.isEmpty }.keys)
+        let car = String(vin.suffix(6)).lowercased()
+        func thisCar(_ id: String) -> Bool {
+            if !id.hasPrefix("myp-") { return true }
+            let part = id.dropFirst(4).prefix { $0 != "-" }.lowercased()
+            return part.isEmpty || part == car
+        }
+        return once.filter { t in
+            if !(t.id.hasPrefix("myp-") || t.id.hasPrefix("csv-")) || byHand.contains(t.id) || !thisCar(t.id) { return true }
+            guard let start = t.startMillis, let end = t.endMillis else { return true }
+            // The server trips that begin before this one ends.
+            var low = 0, high = server.count
+            while low < high {
+                let mid = (low + high) / 2
+                if server[mid].start < end { low = mid + 1 } else { high = mid }
+            }
+            var i = low - 1
+            var km = 0.0
+            while i >= 0 && reach[i] > start {
+                let s = server[i]
+                i -= 1
+                let shared = min(end, s.end) - max(start, s.start)
+                if shared * 2 > min(end - start, s.end - s.start) { km += s.km }
+            }
+            return !(km > 0 && km * 2 >= t.distanceKm)
+        }
+    }
+
+    /// Gives `stored` the litres of `again`, the same trip read once more, if it has none yet.
+    static func fillFuel(_ stored: JSONObject, _ again: JSONObject) {
+        if !stored.has("liters") && again.has("liters") { stored.put("liters", again.optDouble("liters")) }
+    }
+
     /// True for an export of the official app that is valid but lists no trips at all: it exported an empty list.
     static func holdsNoTrips(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}").union(.whitespacesAndNewlines))
@@ -47,7 +103,8 @@ enum TripImport {
 
     /// The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
     /// from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one
-    /// trip: the first one listed, with the energy from the other.
+    /// trip: the first one listed, with the energy from the other. Rows with fuel and no energy are merged only when
+    /// start, end and distance are exactly the same: rows that are merely close could be two short drives.
     private static func merged(_ rows: [Row]) -> [Row] {
         var out: [Row] = []
         for r in rows {
@@ -57,12 +114,18 @@ enum TripImport {
             let kwh = j.optDouble("kwh")
             let twin = out.firstIndex { o in
                 let a = o.json
-                return abs(a.optLong("start") - start) <= 4 * 60_000 &&
-                    abs(a.optDouble("km") - km) <= max(1.0, 0.15 * max(a.optDouble("km"), km)) &&
+                let gap = a.optLong("start") - start
+                // Most rows are far apart: leave early, a file holds thousands of them.
+                if abs(gap) > 4 * 60_000 { return false }
+                let energyPair = abs(a.optDouble("km") - km) <= max(1.0, 0.15 * max(a.optDouble("km"), km)) &&
                     ((a.optDouble("kwh") > 0) != (kwh > 0))
+                let fuelRepeat = a.has("liters") && j.has("liters") && a.optDouble("kwh") <= 0 && kwh <= 0 &&
+                    gap == 0 && a.optLong("end") == j.optLong("end") && a.optDouble("km") == km
+                return energyPair || fuelRepeat
             }
             guard let t = twin else { out.append(r); continue }
             let a = out[t].json
+            fillFuel(a, j)
             if a.optDouble("kwh") <= 0 {
                 let k = a.optDouble("km")
                 a.put("kwh", kwh)
@@ -107,7 +170,10 @@ enum TripImport {
                 // "otherEnergyConsumption": the electric energy in Wh (when the other energy is electricity).
                 if !found, let wh = number(o, "otherEnergyConsumption"), wh >= 0, o.optInt("otherEnergyType", 1) == 1 { kwh = wh / 1000 }
                 let id = o.opt("id").map { $0.javaString } ?? String(start)
-                out.append(Row(json: try store("myp-\(vin)-\(id)", start, end ?? start, km, kwh), tag: nil))
+                let json = try store("myp-\(vin)-\(id)", start, end ?? start, km, kwh)
+                // Fuel used, in microlitres. Zero (as for a server trip driven on electricity) or 2e9 and up is "no data".
+                if let fuel = number(o, "fuelConsumption"), fuel > 0, fuel < 2_000_000_000 { json.put("liters", fuel / 1_000_000) }
+                out.append(Row(json: json, tag: nil))
             }
         }
         return out

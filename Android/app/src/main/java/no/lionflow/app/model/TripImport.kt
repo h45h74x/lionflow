@@ -8,11 +8,54 @@ import java.util.Locale
 /**
  * Reads trips exported from other apps: LionFlow's own CSV, the official MyPeugeot / MyCitroën / MyDS / MyOpel
  * app's CSV export (columns named in the app's language, ";" or "," between them) and its full ".myp" export (JSON).
- * Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed) and the tag
- * name, if the file had one.
+ * Returns LionFlow's stored form: one JSON object per trip (id, start, end, km, min, kwh, avg, speed, and liters for a
+ * .myp trip with fuel data) and the tag name, if the file had one.
  */
 object TripImport {
     data class Row(val json: JSONObject, val tag: String?)
+
+    /**
+     * One trip per id (the first wins), without the official app's trips (myp-, csv-) that the server has too, so a
+     * drive counts once. Server trip and imported trip are the same drive when they share more than half of the shorter
+     * one's time: times that only touch (files without seconds) don't count. A long imported row can cover several
+     * server trips; it is left out only when those hold at least half its distance.
+     *
+     * [edits] are used to match only (the caller applies them to the list): a deleted server trip is no copy, a
+     * corrected one counts as corrected. Imported trips the user edited or tagged by hand always stay. A myp- id names
+     * its car ([vin]'s last 6 characters), so another car's trip stays; a csv- id names none and matches any car.
+     */
+    fun oneCopyPerDrive(trips: List<Trip>, vin: String, edits: TripEdits, tags: TagData): List<Trip> {
+        val once = trips.distinctBy { it.id }
+        val server = edits.apply(once)
+            .filter { t -> listOf("myp-", "csv-", "imp-", "car-").none { t.id.startsWith(it) } && t.startMillis != null && t.endMillis != null }
+            .sortedBy { it.startMillis }
+        if (server.isEmpty()) return once
+        // reach[i]: the latest end among the first i + 1 server trips, where the search backwards can stop.
+        var latest = Long.MIN_VALUE
+        val reach = LongArray(server.size) { i -> latest = maxOf(latest, server[i].endMillis!!); latest }
+        val byHand = edits.edits.keys + tags.marks.filterValues { !it.auto && it.tag.isNotEmpty() }.keys
+        fun thisCar(id: String) = !id.startsWith("myp-") ||
+            id.removePrefix("myp-").substringBefore('-').let { it.isEmpty() || it.equals(vin.takeLast(6), ignoreCase = true) }
+        return once.filterNot { t ->
+            if (!(t.id.startsWith("myp-") || t.id.startsWith("csv-")) || t.id in byHand || !thisCar(t.id)) return@filterNot false
+            val start = t.startMillis ?: return@filterNot false
+            val end = t.endMillis ?: return@filterNot false
+            // The server trips that begin before this one ends.
+            var i = -server.binarySearch { if (it.startMillis!! < end) -1 else 1 } - 2
+            var km = 0.0
+            while (i >= 0 && reach[i] > start) {
+                val s = server[i--]
+                val shared = minOf(end, s.endMillis!!) - maxOf(start, s.startMillis!!)
+                if (shared * 2 > minOf(end - start, s.endMillis - s.startMillis)) km += s.distanceKm
+            }
+            km > 0 && km * 2 >= t.distanceKm
+        }
+    }
+
+    /** Gives [stored] the litres of [again], the same trip read once more, if it has none yet. */
+    fun fillFuel(stored: JSONObject, again: JSONObject) {
+        if (!stored.has("liters") && again.has("liters")) stored.put("liters", again.getDouble("liters"))
+    }
 
     fun parse(text: String): List<Row> {
         val t = text.trimStart('﻿', ' ', '\n', '\r', '\t')
@@ -39,7 +82,8 @@ object TripImport {
     /**
      * The official app's exports can hold the same trip twice: once as logged by the car with its addresses, once
      * from the car's trip computer with the energy (a minute or two apart, same distance). Such a pair becomes one
-     * trip: the first one listed, with the energy from the other.
+     * trip: the first one listed, with the energy from the other. Rows with fuel and no energy are merged only when
+     * start, end and distance are exactly the same: rows that are merely close could be two short drives.
      */
     private fun merged(rows: List<Row>): List<Row> {
         val out = ArrayList<Row>()
@@ -48,12 +92,18 @@ object TripImport {
             val start = j.optLong("start"); val km = j.optDouble("km"); val kwh = j.optDouble("kwh")
             val twin = out.indexOfFirst { o ->
                 val a = o.json
-                Math.abs(a.optLong("start") - start) <= 4 * 60_000 &&
-                    Math.abs(a.optDouble("km") - km) <= maxOf(1.0, 0.15 * maxOf(a.optDouble("km"), km)) &&
+                val gap = a.optLong("start") - start
+                // Most rows are far apart: leave early, a file holds thousands of them.
+                if (Math.abs(gap) > 4 * 60_000) return@indexOfFirst false
+                val energyPair = Math.abs(a.optDouble("km") - km) <= maxOf(1.0, 0.15 * maxOf(a.optDouble("km"), km)) &&
                     ((a.optDouble("kwh") > 0) != (kwh > 0))
+                val fuelRepeat = a.has("liters") && j.has("liters") && a.optDouble("kwh") <= 0 && kwh <= 0 &&
+                    gap == 0L && a.optLong("end") == j.optLong("end") && a.optDouble("km") == km
+                energyPair || fuelRepeat
             }
             if (twin < 0) { out += r; continue }
             val a = out[twin].json
+            fillFuel(a, j)
             if (a.optDouble("kwh") <= 0) {
                 val k = a.optDouble("km")
                 a.put("kwh", kwh).put("avg", if (k > 0) kwh / k * 100 else 0.0)
@@ -88,7 +138,11 @@ object TripImport {
                 val otherWh = o.optDouble("otherEnergyConsumption", Double.NaN).takeIf { !it.isNaN() && it >= 0 && o.optInt("otherEnergyType", 1) == 1 }
                 val kwh = listOf("electricConsumption", "consumptionElectric", "energyConsumption").firstNotNullOfOrNull { key -> o.optDouble(key, Double.NaN).takeIf { !it.isNaN() } }
                     ?: otherWh?.let { it / 1000 } ?: 0.0
-                out += Row(store("myp-$vin-${o.opt("id") ?: start}", start, end, km, kwh), null)
+                val json = store("myp-$vin-${o.opt("id") ?: start}", start, end, km, kwh)
+                // Fuel used, in microlitres. Zero (as for a server trip driven on electricity) or 2e9 and up is "no data".
+                val fuel = o.optDouble("fuelConsumption", 0.0)
+                if (fuel > 0 && fuel < 2_000_000_000) json.put("liters", fuel / 1_000_000)
+                out += Row(json, null)
             }
         }
         return out

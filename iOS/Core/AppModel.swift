@@ -1778,7 +1778,7 @@ final class AppModel: ObservableObject {
                 let newest = all.map { $0.startMillis ?? 0 }.max() ?? 0
                 if newest > 0 { self.remote.addLog("trips: newest from Peugeot " + AppModel.stamp(newest)) }
                 self.remote.addLog("trips: \(all.count) from the last \(days) days")
-                let merged = AppModel.newestFirst(self.withCarTrips(AppModel.distinct(all + self.loadImportedTrips())))
+                let merged = AppModel.newestFirst(self.withCarTrips(self.oneCopyPerDrive(all + self.loadImportedTrips(), v.vin)))
                 self.ui.trips = merged
                 self.ui.tripsLoading = false
                 if let st = self.ui.status { self.ui.status = self.withTripFuel(st, merged) }
@@ -1787,15 +1787,14 @@ final class AppModel: ObservableObject {
                 self.ui.tripsLoading = false
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
                 let saved = self.prefs.keepTrips ? self.api.parseTrips(v, TripHistory.merge(self.services.filesDir, v.vin, [])) : []
-                self.ui.trips = AppModel.newestFirst(self.withCarTrips(AppModel.distinct(saved + self.loadImportedTrips())))
+                self.ui.trips = AppModel.newestFirst(self.withCarTrips(self.oneCopyPerDrive(saved + self.loadImportedTrips(), v.vin)))
                 self.toast("Couldn't load trips — \(Http.describe(error))")
             }
         }
     }
 
-    private static func distinct(_ list: [Trip]) -> [Trip] {
-        var seen = Set<String>()
-        return list.filter { seen.insert($0.id).inserted }
+    private func oneCopyPerDrive(_ list: [Trip], _ vin: String?) -> [Trip] {
+        TripImport.oneCopyPerDrive(list, vin ?? "", TripEdits(settings.tripEditsJson), tags.data)
     }
 
     private static func newestFirst(_ list: [Trip]) -> [Trip] {
@@ -1847,13 +1846,14 @@ final class AppModel: ObservableObject {
             return
         }
         let arr = (try? JSONArray(settings.importedTripsJson)) ?? JSONArray()
-        var have = Set(arr.objects().map { $0.optString("id") })
+        var have = Dictionary(arr.objects().map { ($0.optString("id"), $0) }, uniquingKeysWith: { _, last in last })
         var count = 0
         var tagged: [String: String] = [:]
         for r in rows {
             let id = r.json.optString("id")
-            if have.contains(id) { continue }
-            have.insert(id)
+            // A trip already stored keeps its values; only missing litres are added.
+            if let stored = have[id] { TripImport.fillFuel(stored, r.json); continue }
+            have[id] = r.json
             arr.put(r.json)
             count += 1
             if let tag = r.tag { tagged[id] = tag }
@@ -1867,7 +1867,9 @@ final class AppModel: ObservableObject {
             }
         }
         toast("Imported \(count) trips")
-        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(AppModel.distinct(ui.trips + loadImportedTrips())))
+        // The .myp trips are read again from storage, so that litres just filled in show.
+        let others = ui.trips.filter { !$0.id.hasPrefix("myp-") }
+        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(oneCopyPerDrive(others + loadImportedTrips(), ui.vehicle?.vin)))
     }
 
     /// Deletes a trip from the history. Trips from Peugeot's server stay hidden, also when the server sends them again.

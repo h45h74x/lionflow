@@ -140,15 +140,18 @@ enum CarTrips {
     }
 
     /// A trip saved by LionFlow itself (logged from the car, or imported from a file): id, start, end, km, min, kwh,
-    /// avg, speed. With `estimatedSpeedHidden`, a speed that was only estimated is left out.
+    /// avg, speed (and liters for an imported trip with fuel data). With `estimatedSpeedHidden`, a speed that was only estimated is left out.
     static func importedTrip(_ o: JSONObject, estimatedSpeedHidden: Bool = false) -> Trip {
         func positive(_ v: Double) -> Double? { v > 0 ? v : nil }
         let start = o.optLong("start")
         let end = o.optLong("end")
         var speed = positive(o.optDouble("speed", 0.0))
         if estimatedSpeedHidden && o.optBoolean("estimated") { speed = nil }
+        let km = o.optDouble("km", 0.0)
+        let liters = positive(o.optDouble("liters", 0.0))
         return Trip(id: o.optString("id"), startMillis: start > 0 ? start : nil, endMillis: end > 0 ? end : nil,
-                    distanceKm: o.optDouble("km", 0.0), durationSec: o.optDouble("min", 0.0) * 60,
-                    kwh: positive(o.optDouble("kwh", 0.0)), avgKwhPer100: positive(o.optDouble("avg", 0.0)), avgSpeedKmh: speed)
+                    distanceKm: km, durationSec: o.optDouble("min", 0.0) * 60,
+                    kwh: positive(o.optDouble("kwh", 0.0)), avgKwhPer100: positive(o.optDouble("avg", 0.0)), avgSpeedKmh: speed,
+                    liters: liters, avgLPer100: km > 0 ? liters.map { $0 / km * 100 } : nil)
     }
 }
