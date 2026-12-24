@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import no.lionflow.app.api.StellantisApi
 import no.lionflow.app.bluetooth.*
 import no.lionflow.app.data.SecureStore
+import no.lionflow.app.model.TripImport
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -172,6 +173,71 @@ class BtStorageFailureTest {
         assertTrue("every commit of remove() was tried", n > 8)
     }
 
+    /** An import holds the drive that the car sends: [FakeCar.trip], by the car's own time. */
+    private val heldByImport = """[{"id":"myp-000001-1","start":${java.time.Instant.parse("2026-01-02T17:14:42Z").toEpochMilli()},"km":3.3}]"""
+
+    @Test fun theCarKeepsItsTripWhileTheImportThatHoldsItIsNotOnDisk() {
+        app.settings = no.lionflow.app.data.SettingsStore(disk)
+        BtWiring.init(app)
+        CarSources.init(store, { app.api.selectedVin }, { "cust-2" }, { true }, { app.api.blankStatus(BtVehicles.toVehicle(it)) })
+        app.settings.importedTripsJson = heldByImport
+        disk.failing += "lf_settings"
+        assertFalse(BtWiring.saveTrip(app.api, car, FakeCar.trip(1)))
+        disk.failing.clear()
+        assertTrue(BtWiring.saveTrip(app.api, car, FakeCar.trip(1)))
+        assertEquals("not stored a second time", 0, JSONArray(store.snapshot(vin)!!.tripsJson ?: "[]").length())
+    }
+
+    /** With Android's own preferences: an empty commit writes a change whose earlier write failed, or says it can't. */
+    @Test fun flushWritesWhatAnEarlierWriteCouldNot() {
+        app.settings.importedTripsJson = "[1]"
+        assertTrue(app.settings.flush())
+        val dir = java.io.File(app.applicationInfo.dataDir, "shared_prefs")
+        val away = java.io.File(dir.path + ".away")
+        assertTrue(dir.renameTo(away))
+        dir.writeText("a file where the directory belongs: nothing can be written")
+        app.settings.importedTripsJson = "[2]"
+        assertFalse(app.settings.flush())
+        assertFalse("and again", app.settings.flush())
+        assertTrue(dir.delete() && away.renameTo(dir))
+        assertTrue(app.settings.flush())
+        assertTrue("[2]" in java.io.File(dir, "lf_settings.xml").readText())
+    }
+
+    private val shared = """[{"id":"myp-000001-3","start":1,"end":2,"km":1}]"""
+
+    @Test fun anUnreadableOtherCarKeepsTheImportsItMayShare() {
+        app.secure.profile = "2"
+        store.add(car.copy(vin = "TESTVIN9000000001"))
+        val vm = AppViewModel(app)
+        app.settings.importedTripsJson = shared
+        garble("car:TESTVIN9000000001")
+        vm.removeBluetoothCar(vin)
+        assertNull(store.get(vin))
+        assertEquals(shared, app.settings.importedTripsJson)
+    }
+
+    @Test fun aRemovedCarLeavesTheScreenEvenWhenItsImportsCannotBeJudged() {
+        app.secure.profile = "2"
+        val vm = AppViewModel(app)
+        app.settings.importedTripsJson = "[{broken"
+        vm.removeBluetoothCar(vin)
+        assertNull(store.get(vin))
+        assertEquals(emptyList<String>(), vm.ui.value.vehicles.map { it.vin })
+        assertNull(vm.ui.value.message)
+        assertEquals("[{broken", app.settings.importedTripsJson)
+    }
+
+    @Test fun aRemovalThatFailsKeepsTheCarsImports() {
+        app.secure.profile = "2"
+        val vm = AppViewModel(app)
+        val imports = """[{"id":"myp-000001-3","start":1,"end":2,"km":1}]"""
+        app.settings.importedTripsJson = imports
+        disk.failing += SecureBtStorage.FILE
+        vm.removeBluetoothCar(vin)
+        assertEquals(imports, app.settings.importedTripsJson)
+    }
+
     @Test fun removingACarWithAnUnreadableRecordDeletesEverything() {
         fill()
         garble("car:$vin")
@@ -204,7 +270,16 @@ class BtStorageFailureTest {
         assertNull(store.snapshot(vin))
     }
 
-    private fun export() = listOf(MypVehicle(vin, JSONArray(trip(3)).toString(), 1, null, 3))
+    private fun export() = listOf(MypVehicle(vin, TripImport.parse("""[{"vin":"$vin","trips":[{"id":3,"startDateTime":100,"endDateTime":700,"distance":3}]}]"""), false, "{}", 3))
+
+    @Test fun tripsStayWhenTheStatusCannotBeSaved() = runBlocking {
+        app.secure.profile = "2"
+        val vm = AppViewModel(app)
+        disk.failing += SecureBtStorage.FILE
+        importInto(app, car, export(), vm)
+        assertEquals("Couldn't save on this phone", vm.ui.value.message)
+        assertEquals("myp-000001-3", JSONArray(app.settings.importedTripsJson).getJSONObject(0).getString("id"))
+    }
 
     @Test fun theScreensSurviveAStoreThatCannotWrite() = runBlocking {
         app.secure.profile = "2"

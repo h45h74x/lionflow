@@ -314,8 +314,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Remove a Bluetooth car and its data; the current car falls back to another one, or to the empty state. */
     fun removeBluetoothCar(vin: String) { // HOOK
-        // shortcut: Settings has no per-VIN remover for name, photo or trip tags, so those stay behind (harmless, small); add setters if wanted.
+        // shortcut: Settings has no per-VIN remover for name or photo, so those stay behind (harmless, small); add setters if wanted.
         if (!savedBt { no.lionflow.app.bluetooth.BtRemoval.remove(no.lionflow.app.bluetooth.CarSources.store(), vin) { } }) return
+        // The car is gone, so the screen follows also when its imports can't be read or judged: they stay then.
+        runCatching { removeImportsOf(vin) }.onFailure { no.lionflow.app.bluetooth.CeaLog.add("removed car: its imports were left, ${no.lionflow.app.bluetooth.CeaLog.error(it)}") }
         no.lionflow.app.bluetooth.CeaService.stopFor(getApplication<Application>()) { it.vin == vin }
         val server = api.cachedVehicles()
         val shown = btShown(server)
@@ -324,6 +326,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = btCurrent(server) ?: shown.firstOrNull()
         if (next != null) selectVehicle(next)
         else _ui.update { it.copy(vehicle = null, status = null, trips = emptyList(), ownTrips = null, tripsLoading = false, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
+    }
+
+    /** The imports that name the removed Bluetooth car, with their edits and tags. */
+    private fun removeImportsOf(vin: String) {
+        fun last6(v: String) = v.takeLast(6).lowercase()
+        // Another car with the same last six characters shows these imports too: then they stay.
+        val others = (settings.accounts().map { it.id } + "").flatMap { api.cachedVehiclesOf(it) }.map { it.vin } +
+            // vins() throws rather than leave out a car it can't read; the removed one can linger in its list.
+            (no.lionflow.app.bluetooth.CarSources.store().vins() - vin)
+        if (others.any { last6(it) == last6(vin) }) return
+        val arr = JSONArray(settings.importedTripsJson)
+        val (gone, kept) = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            .partition { it.optString("id").startsWith("myp-${last6(vin)}-", ignoreCase = true) }
+        if (gone.isEmpty()) return
+        val ids = gone.mapTo(HashSet()) { it.optString("id") }
+        // Deleted imports are no longer in the list: their ids are only among the deletions.
+        val e = tripEdits()
+        ids += e.deleted.filter { it.startsWith("myp-${last6(vin)}-", ignoreCase = true) }
+        settings.importedTripsJson = JSONArray(kept).toString()
+        e.deleted -= ids; ids.forEach { e.edits.remove(it) }
+        settings.tripEditsJson = e.toJson()
+        tags.forget(ids)
     }
 
     // ---------------- several accounts / brands ----------------
@@ -473,6 +497,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearMessage() = _ui.update { it.copy(message = null) }
     private fun toast(m: String) = _ui.update { it.copy(message = m) }
     fun toastText(m: String) = toast(m)
+
+    /** Restores the backup at [uri] and starts the app again; says so when it can't. [restart] is for tests. */
+    fun restoreBackup(ctx: Context, uri: Uri, restart: ((Context) -> Unit)? = null) {
+        val ok = try {
+            if (restart == null) no.lionflow.app.model.Backup.restore(ctx, uri) else no.lionflow.app.model.Backup.restore(ctx, uri, restart)
+        } catch (_: no.lionflow.app.bluetooth.UnreadableException) {
+            toast("Couldn't save on this phone")
+            return
+        } catch (_: Exception) { false }
+        if (!ok) toast("That isn't a LionFlow backup")
+    }
 
     // ---------------- sign in ----------------
 
@@ -1642,37 +1677,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // one step, so two imports can't lose each other's rows.
         val parsed = withContext(Dispatchers.Default) {
             val text = try { read() } catch (_: Exception) { null } ?: return@withContext null
-            // The official app's export also lists "trips" where the car was started but not driven: left out.
-            val rows = (try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() })
-                .filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
-            rows to (rows.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text))
+            val rows = try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() }
+            Triple(rows, rows.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text),
+                no.lionflow.app.bluetooth.SameDrive.carsHave(no.lionflow.app.bluetooth.CarSources.store()))
         }
-        if (parsed == null) clearMessage() else storeImport(parsed.first, parsed.second)
+        if (parsed == null) clearMessage() else storeImport(parsed.first, parsed.second, parsed.third)
     }
 
-    private fun storeImport(rows: List<no.lionflow.app.model.TripImport.Row>, noTrips: Boolean) {
+    /**
+     * Adds [read] to the stored imports, says how many trips are new and returns their ids. A trip that a Bluetooth
+     * car already has ([inCar]) is not stored again. Main thread only.
+     */
+    internal fun storeImport(
+        read: List<no.lionflow.app.model.TripImport.Row>, noTrips: Boolean, inCar: (no.lionflow.app.model.TripImport.Row) -> Boolean,
+    ): Set<String> {
+        // The official app's export also lists "trips" where the car was started but not driven: left out.
+        val rows = read.filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
         if (rows.isEmpty()) {
-            if (noTrips) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return }
+            if (noTrips) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return emptySet() }
             toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
-            return
+            return emptySet()
         }
         val arr = JSONArray(settings.importedTripsJson)
         val have = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.associateByTo(HashMap()) { it.optString("id") }
-        var count = 0
+        val added = HashSet<String>()
         val tagged = HashMap<String, String>()
         for (r in rows) {
             val id = r.json.optString("id")
             // A trip already stored keeps its values; only missing litres are added.
             val stored = have[id]
             if (stored != null) { no.lionflow.app.model.TripImport.fillFuel(stored, r.json); continue }
-            have[id] = r.json; arr.put(r.json); count++
+            if (inCar(r)) continue
+            have[id] = r.json; arr.put(r.json); added += id
             r.tag?.let { tagged[id] = it }
         }
         settings.importedTripsJson = arr.toString()
         if (tagged.isNotEmpty()) tags.setByName(loadImportedTrips().mapNotNull { t -> tagged[t.id]?.let { t to it } })
-        toast("Imported $count trips")
+        toast("Imported ${added.size} trips")
         // The .myp trips are read again from storage, so that litres just filled in show.
         showTrips()
+        return added
     }
 
     /** A load that a newer one replaced, or whose car is no longer selected: it shows nothing. */
@@ -1705,11 +1749,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val e = tripEdits()
         e.deleted += t.id; e.edits.remove(t.id)
         settings.tripEditsJson = e.toJson()
-        // An imported trip is removed from the imports too.
-        val arr = JSONArray(settings.importedTripsJson)
-        val kept = JSONArray()
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.takeIf { it.optString("id") != t.id }?.let { kept.put(it) }
-        if (kept.length() != arr.length()) settings.importedTripsJson = kept.toString()
+        // An imported trip is removed from the imports too. A Bluetooth car's import stays there, hidden by the deletion:
+        // the car is compared with it, so that it can't bring the drive back.
+        val ofBtCar = no.lionflow.app.bluetooth.CarSources.store().all().any { t.id.startsWith("myp-${it.vin.takeLast(6)}-", ignoreCase = true) }
+        if (!ofBtCar) {
+            val arr = JSONArray(settings.importedTripsJson)
+            val kept = JSONArray()
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.takeIf { it.optString("id") != t.id }?.let { kept.put(it) }
+            if (kept.length() != arr.length()) settings.importedTripsJson = kept.toString()
+        }
         remote.addLog("trips: deleted a trip by hand")
         _ui.update { s -> s.copy(trips = s.trips.filter { it.id != t.id }) }
     }

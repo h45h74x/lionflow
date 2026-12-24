@@ -9,7 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A trip from the car in the server JSON formats, like [MypImport] makes them: the trip, and the car's status after it.
+ * A trip that the car sent, converted to the server's JSON formats, which the app can already read: the trip, and
+ * the car's status after it.
  * [status] and its time [statusAt] are null when the car's clock can't be right.
  */
 class CeaTrip private constructor(val trip: JSONObject, val status: String?, val statusAt: Long?) {

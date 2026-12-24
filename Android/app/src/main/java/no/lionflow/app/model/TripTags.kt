@@ -110,6 +110,9 @@ class TripTags(load: () -> String, private val save: (String) -> Unit) {
         return n
     }
 
+    /** Drops the tags of trips that are removed with their data. */
+    fun forget(ids: Set<String>) { if (data.marks.keys.any { it in ids }) put(data.copy(marks = data.marks - ids)) }
+
     /** Takes off every tag that was put on automatically (used when the feature is turned off). */
     fun clearAuto() = put(data.copy(marks = data.marks.filterValues { !it.auto }))
 

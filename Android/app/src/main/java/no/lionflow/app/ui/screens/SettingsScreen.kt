@@ -501,8 +501,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             text = { Text("Replaces the app's settings and data on this phone with the ones in the backup. The app then starts again. Sign in afterwards if asked.", style = Type.small, color = c.text2) },
             confirmButton = { TextButton(onClick = {
                 askRestore = null
-                val ok = try { no.lionflow.app.model.Backup.restore(ctx, uri) } catch (_: Exception) { false }
-                if (!ok) vm.toastText("That isn't a LionFlow backup")
+                vm.restoreBackup(ctx, uri)
             }) { Text("Restore", color = c.accentInk) } },
             dismissButton = { TextButton(onClick = { askRestore = null }) { Text("Cancel", color = c.muted) } },
         )

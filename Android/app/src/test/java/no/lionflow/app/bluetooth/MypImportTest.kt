@@ -2,7 +2,6 @@ package no.lionflow.app.bluetooth
 
 import java.io.File
 import java.time.Instant
-import no.lionflow.app.model.Trip
 import no.lionflow.app.model.VehicleStatus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,8 +12,7 @@ class MypImportTest {
     private val sample = File("src/test/resources/myp/sample.myp").readText()
     private val vin = "VF3SAMPLE00000000"
     private fun ms(s: String) = Instant.parse(s).toEpochMilli()
-    private fun trips(v: MypVehicle) = JSONArray(v.tripsJson).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-    private fun parsed(v: MypVehicle) = trips(v).associate { it.getString("id") to Trip.parse(it) }
+    private fun parsed(v: MypVehicle) = v.trips.associate { it.json.getString("id") to it.json }
     /** Edits the first vehicle's trips (by idPims) in the sample and returns the new text. */
     private fun edit(f: (Map<Int, JSONObject>) -> Unit): String {
         val a = JSONArray(sample)
@@ -24,25 +22,26 @@ class MypImportTest {
     }
     private val one get() = MypImport.parse(sample).single()
 
-    @Test fun vinIsRead() {
-        assertEquals(vin, one.vin); assertEquals(vin, MypImport.firstVin(sample))
-    }
+    @Test fun vinIsRead() = assertEquals(vin, one.vin)
 
     @Test fun mergedTripCountedOnce() {
-        assertEquals(3, one.tripCount)
-        assertEquals(1, parsed(one).values.count { it.startMillis == ms("2024-03-06T08:00:00Z") })
+        assertEquals(3, one.trips.size)
+        assertEquals(1, one.trips.count { it.json.getLong("start") == ms("2024-03-06T08:00:00Z") })
     }
 
-    @Test fun tripsRoundTripThroughParse() {
-        val p = parsed(one)
-        val t = p.getValue("myp-1001")
-        assertEquals(10.0, t.distanceKm, 0.0)
-        assertEquals(ms("2024-03-05T07:30:00Z"), t.startMillis); assertEquals(ms("2024-03-05T07:45:00Z"), t.endMillis)
-        assertEquals(900.0, t.durationSec!!, 0.0)
-        assertEquals(0.5, t.liters!!, 1e-9); assertEquals(5.0, t.avgLPer100!!, 1e-9)
-        assertEquals(60.0, t.fuelEndPct!!, 0.0); assertNull(t.fuelStartPct)
-        val m = p.getValue("myp-p3")
-        assertEquals(17.5, m.distanceKm, 0.0); assertEquals(1.1, m.liters!!, 1e-9)
+    @Test fun tripsComeFromTheSharedImport() {
+        val t = parsed(one).getValue("myp-000000-1001")
+        assertEquals(10.0, t.getDouble("km"), 0.0)
+        assertEquals(ms("2024-03-05T07:30:00Z"), t.getLong("start")); assertEquals(ms("2024-03-05T07:45:00Z"), t.getLong("end"))
+        assertEquals(0.5, t.getDouble("liters"), 1e-9)
+    }
+
+    @Test fun eachCarHasItsOwnTripsAlsoWhenTwoLookAlike() {
+        // Two cars, a minute apart, one trip with energy and one without: within one car that is one drive.
+        fun car(v: String, id: Int, at: String, energy: String) =
+            """{"vin":"$v","trips":[{"id":$id,"start":{"date":"2024-01-01T$at:00.000Z"},"end":{"date":"2024-01-01T09:00:00.000Z"},"distance":10$energy}]}"""
+        val cars = MypImport.parse("[" + car(vin, 1, "08:00", "") + "," + car("VF3OTHER000000001", 2, "08:01", ",\"electricConsumption\":2") + "]")
+        assertEquals(listOf("myp-000000-1", "myp-000001-2"), cars.flatMap { c -> c.trips.map { it.json.getString("id") } })
     }
 
     @Test fun statusRoundTripsThroughParse() {
@@ -57,33 +56,15 @@ class MypImportTest {
 
     @Test fun syncTimeIsNewestTripEnd() = assertEquals(ms("2024-03-06T08:30:00Z"), one.syncMillis)
 
-    @Test fun filtersAndSentinels() {
-        assertEquals(2, MypImport.parse(edit { it.getValue(1).put("distance", 0.05) }).single().tripCount)
-        assertEquals(2, MypImport.parse(edit { it.getValue(2).put("travelTime", -5) }).single().tripCount)
-        val v = MypImport.parse(edit { it.getValue(2).put("fuelConsumption", 0); it.getValue(3).put("fuelConsumption", 2147483600) }).single()
-        val p = parsed(v)
-        assertNull(p.getValue("myp-1002").liters); assertNull(p.getValue("myp-p3").liters)
-        assertTrue(trips(v).none { it.has("energyConsumptions") && it.getString("id") != "myp-1001" })
+    @Test fun statusSkipsTripsThatWereNotDriven() {
+        fun at(change: (JSONObject) -> Unit) = MypImport.parse(edit { change(it.getValue(3)) }).single().syncMillis
+        val second = ms("2024-03-05T16:20:00Z")
+        assertEquals(second, at { it.put("distance", 0.05) })
+        assertEquals(second, at { it.put("travelTime", -5) })
         assertNull(VehicleStatus.parse(JSONObject(MypImport.parse(edit { it.getValue(3).put("daysUntilNextMaintenance", 4095) }).single().statusJson!!), null).daysToService)
         assertThrows(IllegalArgumentException::class.java) { MypImport.parse("{}") }
         assertThrows(IllegalArgumentException::class.java) { MypImport.parse("[{\"trips\":[]}]") }
         val none = MypImport.parse(edit { m -> m.values.forEach { it.put("distance", 0.0) } }).single()
-        assertNull(none.statusJson); assertNull(none.syncMillis); assertEquals(0, none.tripCount)
-    }
-
-    @Test fun applyWritesSnapshotAndIsIdempotent() {
-        val store = BtCarStore(MemoryBtStorage())
-        val v = one
-        assertEquals(3, MypImport.apply(store, v))
-        val snap = store.snapshot(vin)!!
-        assertEquals(v.syncMillis, snap.syncedAtMillis); assertEquals(v.statusJson, snap.statusJson)
-        assertEquals(3, JSONArray(snap.tripsJson).length())
-        MypImport.apply(store, v)
-        assertEquals(3, JSONArray(store.snapshot(vin)!!.tripsJson).length())
-        val old = MypImport.parse(sample.replace("2024-", "2020-")).single()
-        MypImport.apply(store, old)
-        val after = store.snapshot(vin)!!
-        assertEquals(v.statusJson, after.statusJson); assertEquals(v.syncMillis, after.syncedAtMillis)
-        assertEquals(3, JSONArray(after.tripsJson).length())
+        assertNull(none.statusJson); assertNull(none.syncMillis)
     }
 }

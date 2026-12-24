@@ -323,6 +323,12 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         get() = p.getString("importedTrips", "[]") ?: "[]"
         set(v) { p.edit().putString("importedTrips", v).apply() }
 
+    /**
+     * Writes to the disk what so far is only in memory, also a change whose earlier write failed; false when it can't.
+     * The setters write in the background and don't say: use this before something is given up that the disk must hold.
+     */
+    fun flush(): Boolean = p.edit().commit()
+
     /** Last status snapshot used by the background notifier to detect changes. */
     /** Schedules just sent to the car, shown until Peugeot's status catches up ({"time":..,"programs":[..]}). */
     fun raw(key: String): String = p.getString(key, "") ?: ""

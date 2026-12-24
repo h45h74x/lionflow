@@ -6,7 +6,13 @@ import no.lionflow.app.api.StellantisApi
 import org.json.JSONObject
 
 object BtWiring {
+    /** The stored imports (settings.importedTripsJson). */
+    private var imports: () -> String = { "[]" }
+    private var importsOnDisk: () -> Boolean = { false }
+
     fun init(app: LionFlowApp) {
+        imports = { app.settings.importedTripsJson }
+        importsOnDisk = { app.settings.flush() }
         CeaLog.sink = { app.remote.addLog(it) }
         CarSources.init(
             BtCarStore(SecureBtStorage(app)),
@@ -21,7 +27,8 @@ object BtWiring {
 
     /**
      * Stores a trip the car sent, unless the car was removed or signed out. Nothing about the trip is logged.
-     * False: the car must keep the trip. True: it is stored, or it is not usable and only the raw backup holds it.
+     * False: the car must keep the trip. True: it is stored, here or among the imports, or it is not usable and only
+     * the raw backup holds it.
      */
     fun saveTrip(api: StellantisApi, car: BtCar, trip: JSONObject): Boolean {
         val t = CeaTrip.from(trip) ?: run {
@@ -31,7 +38,12 @@ object BtWiring {
         CarSources.store().markSeen(car.vin, System.currentTimeMillis())
         // mergeIf also returns null for a trip that is already stored, so record whether it was allowed.
         var allowed = false
-        val added = CarSources.store().mergeIf(car.vin, listOf(t.trip), t.status, t.statusAt) { owns(api, car).also { allowed = it } }
+        // A drive that an export brought first stays there; the car's status after it is still news.
+        val id = t.trip.getString("id")
+        val stored = CarSources.store().snapshot(car.vin)?.tripsJson?.contains("\"$id\"") == true
+        val fromImport = !stored && SameDrive.imported(imports(), car.vin, t.trip)
+        val new = if (fromImport) emptyList() else listOf(t.trip)
+        val added = CarSources.store().mergeIf(car.vin, new, t.status, t.statusAt) { owns(api, car).also { allowed = it } }
         if (added == null) {
             CeaLog.add(if (allowed) "trip from the car: nothing new to store" else "trip from the car: car removed or signed out")
         } else {
@@ -39,6 +51,11 @@ object BtWiring {
             CeaLog.add("trip from the car stored, new trips: ${added.size}")
         }
         BtSession.dataChanged(car.vin)
+        // Only the import holds this drive: the car may forget it once the import is on disk.
+        if (allowed && fromImport && !importsOnDisk()) {
+            CeaLog.add("trip from the car: the import that holds it is not saved yet")
+            return false
+        }
         return allowed
     }
 

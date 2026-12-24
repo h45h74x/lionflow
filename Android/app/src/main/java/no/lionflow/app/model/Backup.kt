@@ -38,9 +38,11 @@ object Backup {
      * Puts the data from a backup back and restarts the app. False when the file isn't a LionFlow backup.
      * Takes both this app's backup (a zip) and the iPhone app's backup (lionflow-backup.json).
      */
-    fun restore(ctx: Context, uri: Uri): Boolean {
+    fun restore(ctx: Context, uri: Uri, restart: (Context) -> Unit = ::restart): Boolean {
         val head = ctx.contentResolver.openInputStream(uri)?.use { i -> ByteArray(16).let { b -> b.copyOf(i.read(b).coerceAtLeast(0)) } } ?: return false
-        if (head.isNotEmpty() && head.first() != 'P'.code.toByte()) return restoreFromIphone(ctx, uri)
+        // Read before anything is written: when the cars can't be listed, nothing at all changes.
+        val cars = no.lionflow.app.bluetooth.CarSources.store().vins()
+        if (head.isNotEmpty() && head.first() != 'P'.code.toByte()) return restoreFromIphone(ctx, uri, cars, restart)
         val data = File(ctx.applicationInfo.dataDir).canonicalFile
         val tmp = File(ctx.cacheDir, "restore").apply { deleteRecursively(); mkdirs() }
         var ok = false
@@ -58,13 +60,47 @@ object Backup {
             }
         }
         if (!ok) { tmp.deleteRecursively(); return false }
+        File(tmp, "shared_prefs/lf_settings.xml").takeIf { it.exists() }?.let { mergeSettings(ctx, cars, it) }
         tmp.walkTopDown().filter { it.isFile }.forEach { f ->
             val dest = File(data, f.relativeTo(tmp).path)
-            dest.parentFile?.mkdirs(); f.copyTo(dest, overwrite = true)
+            dest.parentFile?.mkdirs()
+            // Whole or not at all: a copy that fails part way (a full disk) leaves the old file.
+            val part = File(dest.path + ".part")
+            f.copyTo(part, overwrite = true)
+            if (!part.renameTo(dest)) throw java.io.IOException("couldn't replace ${dest.name}")
         }
         tmp.deleteRecursively()
         restart(ctx)
         return true
+    }
+
+    /** Adds to the backup's settings file, before it replaces this phone's, what must stay: see [keepBtImports]. */
+    private fun mergeSettings(ctx: Context, cars: List<String>, file: File) {
+        val name = "lf_restore" // Android reads and writes the file, under a name of its own
+        val copy = File(File(ctx.applicationInfo.dataDir, "shared_prefs").apply { mkdirs() }, "$name.xml")
+        ctx.deleteSharedPreferences(name)
+        file.copyTo(copy, overwrite = true)
+        val backup = ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val e = backup.edit()
+        keepBtImports(ctx, cars, backup.getString("importedTrips", "[]"), backup.getString("tripEdits", ""), e)
+        if (!e.commit()) throw java.io.IOException("couldn't write the settings")
+        copy.copyTo(file, overwrite = true)
+        ctx.deleteSharedPreferences(name)
+    }
+
+    /**
+     * Writes the backup's imports and trip edits to [to], keeping the imports of this phone's Bluetooth cars. Null:
+     * the backup has no such value. Runs on the main thread, as all writers of these two do, so nothing comes between.
+     */
+    private fun keepBtImports(ctx: Context, cars: List<String>, imports: String?, edits: String?, to: android.content.SharedPreferences.Editor) {
+        val now = ctx.getSharedPreferences("lf_settings", Context.MODE_PRIVATE)
+        val nowEdits = now.getString("tripEdits", "") ?: ""
+        val merged = no.lionflow.app.bluetooth.SameDrive.keepImports(
+            cars, now.getString("importedTrips", "[]") ?: "[]", nowEdits,
+            imports ?: "[]", edits ?: nowEdits,
+        )
+        if (imports != null) to.putString("importedTrips", merged.first)
+        to.putString("tripEdits", merged.second)
     }
 
     // ---------------- the iPhone app's backup ----------------
@@ -84,7 +120,7 @@ object Backup {
      * settings, trip tags and edits, imported trips, service history, car names and photos, the charging log and the
      * saved trips. Things only the iPhone app uses are left out; the sign-in is not in the file.
      */
-    private fun restoreFromIphone(ctx: Context, uri: Uri): Boolean {
+    private fun restoreFromIphone(ctx: Context, uri: Uri, cars: List<String>, restart: (Context) -> Unit): Boolean {
         val j = try {
             org.json.JSONObject(ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return false)
         } catch (_: Exception) { return false }
@@ -139,6 +175,7 @@ object Backup {
             if (!f.path.startsWith(root.path + File.separator)) continue
             f.parentFile?.mkdirs(); f.writeBytes(bytes)
         }
+        keepBtImports(ctx, cars, values.opt("importedTrips") as? String, values.opt("tripEdits") as? String, sp)
         sp.commit(); log.commit()
         restart(ctx)
         return true

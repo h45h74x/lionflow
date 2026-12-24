@@ -1,6 +1,5 @@
 package no.lionflow.app.bluetooth
 
-import java.io.File
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -32,18 +31,5 @@ class BtSessionTest {
         BtSession.imported(vin, listOf("a", "b", "a")); BtSession.imported(vin, listOf("b"))
         BtSession.imported("OTHER", listOf("a"))
         assertEquals(2, s.importedCount(vin)); assertEquals(1, s.importedCount("OTHER"))
-    }
-
-    @Test fun fileImportCountsOnlyNewTrips() {
-        val store = BtCarStore(MemoryBtStorage())
-        val v = MypImport.parse(File("src/test/resources/myp/sample.myp").readText()).single()
-        MypImport.apply(store, v)
-        assertEquals(3, s.importedCount(vin))
-        MypImport.apply(store, v)
-        assertEquals(3, s.importedCount(vin))
-        BtSession.reset() // next app session, trips already stored
-        MypImport.apply(store, v)
-        assertEquals(0, s.importedCount(vin))
-        assertFalse("a file import is not a connection", s.isConnected(vin))
     }
 }

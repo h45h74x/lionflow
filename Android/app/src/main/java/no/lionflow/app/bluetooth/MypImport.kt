@@ -2,18 +2,21 @@ package no.lionflow.app.bluetooth
 
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import no.lionflow.app.model.TripImport
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class MypVehicle(
     val vin: String,
-    val tripsJson: String,
-    val tripCount: Int,
+    /** This car's trips, as [TripImport] reads them. */
+    val trips: List<TripImport.Row>,
+    /** The export lists no trips at all for this car, as opposed to trips that can't be read. */
+    val noTrips: Boolean,
     val statusJson: String?,
     val syncMillis: Long?,
 )
 
-/** Converts a MyPeugeot export (.myp) into the server JSON formats the app already parses. */
+/** What a Bluetooth car needs from a MyPeugeot export (.myp) besides the trips: the VIN and the car status. */
 object MypImport {
     fun parse(text: String): List<MypVehicle> {
         val arr = try { JSONArray(text) } catch (e: Exception) { throw IllegalArgumentException("not a .myp", e) }
@@ -23,43 +26,23 @@ object MypImport {
         }
     }
 
-    fun firstVin(text: String): String? = runCatching { parse(text).firstOrNull()?.vin?.uppercase() }.getOrNull()
-
-    fun apply(store: BtCarStore, v: MypVehicle): Int {
-        val trips = JSONArray(v.tripsJson).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-        val added = store.merge(v.vin, trips, v.statusJson, v.syncMillis).orEmpty()
-        BtSession.imported(v.vin.uppercase(), added) // after saving: only what is really stored counts
-        return v.tripCount
-    }
-
     private fun iso(o: JSONObject?): Instant? =
         runCatching { Instant.parse(o?.getString("date")).truncatedTo(ChronoUnit.SECONDS) }.getOrNull()
 
     private fun vehicle(o: JSONObject): MypVehicle {
         val src = o.optJSONArray("trips") ?: JSONArray()
-        val out = JSONArray()
         var newest: JSONObject? = null
         var newestEnd: Instant? = null
         for (i in 0 until src.length()) { // top-level only: MERGED parents already hold their children's totals
             val t = src.optJSONObject(i) ?: continue
-            val start = iso(t.optJSONObject("start")) ?: continue
+            iso(t.optJSONObject("start")) ?: continue
             val end = iso(t.optJSONObject("end")) ?: continue
-            val km = t.optDouble("distance", 0.0)
-            if (km < 0.1 || t.optDouble("travelTime", 0.0) < 0) continue
-            val j = JSONObject()
-                .put("id", if (t.has("id")) "myp-" + t.optLong("id") else "myp-p" + t.optLong("idPims"))
-                .put("startedAt", start.toString()).put("stoppedAt", end.toString())
-                .put("distance", km).put("duration", t.optDouble("travelTime", 0.0))
-            val fuel = t.optDouble("fuelConsumption", 0.0)
-            if (fuel > 0 && fuel < 2_000_000_000) {
-                j.put("energyConsumptions", JSONArray().put(JSONObject().put("type", "Fuel").put("consumption", fuel / 1_000_000)))
-            }
-            val lvl = t.optDouble("fuelLevel", -1.0)
-            if (lvl in 0.0..100.0) j.put("endEnergies", JSONArray().put(JSONObject().put("type", "Fuel").put("level", lvl)))
-            out.put(j)
+            if (t.optDouble("distance", 0.0) < 0.1 || t.optDouble("travelTime", 0.0) < 0) continue
             if (newestEnd == null || end.isAfter(newestEnd)) { newest = t; newestEnd = end }
         }
-        return MypVehicle(o.getString("vin"), out.toString(), out.length(), newest?.let { status(it, newestEnd!!) }, newestEnd?.toEpochMilli())
+        // Each car's trips are read on their own, so that two cars' trips are never taken for one.
+        val text = o.toString()
+        return MypVehicle(o.getString("vin"), TripImport.parse(text), TripImport.holdsNoTrips(text), newest?.let { status(it, newestEnd!!) }, newestEnd?.toEpochMilli())
     }
 
     private fun status(t: JSONObject, end: Instant): String {

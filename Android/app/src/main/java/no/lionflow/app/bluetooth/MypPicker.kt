@@ -44,7 +44,7 @@ fun rememberMypPicker(onFile: (vehicles: List<MypVehicle>, displayName: String?)
     return { launcher.launch(arrayOf("*/*")) }
 }
 
-/** Writes the export into [car]'s snapshot and refreshes the screen; says so when the file is another car's. */
+/** Stores [car]'s trips and status from the export and refreshes the screen; says so when the file is another car's. */
 suspend fun importInto(context: Context, car: BtCar, vehicles: List<MypVehicle>, vm: AppViewModel) {
     val ctx = context.applicationContext // the screen may be gone by the time we finish
     val v = vehicles.firstOrNull { it.vin.equals(car.vin, true) }
@@ -52,12 +52,16 @@ suspend fun importInto(context: Context, car: BtCar, vehicles: List<MypVehicle>,
         Toast.makeText(ctx, tr("This export is for another car (VIN {0})").replace("{0}", vehicles.firstOrNull()?.vin?.uppercase() ?: "?"), Toast.LENGTH_LONG).show()
         return
     }
-    val imported = withContext(Dispatchers.IO) { runCatching { MypImport.apply(CarSources.store(), v) } }
-    var n = 0
-    if (!vm.savedBt { n = imported.getOrThrow() } || !vm.addBluetoothCar(car)) return
+    val inCar = withContext(Dispatchers.IO) { SameDrive.carsHave(CarSources.store()) }
+    // The trips first: they are kept even when the status can't be saved.
+    BtSession.imported(car.vin.uppercase(), vm.storeImport(v.trips, v.noTrips, inCar))
+    if (v.statusJson != null) {
+        val saved = withContext(Dispatchers.IO) { runCatching { CarSources.store().merge(car.vin, emptyList(), v.statusJson, v.syncMillis) } }
+        if (!vm.savedBt { saved.getOrThrow() }) return
+    }
+    if (!vm.addBluetoothCar(car)) return
     // The car is usually already selected, so addBluetoothCar does not reload; do it here (trips are only loaded on an empty list).
     vm.refresh(); vm.loadTrips()
-    Toast.makeText(ctx, tr("Imported {0} trips").replace("{0}", "$n"), Toast.LENGTH_LONG).show()
 }
 
 /** Runs [importInto] on the view model's scope, so it survives the screen closing. */
