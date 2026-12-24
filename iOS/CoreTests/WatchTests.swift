@@ -6,6 +6,8 @@ final class FakeServer: URLProtocol {
     private static let lock = NSLock()
     private static var table: [(needle: String, code: Int, body: String)] = []
     private static var seen: [String] = []
+    /** Runs while a request is out, before its answer. */
+    static var onAsk: ((String) -> Void)?
 
     static func answer(_ needle: String, _ body: String, code: Int = 200) {
         lock.lock()
@@ -17,6 +19,7 @@ final class FakeServer: URLProtocol {
         lock.lock()
         table = []
         seen = []
+        onAsk = nil
         lock.unlock()
     }
 
@@ -42,6 +45,7 @@ final class FakeServer: URLProtocol {
         Self.seen.append(url.absoluteString)
         let hit = Self.table.first { url.absoluteString.contains($0.needle) }
         Self.lock.unlock()
+        Self.onAsk?(url.absoluteString)
         let response = HTTPURLResponse(url: url, statusCode: hit?.code ?? 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data((hit?.body ?? "{}").utf8))
