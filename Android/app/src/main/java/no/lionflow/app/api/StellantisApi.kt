@@ -241,6 +241,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?redirect_uri=${cfg.redirectUri}" +
             "&grant_type=authorization_code&code=${enc(code)}"
         tokenRequest(url, signIn = true)
+        customerAnswered -= secure.profile
     }
 
     /**
@@ -376,15 +377,27 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     // ---------------- account & vehicles ----------------
 
     /** Returns the customer id and stores it. */
-    suspend fun loadUserInfo(): String? = authed { token ->
-        val url = "$API/applications/cvs/v4/mauv/car-associations?${clientQuery()}"
-        val req = otpHeaders(Request.Builder().url(url), token).header("x-transaction-id", "1234").get().build()
-        val arr = Http.json(req) as? JSONArray ?: JSONArray()
-        // Some cars (e.g. newer models) have no remote-services link here; status still works without it.
-        val customer = arr.objects().map { it.optString("customer") }.firstOrNull { it.isNotEmpty() }
-        if (customer != null) secure.put(K_CUSTOMER, customer)
-        customer
+    suspend fun loadUserInfo(): String? {
+        val prof = secure.profile
+        return authed { token ->
+            // Switched meanwhile, maybe there and back: the token or the config is another account's.
+            if (secure.profile != prof || token != secure.get(K_ACCESS, prof)) throw IOException("The account changed meanwhile")
+            val signIn = secure.stored(K_REFRESH, prof) // read after the renewal, if the request needed one
+            val url = "$API/applications/cvs/v4/mauv/car-associations?${clientQuery()}"
+            val req = otpHeaders(Request.Builder().url(url), token).header("x-transaction-id", "1234").get().build()
+            val arr = Http.json(req) as? JSONArray ?: throw ApiException(0, "Unexpected customer answer")
+            // Some cars (e.g. newer models) have no remote-services link here; status still works without it.
+            val customer = arr.objects().map { it.optString("customer") }.firstOrNull { it.isNotEmpty() }
+            // Signed out or in again while the request was out: neither stored nor counted as answered.
+            val same = { secure.stored(K_REFRESH, prof) == signIn }
+            if (if (customer == null) same() else secure.put(K_CUSTOMER, customer, prof, onlyIf = same)) customerAnswered += prof
+            customer
+        }
     }
+
+    /** Accounts the server has answered about, with or without a customer id: not asked again while the app runs. */
+    private val customerAnswered = java.util.Collections.synchronizedSet(HashSet<String>())
+    val needsCustomerId: Boolean get() = isSignedIn && customerId == null && profile !in customerAnswered
 
     suspend fun vehicles(checkSelectedBranding: Boolean = false): List<Vehicle> {
         val requestProfile = profile
