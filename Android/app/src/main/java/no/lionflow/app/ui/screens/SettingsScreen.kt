@@ -193,6 +193,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                             set { it.copy(theme = if (v) "system" else if (c.isDark) "dark" else "light") }
                         }
                         ToggleRow("Menu on the left", "When the screen is wide (a tablet, an unfolded phone or sideways), the menu sits on the right unless this is on", s.menuLeft) { v -> set { it.copy(menuLeft = v) } }
+                        ToggleRow("Floating menu", "When the screen is wide, the menu is a rounded bar that floats at the edge, like the bar at the bottom on a phone", s.menuFloating) { v -> set { it.copy(menuFloating = v) } }
                         // The accent colour: a slider through the colour wheel, light colours only.
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -22,6 +22,8 @@ data class AppSettings(
     val appLock: Boolean = true,
     /** On a tablet or an unfolded foldable, the menu on the left instead of the right. */
     val menuLeft: Boolean = false,
+    /** On a wide screen, the menu as a floating rounded bar instead of a full-height side bar. */
+    val menuFloating: Boolean = false,
     val bioUnlock: Boolean = true,
     val remoteConfirm: Boolean = true,
     val remoteBioOnly: Boolean = true,
@@ -135,6 +137,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         autoTagRoute = p.getBoolean("autoTagRoute", false),
         appLock = p.getBoolean("appLock", true),
         menuLeft = p.getBoolean("menuLeft", false),
+        menuFloating = p.getBoolean("menuFloating", false),
         bioUnlock = p.getBoolean("bio", true),
         remoteConfirm = p.getBoolean("remoteConfirm", true),
         remoteBioOnly = p.getBoolean("remoteBio", true),
@@ -228,6 +231,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("autoTagRoute", s.autoTagRoute)
             .putBoolean("appLock", s.appLock)
             .putBoolean("menuLeft", s.menuLeft)
+            .putBoolean("menuFloating", s.menuFloating)
             .putBoolean("bio", s.bioUnlock)
             .putBoolean("remoteConfirm", s.remoteConfirm)
             .putBoolean("remoteBio", s.remoteBioOnly)

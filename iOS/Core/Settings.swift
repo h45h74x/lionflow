@@ -15,6 +15,8 @@ struct AppSettings: Equatable {
     var appLock = true
     /** On iPad, the menu on the left instead of the right. */
     var menuLeft = false
+    /** On a wide screen, the menu as a floating rounded bar instead of a full-height side bar. */
+    var menuFloating = false
     var bioUnlock = true
     var remoteConfirm = true
     var remoteBioOnly = true
@@ -92,7 +94,7 @@ struct AppSettings: Equatable {
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
     ]
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
-        ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("appLock", \.appLock), ("menuLeft", \.menuLeft), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
+        ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("appLock", \.appLock), ("menuLeft", \.menuLeft), ("menuFloating", \.menuFloating), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
         ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
         ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("nPlugIn", \.notifyPlugIn), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),

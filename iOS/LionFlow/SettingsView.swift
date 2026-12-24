@@ -285,6 +285,7 @@ struct SettingsView: View {
                 model.update { $0.theme = v ? "system" : (dark ? "dark" : "light") }
             }
             ToggleRow(title: "Menu on the left", subtitle: "When the screen is wide (a tablet, an unfolded phone or sideways), the menu sits on the right unless this is on", on: model.prefs.menuLeft) { v in model.update { $0.menuLeft = v } }
+            ToggleRow(title: "Floating menu", subtitle: "When the screen is wide, the menu is a rounded bar that floats at the edge, like the bar at the bottom on a phone", on: model.prefs.menuFloating) { v in model.update { $0.menuFloating = v } }
             // The accent colour: a slider through the colour wheel, light colours only.
             VStack(spacing: 8) {
                 HStack(spacing: 8) {

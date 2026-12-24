@@ -199,24 +199,47 @@ private struct MainShell: View {
                 // iPad: the navigation sits on the right, within thumb reach, with Home at the bottom (on the left when
                 // chosen in Settings → Appearance).
                 let left = model.prefs.menuLeft
+                // "Floating menu" (Settings → Appearance): a rounded bar that floats at the page edge, like the phone's bottom bar.
+                let floating = model.prefs.menuFloating
                 HStack(spacing: 0) {
                     if !left {
                         TabContent(wide: true, expanded: geo.size.width >= 900).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea()
+                        if !floating { Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea() }
                     }
-                    VStack(spacing: 14) {
-                        LionLogo(32)
-                        Spacer()
-                        ForEach(railTabs.filter { Caps.tab($0.tab, model.ui.status) }.reversed()) { item in
-                            RailItem(item: item, active: model.ui.tab == item.tab) { open(item.tab) }
+                    if floating {
+                        let shape = RoundedRectangle(cornerRadius: 44, style: .continuous)
+                        VStack(spacing: 0) {
+                            Spacer()
+                            VStack(spacing: 14) {
+                                ForEach(railTabs.filter { Caps.tab($0.tab, model.ui.status) }.reversed()) { item in
+                                    RailItem(item: item, active: model.ui.tab == item.tab) { open(item.tab) }
+                                }
+                            }
+                            .padding(.vertical, 14)
+                            .frame(width: 88)
+                            .background(shape.fill(c.card))
+                            .overlay(shape.strokeBorder(c.line, lineWidth: 1))
+                            .softShadow(c, 12)
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 16)
+                        .frame(maxHeight: .infinity)
+                        .background(c.bg.ignoresSafeArea())
+                    } else {
+                        VStack(spacing: 14) {
+                            LionLogo(32)
+                            Spacer()
+                            ForEach(railTabs.filter { Caps.tab($0.tab, model.ui.status) }.reversed()) { item in
+                                RailItem(item: item, active: model.ui.tab == item.tab) { open(item.tab) }
+                            }
+                        }
+                        .padding(.vertical, 24)
+                        .frame(width: 88)
+                        .frame(maxHeight: .infinity)
+                        .background(c.nav.ignoresSafeArea())
                     }
-                    .padding(.vertical, 24)
-                    .frame(width: 88)
-                    .frame(maxHeight: .infinity)
-                    .background(c.nav.ignoresSafeArea())
                     if left {
-                        Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea()
+                        if !floating { Rectangle().fill(c.navLine).frame(width: 1).ignoresSafeArea() }
                         TabContent(wide: true, expanded: geo.size.width >= 900).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }

@@ -249,10 +249,27 @@ private fun MainShell(vm: AppViewModel, ui: UiState, settings: AppSettings) {
             // Tablet / unfolded foldable: the navigation sits on the right, within thumb reach, with Home at the bottom
             // (on the left when chosen in Settings → Appearance).
             val left = settings.menuLeft
+            // "Floating menu" (Settings → Appearance): a rounded bar that floats over the page edge, like the phone's bottom bar.
+            val floating = settings.menuFloating
             Row(Modifier.fillMaxSize()) {
                 if (!left) Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(vm, ui, settings, wide = true, expanded = expanded) }
-                if (!left) Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
-                Column(
+                if (!left && !floating) Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
+                if (floating) {
+                    val shape = RoundedCornerShape(44.dp)
+                    Column(
+                        Modifier.fillMaxHeight().background(c.bg).windowInsetsPadding(WindowInsets.systemBars).padding(horizontal = 12.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom,
+                    ) {
+                        Column(
+                            Modifier.width(88.dp).softShadow(shape, 12.dp).clip(shape).background(c.card).border(1.dp, c.line, shape).padding(vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            for (item in railTabs.filter { Caps.tab(it.tab, ui.status) }.reversed()) RailItem(item, ui.tab == item.tab) { vm.setTab(item.tab) }
+                        }
+                    }
+                } else Column(
                     Modifier.width(88.dp).fillMaxHeight().softShadow(androidx.compose.ui.graphics.RectangleShape, 8.dp).background(c.nav).windowInsetsPadding(WindowInsets.systemBars).padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -262,7 +279,7 @@ private fun MainShell(vm: AppViewModel, ui: UiState, settings: AppSettings) {
                         for (item in railTabs.filter { Caps.tab(it.tab, ui.status) }.reversed()) RailItem(item, ui.tab == item.tab) { vm.setTab(item.tab) }
                     }
                 }
-                if (left) Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
+                if (left && !floating) Box(Modifier.width(1.dp).fillMaxHeight().background(c.navLine))
                 if (left) Box(Modifier.weight(1f).fillMaxHeight()) { TabContent(vm, ui, settings, wide = true, expanded = expanded) }
             }
         } else {
