@@ -1875,11 +1875,7 @@ final class AppModel: ObservableObject {
         }
         settings.importedTripsJson = arr.toString()
         if !tagged.isEmpty {
-            for t in loadImportedTrips() {
-                guard let name = tagged[t.id] else { continue }
-                let tag = tags.byName(name) ?? tags.create(name, tags.data.tags.count % TripTags.colors)
-                tags.set(t, tag.id)
-            }
+            tags.setByName(loadImportedTrips().compactMap { t in tagged[t.id].map { (t, $0) } })
         }
         toast("Imported \(count) trips")
         // The .myp trips are read again from storage, so that litres just filled in show.

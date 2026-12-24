@@ -1577,9 +1577,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             r.tag?.let { tagged[id] = it }
         }
         settings.importedTripsJson = arr.toString()
-        if (tagged.isNotEmpty()) loadImportedTrips().forEach { t ->
-            tagged[t.id]?.let { name -> tags.set(t, (tags.byName(name) ?: tags.create(name, tags.data.tags.size % no.lionflow.app.model.TripTags.COLORS)).id) }
-        }
+        if (tagged.isNotEmpty()) tags.setByName(loadImportedTrips().mapNotNull { t -> tagged[t.id]?.let { t to it } })
         toast("Imported $count trips")
         // The .myp trips are read again from storage, so that litres just filled in show.
         _ui.update { s -> s.copy(trips = tripEdits().apply(oneCopyPerDrive(s.trips.filterNot { it.id.startsWith("myp-") } + loadImportedTrips(), s.vehicle?.vin)).sortedByDescending { it.startMillis ?: 0L }) }
