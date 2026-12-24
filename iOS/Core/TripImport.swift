@@ -27,6 +27,57 @@ enum TripImport {
         return merged((t.hasPrefix("[") || t.hasPrefix("{")) ? try parseMyp(t) : try parseCsv(t))
     }
 
+    /// One trip per id (the first wins), without the official app's trips (myp-, csv-) that the server has too, so a
+    /// drive counts once. Server trip and imported trip are the same drive when they share more than half of the shorter
+    /// one's time: times that only touch (files without seconds) don't count. A long imported row can cover several
+    /// server trips; it is left out only when those hold at least half its distance.
+    ///
+    /// `edits` are used to match only (the caller applies them to the list): a deleted server trip is no copy, a
+    /// corrected one counts as corrected. Imported trips the user edited or tagged by hand always stay. A myp- id names
+    /// its car (`vin`'s last 6 characters), so another car's trip stays; a csv- id names none and matches any car.
+    static func oneCopyPerDrive(_ trips: [Trip], _ vin: String, _ edits: TripEdits, _ tags: TagData) -> [Trip] {
+        var seen = Set<String>()
+        let once = trips.filter { seen.insert($0.id).inserted }
+        let server: [(start: Int64, end: Int64, km: Double)] = edits.apply(once).compactMap { t in
+            if ["myp-", "csv-", "imp-", "car-"].contains(where: { t.id.hasPrefix($0) }) { return nil }
+            guard let a = t.startMillis, let b = t.endMillis else { return nil }
+            return (a, b, t.distanceKm)
+        }.sorted { $0.start < $1.start }
+        if server.isEmpty { return once }
+        // reach[i]: the latest end among the first i + 1 server trips, where the search backwards can stop.
+        var latest = Int64.min
+        let reach = server.map { s -> Int64 in
+            latest = max(latest, s.end)
+            return latest
+        }
+        let byHand = Set(edits.edits.keys).union(tags.marks.filter { !$0.value.auto && !$0.value.tag.isEmpty }.keys)
+        let car = String(vin.suffix(6)).lowercased()
+        func thisCar(_ id: String) -> Bool {
+            if !id.hasPrefix("myp-") { return true }
+            let part = id.dropFirst(4).prefix { $0 != "-" }.lowercased()
+            return part.isEmpty || part == car
+        }
+        return once.filter { t in
+            if !(t.id.hasPrefix("myp-") || t.id.hasPrefix("csv-")) || byHand.contains(t.id) || !thisCar(t.id) { return true }
+            guard let start = t.startMillis, let end = t.endMillis else { return true }
+            // The server trips that begin before this one ends.
+            var low = 0, high = server.count
+            while low < high {
+                let mid = (low + high) / 2
+                if server[mid].start < end { low = mid + 1 } else { high = mid }
+            }
+            var i = low - 1
+            var km = 0.0
+            while i >= 0 && reach[i] > start {
+                let s = server[i]
+                i -= 1
+                let shared = min(end, s.end) - max(start, s.start)
+                if shared * 2 > min(end - start, s.end - s.start) { km += s.km }
+            }
+            return !(km > 0 && km * 2 >= t.distanceKm)
+        }
+    }
+
     /// True for an export of the official app that is valid but lists no trips at all: it exported an empty list.
     static func holdsNoTrips(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}").union(.whitespacesAndNewlines))

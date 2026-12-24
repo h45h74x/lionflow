@@ -14,6 +14,44 @@ import java.util.Locale
 object TripImport {
     data class Row(val json: JSONObject, val tag: String?)
 
+    /**
+     * One trip per id (the first wins), without the official app's trips (myp-, csv-) that the server has too, so a
+     * drive counts once. Server trip and imported trip are the same drive when they share more than half of the shorter
+     * one's time: times that only touch (files without seconds) don't count. A long imported row can cover several
+     * server trips; it is left out only when those hold at least half its distance.
+     *
+     * [edits] are used to match only (the caller applies them to the list): a deleted server trip is no copy, a
+     * corrected one counts as corrected. Imported trips the user edited or tagged by hand always stay. A myp- id names
+     * its car ([vin]'s last 6 characters), so another car's trip stays; a csv- id names none and matches any car.
+     */
+    fun oneCopyPerDrive(trips: List<Trip>, vin: String, edits: TripEdits, tags: TagData): List<Trip> {
+        val once = trips.distinctBy { it.id }
+        val server = edits.apply(once)
+            .filter { t -> listOf("myp-", "csv-", "imp-", "car-").none { t.id.startsWith(it) } && t.startMillis != null && t.endMillis != null }
+            .sortedBy { it.startMillis }
+        if (server.isEmpty()) return once
+        // reach[i]: the latest end among the first i + 1 server trips, where the search backwards can stop.
+        var latest = Long.MIN_VALUE
+        val reach = LongArray(server.size) { i -> latest = maxOf(latest, server[i].endMillis!!); latest }
+        val byHand = edits.edits.keys + tags.marks.filterValues { !it.auto && it.tag.isNotEmpty() }.keys
+        fun thisCar(id: String) = !id.startsWith("myp-") ||
+            id.removePrefix("myp-").substringBefore('-').let { it.isEmpty() || it.equals(vin.takeLast(6), ignoreCase = true) }
+        return once.filterNot { t ->
+            if (!(t.id.startsWith("myp-") || t.id.startsWith("csv-")) || t.id in byHand || !thisCar(t.id)) return@filterNot false
+            val start = t.startMillis ?: return@filterNot false
+            val end = t.endMillis ?: return@filterNot false
+            // The server trips that begin before this one ends.
+            var i = -server.binarySearch { if (it.startMillis!! < end) -1 else 1 } - 2
+            var km = 0.0
+            while (i >= 0 && reach[i] > start) {
+                val s = server[i--]
+                val shared = minOf(end, s.endMillis!!) - maxOf(start, s.startMillis!!)
+                if (shared * 2 > minOf(end - start, s.endMillis - s.startMillis)) km += s.distanceKm
+            }
+            km > 0 && km * 2 >= t.distanceKm
+        }
+    }
+
     fun parse(text: String): List<Row> {
         val t = text.trimStart('﻿', ' ', '\n', '\r', '\t')
         return merged(if (t.startsWith("[") || t.startsWith("{")) parseMyp(t) else parseCsv(t))
