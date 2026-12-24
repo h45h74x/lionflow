@@ -52,8 +52,9 @@ suspend fun importInto(context: Context, car: BtCar, vehicles: List<MypVehicle>,
         Toast.makeText(ctx, tr("This export is for another car (VIN {0})").replace("{0}", vehicles.firstOrNull()?.vin?.uppercase() ?: "?"), Toast.LENGTH_LONG).show()
         return
     }
-    val n = withContext(Dispatchers.IO) { MypImport.apply(CarSources.store(), v) }
-    vm.addBluetoothCar(car)
+    val imported = withContext(Dispatchers.IO) { runCatching { MypImport.apply(CarSources.store(), v) } }
+    var n = 0
+    if (!vm.savedBt { n = imported.getOrThrow() } || !vm.addBluetoothCar(car)) return
     // The car is usually already selected, so addBluetoothCar does not reload; do it here (trips are only loaded on an empty list).
     vm.refresh(); vm.loadTrips()
     Toast.makeText(ctx, tr("Imported {0} trips").replace("{0}", "$n"), Toast.LENGTH_LONG).show()

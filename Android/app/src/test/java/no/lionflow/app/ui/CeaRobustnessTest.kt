@@ -196,7 +196,7 @@ class CeaRobustnessTest {
         Thread.setDefaultUncaughtExceptionHandler { _, e -> crashed = e }
         try {
             val l = Raw(CeaFrame.encode("{\"a\":" + "[".repeat(65_000)))
-            withTimeout(60_000) { CeaServer.serve(FakeListener(l), a, "app") { _, _ -> error("no token may be asked") } }
+            withTimeout(60_000) { CeaServer.serve(FakeListener(l), a, "app", onTrip = { false }, backup = {}) { _, _ -> error("no token may be asked") } }
             assertTrue(l.closed)
             assertNull(crashed)
         } finally {
@@ -244,7 +244,7 @@ class CeaRobustnessTest {
             CeaFrame.encode("""{"sessioncmd":"Closed","id":"F"}"""), ByteArray(100_000))
         for (f in frames) {
             val l = Raw(f)
-            withTimeout(30_000) { CeaServer.serve(FakeListener(l), a, "app") { _, _ -> error("no token may be asked") } }
+            withTimeout(30_000) { CeaServer.serve(FakeListener(l), a, "app", onTrip = { false }, backup = {}) { _, _ -> error("no token may be asked") } }
             assertTrue(l.closed); assertNull(BtSession.state.value.connectedVin)
         }
     }
@@ -258,7 +258,7 @@ class CeaRobustnessTest {
                     override fun write(b: ByteArray) { if (++n > at) throw IOException("gone"); car.output.write(b) }
                 }
             }
-            withTimeout(30_000) { CeaServer.serve(FakeListener(l), a, "app") { _, _ -> JSONObject().put("token", "T").put("token_signature", "S") } }
+            withTimeout(30_000) { CeaServer.serve(FakeListener(l), a, "app", onTrip = { false }, backup = {}) { _, _ -> JSONObject().put("token", "T").put("token_signature", "S") } }
             assertTrue(car.closed); assertNull(BtSession.state.value.connectedVin)
         }
     }

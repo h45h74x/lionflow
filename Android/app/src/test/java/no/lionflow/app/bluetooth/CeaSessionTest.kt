@@ -141,7 +141,7 @@ class CeaSessionTest {
     @Test fun noEventIsLostWhenItArrivesAsATimeoutFires() = runBlocking {
         val car = FakeCar(notifyAfterCount = List(3000) { FakeCar.trip(it) })
         CeaSession(car.input, car.output, car.name, "001122334455", "test.app",
-            token = { _, _ -> token }, onOpen = {}, onTrip = { onTrip(it) }, timeoutMs = 30_000, keepAliveMs = 1).run()
+            token = { _, _ -> token }, onOpen = {}, onTrip = { onTrip(it) }, backup = {}, timeoutMs = 30_000, keepAliveMs = 1).run()
         assertEquals(3000, trips.size)
     }
 
@@ -207,7 +207,7 @@ class CeaSessionTest {
     @Test fun onlyTheChosenCarIsServed() = runBlocking {
         val stranger = FakeCar(address = "AA:AA:AA:AA:AA:AA")
         val car = BtCar("TESTVIN0000000001", "c", BtEnergy.Petrol, "00:11:22:33:44:55", emptySet(), "cust", "", "peugeot", "NO")
-        CeaServer.serve(FakeListener(stranger), car, "test.app") { _, _ -> token }
+        CeaServer.serve(FakeListener(stranger), car, "test.app", onTrip = { false }, backup = {}) { _, _ -> token }
         assertTrue(stranger.closed)
         assertTrue(stranger.received.isEmpty())
     }

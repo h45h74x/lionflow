@@ -41,9 +41,10 @@ class SecureStore(context: Context, file: String = "lf_secure") {
     /**
      * [now] writes to disk before returning. For values that can't be had again if the app is killed a moment later:
      * the carmaker hands out a new refresh token at every renewal and the old one dies at once.
+     * [strict] (with [now]): a failed write throws and the old value stays.
      */
     @Synchronized
-    fun put(name: String, value: String?, prof: String = profile, now: Boolean = false) {
+    fun put(name: String, value: String?, prof: String = profile, now: Boolean = false, strict: Boolean = false) {
         val e = prefs.edit()
         if (value == null) {
             e.remove(k(name, prof))
@@ -57,8 +58,15 @@ class SecureStore(context: Context, file: String = "lf_secure") {
             System.arraycopy(enc, 0, out, iv.size, enc.size)
             e.putString(k(name, prof), Base64.encodeToString(out, Base64.NO_WRAP))
         }
-        if (now) e.commit() else e.apply()
+        if (!now) return e.apply()
+        val before = if (strict) prefs.getString(k(name, prof), null) else null
+        if (!e.commit() && strict) {
+            prefs.edit().putString(k(name, prof), before).apply() // a failed commit still changes the memory copy
+            throw java.io.IOException("not written")
+        }
     }
+
+    fun has(name: String, prof: String = profile): Boolean = prefs.contains(k(name, prof))
 
     @Synchronized
     fun get(name: String, prof: String = profile): String? {

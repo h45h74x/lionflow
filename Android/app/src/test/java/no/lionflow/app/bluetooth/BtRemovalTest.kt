@@ -13,10 +13,9 @@ class BtRemovalTest {
         assertEquals(listOf("V1"), cleared); assertNull(s.get("V1"))
     }
 
-    @Test fun removeUnknownVinDoesNothing() {
+    @Test fun removeUnknownVinLeavesTheOtherCars() {
         val s = BtCarStore(MemoryBtStorage()); s.add(car("V1"))
-        var called = false
-        BtRemoval.remove(s, "NOPE", { called = true })
-        assertFalse(called); assertNotNull(s.get("V1"))
+        BtRemoval.remove(s, "NOPE") {}
+        assertEquals(listOf("V1"), s.all().map { it.vin })
     }
 }

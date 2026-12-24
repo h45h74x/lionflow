@@ -36,7 +36,7 @@ class CeaLogTest {
     private fun serve(link: CeaLink, fetch: suspend (BtCar, String) -> JSONObject) = runBlocking {
         val store = BtCarStore(MemoryBtStorage()).apply { add(car) }
         val tokens = CeaTokens(store, fetch, { true })
-        CeaServer.serve(FakeListener(link), car, "test.app") { data, rejected -> tokens.tokenFor(car, data, rejected) }
+        CeaServer.serve(FakeListener(link), car, "test.app", onTrip = { false }, backup = {}) { data, rejected -> tokens.tokenFor(car, data, rejected) }
     }
 
     @Test fun aWholeSessionIsTracedWithoutSecrets() {

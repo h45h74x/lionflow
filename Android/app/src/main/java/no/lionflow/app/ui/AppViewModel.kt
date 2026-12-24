@@ -286,22 +286,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val showNoCar: Boolean get() = api.knownNoCars && btNoCar()
     val newCarConnection get() = if (api.knownNoCars) no.lionflow.app.bluetooth.Connection.Bluetooth else no.lionflow.app.bluetooth.Connection.Online // HOOK
     fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, api.customerId)
-    fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState) {
+    fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState): Boolean {
         val acc = settings.accounts().firstOrNull { it.id == settings.activeAccount }
-        addBluetoothCar(no.lionflow.app.bluetooth.AddCarModel.toCar(s, api.customerId, api.profile, acc?.brand ?: settings.value.brand, acc?.country ?: settings.value.country))
+        return addBluetoothCar(no.lionflow.app.bluetooth.AddCarModel.toCar(s, api.customerId, api.profile, acc?.brand ?: settings.value.brand, acc?.country ?: settings.value.country))
     }
 
-    /** Add a Bluetooth car, show it in the list and open it. */
-    fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar) {
-        no.lionflow.app.bluetooth.CarSources.store().add(car)
+    /** A write to the Bluetooth cars' store; false, and said so, when it failed. */
+    fun savedBt(write: () -> Unit): Boolean = try { write(); true } catch (e: Exception) {
+        no.lionflow.app.bluetooth.CeaLog.add("not saved: ${no.lionflow.app.bluetooth.CeaLog.error(e)}")
+        toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't save on this phone"))
+        false
+    }
+
+    /** Add a Bluetooth car, show it in the list and open it. False: it could not be saved. */
+    fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar): Boolean {
+        if (!savedBt { no.lionflow.app.bluetooth.CarSources.store().add(car) }) return false
         _ui.update { it.copy(vehicles = btShown(api.cachedVehicles()), addCar = false) }
         _ui.value.vehicles.firstOrNull { it.vin == car.vin }?.let { selectVehicle(it) }
+        return true
     }
 
     /** Remove a Bluetooth car and its data; the current car falls back to another one, or to the empty state. */
     fun removeBluetoothCar(vin: String) { // HOOK
         // shortcut: Settings has no per-VIN remover for name, photo or trip tags, so those stay behind (harmless, small); add setters if wanted.
-        no.lionflow.app.bluetooth.BtRemoval.remove(no.lionflow.app.bluetooth.CarSources.store(), vin) { }
+        if (!savedBt { no.lionflow.app.bluetooth.BtRemoval.remove(no.lionflow.app.bluetooth.CarSources.store(), vin) { } }) return
         no.lionflow.app.bluetooth.CeaService.stopFor(getApplication<Application>()) { it.vin == vin }
         val server = api.cachedVehicles()
         val shown = btShown(server)

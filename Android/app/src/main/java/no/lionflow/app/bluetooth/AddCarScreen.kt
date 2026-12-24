@@ -104,7 +104,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             if ((ctx.applicationContext as? no.lionflow.app.LionFlowApp)?.settings?.value?.rememberMe == false) Text(REMEMBER_OFF, style = Type.small, color = c.muted)
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
             PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) {
-                vm.addBluetoothCar(ready)
+                if (!vm.addBluetoothCar(ready)) return@PrimaryButton
                 myp?.let { m -> CarSources.store().get(ready.vin.uppercase())?.let { importAsync(ctx, it, m, vm) } }
                 onDone()
             }

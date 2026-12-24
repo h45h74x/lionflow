@@ -79,7 +79,7 @@ class CeaIntegrationTest {
         val lines = mutableListOf<String>()
         CeaLog.reset()
         CeaLog.sink = { lines += it }
-        CeaServer.serve(FakeListener(FakeCar()), car, "test.app") { data, rejected -> tokens().tokenFor(car, data, rejected) }
+        CeaServer.serve(FakeListener(FakeCar()), car, "test.app", onTrip = { false }, backup = {}) { data, rejected -> tokens().tokenFor(car, data, rejected) }
         val all = lines.joinToString("\n")
         listOf("sign-in: renewing", "sign-in renewal: HTTP success", "token request: HTTP success").forEach { assertTrue(all, all.contains(it)) }
         listOf("access-new", "refresh-new", "refresh-old", "cust-2", car.vin, car.deviceAddress, signed).forEach { assertTrue(it, !all.contains(it)) }
@@ -92,7 +92,7 @@ class CeaIntegrationTest {
             override fun close() { states += BtSession.state.value.connectedVin }
         }
         var open: String? = null
-        CeaServer.serve(FakeListener(fake), car, "test.app") { data, rejected ->
+        CeaServer.serve(FakeListener(fake), car, "test.app", onTrip = { false }, backup = {}) { data, rejected ->
             tokens.tokenFor(car, data, rejected).also { open = it?.getString("token_signature") }
         }
         assertEquals("sig", open)
