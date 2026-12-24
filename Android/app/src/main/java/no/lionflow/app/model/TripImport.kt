@@ -14,6 +14,9 @@ import java.util.Locale
 object TripImport {
     data class Row(val json: JSONObject, val tag: String?)
 
+    /** "myp-<id>": a trip in a Bluetooth car's own list. An imported one is "myp-<last 6 of VIN>-<id>". */
+    fun fromSnapshot(id: String) = id.startsWith("myp-") && id.indexOf('-', 4) < 0
+
     /**
      * One trip per id (the first wins), without the official app's trips (myp-, csv-) that the server has too, so a
      * drive counts once. Server trip and imported trip are the same drive when they share more than half of the shorter
@@ -27,7 +30,7 @@ object TripImport {
     fun oneCopyPerDrive(trips: List<Trip>, vin: String, edits: TripEdits, tags: TagData): List<Trip> {
         val once = trips.distinctBy { it.id }
         val server = edits.apply(once)
-            .filter { t -> listOf("myp-", "csv-", "imp-", "car-").none { t.id.startsWith(it) } && t.startMillis != null && t.endMillis != null }
+            .filter { t -> (fromSnapshot(t.id) || listOf("myp-", "csv-", "imp-", "car-").none { t.id.startsWith(it) }) && t.startMillis != null && t.endMillis != null }
             .sortedBy { it.startMillis }
         if (server.isEmpty()) return once
         // reach[i]: the latest end among the first i + 1 server trips, where the search backwards can stop.

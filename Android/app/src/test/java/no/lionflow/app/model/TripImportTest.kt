@@ -88,6 +88,12 @@ class TripImportTest {
         assertEquals(listOf("s"), left(s, trip("csv-1", 100, 120)))
     }
 
+    @Test fun snapshotTripIsTheCarsOwnCopy() {
+        // "myp-<id>" comes from a Bluetooth car's own list, an import of it names the car.
+        assertEquals(listOf("myp-1001"), left(trip("myp-1001", 100, 120), trip("myp-123456-1001", 100, 120)))
+        assertEquals(listOf("myp-p3"), left(trip("myp-p3", 100, 120), trip("csv-a", 100, 120)))
+    }
+
     @Test fun overlappingAndUnsortedServerTrips() {
         assertEquals(listOf("late", "long", "short"),
             left(trip("late", 900, 920), trip("myp--1", 300, 320), trip("long", 100, 400, 100.0), trip("myp--2", 900, 920), trip("short", 200, 210, 4.0)))

@@ -72,6 +72,16 @@ class SwitchTestApp : LionFlowApp() {
     }
 }
 
+/** Runs the main looper until the trips, which are read in the background, are there. */
+fun settle(vm: AppViewModel) {
+    repeat(500) {
+        shadowOf(Looper.getMainLooper()).idle()
+        if (!vm.ui.value.tripsLoading) return
+        Thread.sleep(10)
+    }
+    error("trips still loading")
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SwitchTestApp::class, sdk = [34])
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
@@ -93,14 +103,14 @@ class SwitchCarTest {
         app.api.selectedVin = "VIN0000000000000A"
         val vm = AppViewModel(app as Application)
         shadowOf(Looper.getMainLooper()).idle()
-        vm.loadTrips(); shadowOf(Looper.getMainLooper()).idle()
+        vm.loadTrips(); settle(vm)
         assertEquals(1, vm.ui.value.trips.size)
         vm.selectVehicle(vm.ui.value.vehicles.first { it.vin == "VIN0000000000000B" })
-        shadowOf(Looper.getMainLooper()).idle()
+        settle(vm)
         assertEquals("car B has no trips", 0, vm.ui.value.trips.size)
         assertNull("car B shows no fuel level of car A", vm.ui.value.status?.fuelPct)
         vm.selectVehicle(vm.ui.value.vehicles.first { it.vin == "VIN0000000000000A" })
-        shadowOf(Looper.getMainLooper()).idle()
+        settle(vm)
         assertEquals("fuel comes from car A's own trips at once", 42.0, vm.ui.value.status?.fuelPct)
     }
 
@@ -114,10 +124,10 @@ class SwitchCarTest {
         app.api.selectedVin = "VIN0000000000000A"
         val vm = AppViewModel(app as Application)
         shadowOf(Looper.getMainLooper()).idle()
-        vm.loadTrips(); shadowOf(Looper.getMainLooper()).idle()
+        vm.loadTrips(); settle(vm)
         assertEquals(1, vm.ui.value.trips.size)
         vm.removeBluetoothCar("VIN0000000000000A")
-        shadowOf(Looper.getMainLooper()).idle()
+        settle(vm)
         assertNull(vm.ui.value.vehicle)
         assertEquals(0, vm.ui.value.trips.size)
     }

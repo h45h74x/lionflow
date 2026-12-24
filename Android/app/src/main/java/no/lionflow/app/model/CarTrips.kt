@@ -81,10 +81,10 @@ object CarTrips {
         p.edit().putString(ChargePower.key("ctTrips"), keep.toString()).apply()
     }
 
-    /** Trips logged from the car's reports, newest first. */
-    fun list(): List<Trip> {
+    /** Trips logged from the car's reports, newest first: of the car [vin], or else of the car now selected. */
+    fun list(vin: String? = null): List<Trip> {
         val p = ChargePower.store() ?: return emptyList()
-        val arr = try { JSONArray(p.getString(ChargePower.key("ctTrips"), "[]")) } catch (_: Exception) { return emptyList() }
+        val arr = try { JSONArray(p.getString(if (vin == null) ChargePower.key("ctTrips") else "ctTrips_$vin", "[]")) } catch (_: Exception) { return emptyList() }
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.map { o ->
             Trip(
                 id = o.optString("id"),

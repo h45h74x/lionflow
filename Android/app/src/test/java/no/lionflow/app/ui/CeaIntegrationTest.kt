@@ -232,7 +232,7 @@ class CeaIntegrationTest {
         assertEquals(car.vin, vm.ui.value.vehicle?.vin)
         assertEquals(0, vm.ui.value.trips.size)
         BtWiring.saveTrip(api, car, FakeCar.trip())
-        main.idle()
+        settle(vm)
         assertEquals(1, vm.ui.value.trips.size)
         assertEquals(12343.3, vm.ui.value.status!!.odometerKm!!, 0.0)
         assertTrue("no server call", requests.isEmpty())

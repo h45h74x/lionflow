@@ -80,6 +80,8 @@ data class UiState(
     val trips: List<Trip> = emptyList(),
     val routes: List<no.lionflow.app.route.Route> = emptyList(),
     val tripsLoading: Boolean = false,
+    /** VIN and that car's own trips, before edits, imports and car-logged drives: [trips] is built from them. */
+    val ownTrips: Pair<String, List<Trip>>? = null,
     val serviceHistory: List<ServiceEntry> = emptyList(),
     val commandInProgress: String? = null,
     val commandProgress: String? = null,
@@ -227,6 +229,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Makes sure trips this far back are loaded (for statistics over a longer time). */
     fun ensureTrips(days: Int) { if (days > tripsDays && !_ui.value.tripsLoading) loadTrips(days) }
     private var tripsDays = 30
+    private var tripsLoad = 0 // the newest load; an older one shows nothing
+    @Volatile private var importCache: Pair<String, List<Trip>>? = null
     val hasPin: Boolean get() = remote.hasPin
 
     init {
@@ -269,7 +273,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         no.lionflow.app.model.ChargePower.setVin(v.vin)
         no.lionflow.app.widget.WidgetData.clear(getApplication())
         unreachableRetry?.cancel(); unreachableRetries = 0
-        _ui.update { it.copy(vehicle = v, status = null, carUnreachable = false, alerts = emptyList(), photoPath = settings.photoFor(v.vin), trips = emptyList(), tripsLoading = false, refreshing = false) }
+        _ui.update { it.copy(vehicle = v, status = null, carUnreachable = false, alerts = emptyList(), photoPath = settings.photoFor(v.vin), trips = emptyList(), ownTrips = null, tripsLoading = false, refreshing = false) }
         refresh()
     }
 
@@ -317,7 +321,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.vehicle?.vin != vin) return
         val next = btCurrent(server) ?: shown.firstOrNull()
         if (next != null) selectVehicle(next)
-        else _ui.update { it.copy(vehicle = null, status = null, trips = emptyList(), tripsLoading = false, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
+        else _ui.update { it.copy(vehicle = null, status = null, trips = emptyList(), ownTrips = null, tripsLoading = false, alerts = emptyList(), photoPath = null, addCar = !showNoCar) }
     }
 
     // ---------------- several accounts / brands ----------------
@@ -599,7 +603,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         java.io.File(getApplication<Application>().cacheDir, "demo_photo.jpg").delete()
         val car = d.vehicle
-        _ui.update { it.copy(phase = Phase.Ready, photoPath = null, vehicle = car, vehicles = listOf(car), status = d.status(), trips = d.trips(), lastRefresh = now, now = now) }
+        _ui.update { it.copy(phase = Phase.Ready, photoPath = null, vehicle = car, vehicles = listOf(car), status = d.status(), trips = d.trips(), ownTrips = car.vin to d.trips(), lastRefresh = now, now = now) }
         startTicker()
         loadLocationAndWeather()
     }
@@ -1546,11 +1550,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         reloadRoutes()
         if (isDemo) { _ui.update { it.copy(trips = no.lionflow.app.demo.Demo.trips(), tripsLoading = false) }; return }
         val v = _ui.value.vehicle ?: return
+        val load = ++tripsLoad
         no.lionflow.app.bluetooth.CarSources.forVin(v.vin)?.let { src ->
-            val parsed = api.parseTrips(v, src.tripsJson(v.vin))
             val battery = _ui.value.status?.takeIf { it.energyType != "Fuel" }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
-            val trips = tripEdits().apply(no.lionflow.app.model.TripEnergy.fill(parsed, battery, no.lionflow.app.model.CarTrips.list()))
-            _ui.update { it.copy(trips = trips, tripsLoading = false, status = it.status?.let { st -> withTripFuel(st, trips) }) }
+            viewModelScope.launch {
+                _ui.update { it.copy(tripsLoading = true) }
+                try {
+                    val own = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        loadImportedTrips() // parsed here, so that showTrips finds them ready
+                        val parsed = api.parseTrips(v, src.tripsJson(v.vin))
+                        no.lionflow.app.model.TripEnergy.fill(parsed, battery, no.lionflow.app.model.CarTrips.list(v.vin))
+                    }
+                    if (isOldLoad(load, v.vin)) return@launch
+                    showTrips(v.vin to own)
+                    autoTagNow()
+                } finally { endTripLoad(load) }
+            }
             return
         }
         viewModelScope.launch {
@@ -1560,7 +1575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val vehicle = _ui.value.vehicle?.takeIf { it.vin == v.vin } ?: v
                 // With "Keep trip history" on, trips saved earlier are added to what the server still has.
                 val raw = if (settings.value.keepTrips) no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, res.trips) else res.trips
-                if (_ui.value.vehicle?.vin != v.vin) return@launch // another car was picked while the server answered
+                if (isOldLoad(load, v.vin)) return@launch // another car was picked while the server answered
                 if (raw.size > res.trips.size) remote.addLog("trips: ${raw.size - res.trips.size} more from the history saved on this phone")
                 val parsed = api.parseTrips(vehicle, raw)
                 val fuel = fuelFigures(raw)
@@ -1580,17 +1595,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (oldest != null) remote.addLog("trips: oldest from Peugeot " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(oldest)))
                 remote.addLog("trips: ${all.size} from the last $days days")
                 res.report.forEach { remote.addLog(it) }
-                val imported = loadImportedTrips()
-                val merged = withCarTrips(oneCopyPerDrive(all + imported, v.vin)).sortedByDescending { it.startMillis ?: 0L }
-                _ui.update { it.copy(trips = merged, tripsLoading = false, status = it.status?.let { st -> withTripFuel(st, merged) }) }
+                warmImports()
+                if (isOldLoad(load, v.vin)) return@launch
+                showTrips(v.vin to all)
                 autoTagNow()
             } catch (e: Exception) {
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
                 val saved = if (settings.value.keepTrips) try { api.parseTrips(v, no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, emptyList())) } catch (_: Exception) { emptyList() } else emptyList()
-                if (_ui.value.vehicle?.vin != v.vin) return@launch
-                _ui.update { it.copy(tripsLoading = false, trips = withCarTrips(oneCopyPerDrive(saved + loadImportedTrips(), v.vin)).sortedByDescending { t -> t.startMillis ?: 0L }) }
+                warmImports()
+                if (isOldLoad(load, v.vin)) return@launch
+                showTrips(v.vin to saved)
+                autoTagNow()
                 toast("Couldn't load trips — ${no.lionflow.app.api.Http.describe(e)}")
-            }
+            } finally { endTripLoad(load) }
         }
     }
 
@@ -1644,14 +1661,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         toast("Imported $count trips")
         // The .myp trips are read again from storage, so that litres just filled in show.
-        _ui.update { s -> s.copy(trips = tripEdits().apply(oneCopyPerDrive(s.trips.filterNot { it.id.startsWith("myp-") } + loadImportedTrips(), s.vehicle?.vin)).sortedByDescending { it.startMillis ?: 0L }) }
+        showTrips()
     }
 
-    private fun oneCopyPerDrive(list: List<Trip>, vin: String?) =
-        no.lionflow.app.model.TripImport.oneCopyPerDrive(list, vin.orEmpty(), tripEdits(), tags.data)
+    /** A load that a newer one replaced, or whose car is no longer selected: it shows nothing. */
+    private fun isOldLoad(load: Int, vin: String) = load != tripsLoad || _ui.value.vehicle?.vin != vin
 
-    /** Adds the trips LionFlow logged from the car's own reports, where Peugeot's list or an import has none at that time. */
-    private fun withCarTrips(list: List<Trip>): List<Trip> = tripEdits().apply(withCarTripsOnly(list))
+    /** However the newest load ends, nothing is loading any more. */
+    private fun endTripLoad(load: Int) { if (load == tripsLoad) _ui.update { it.copy(tripsLoading = false) } }
+
+    private suspend fun warmImports() { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { loadImportedTrips() } }
+
+    /**
+     * The one place that builds the shown list: the loaded car's own trips with the edits, imports and tags as they
+     * are now. Main thread only, so that nothing the user just changed is lost.
+     */
+    private fun showTrips(own: Pair<String, List<Trip>>? = _ui.value.ownTrips) {
+        val vin = _ui.value.vehicle?.vin
+        val bluetooth = no.lionflow.app.bluetooth.CarSources.isBluetooth(vin)
+        val shown = no.lionflow.app.model.TripList.shown(
+            own?.takeIf { it.first == vin }?.second.orEmpty(), loadImportedTrips(),
+            no.lionflow.app.model.CarTrips.list(vin.takeIf { bluetooth }), vin.orEmpty(),
+            bluetooth, no.lionflow.app.bluetooth.CarSources.store().all().map { it.vin }, tripEdits(), tags.data,
+        )
+        _ui.update { it.copy(trips = shown, ownTrips = own, status = it.status?.let { st -> withTripFuel(st, shown) }) }
+    }
 
     private fun tripEdits() = no.lionflow.app.model.TripEdits(settings.tripEditsJson)
 
@@ -1679,19 +1713,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { s -> s.copy(trips = s.trips.map { if (it.id == t.id) no.lionflow.app.model.TripEdits.apply(it, edit) else it }.sortedByDescending { it.startMillis ?: 0L }) }
     }
 
-    private fun withCarTripsOnly(list: List<Trip>): List<Trip> {
-        val own = no.lionflow.app.model.CarTrips.list()
-        if (own.isEmpty()) return list
-        val slack = 20 * 60_000L
-        val extra = own.filter { o ->
-            val a = o.startMillis ?: return@filter false; val b = o.endMillis ?: a
-            list.none { t -> val ta = t.startMillis ?: return@none false; val tb = t.endMillis ?: ta; ta <= b + slack && tb >= a - slack }
-        }
-        return list + extra
+    /** The imported trips; parsed again only when the stored text changed. */
+    private fun loadImportedTrips(): List<Trip> {
+        val text = settings.importedTripsJson
+        importCache?.let { if (it.first == text) return it.second }
+        return parseImportedTrips(text).also { importCache = text to it }
     }
 
-    private fun loadImportedTrips(): List<Trip> = try {
-        JSONArray(settings.importedTripsJson).objects().map { o ->
+    private fun parseImportedTrips(text: String): List<Trip> = try {
+        JSONArray(text).objects().map { o ->
             val km = o.optDouble("km", 0.0)
             val liters = o.optDouble("liters", 0.0).takeIf { it > 0 }
             Trip(

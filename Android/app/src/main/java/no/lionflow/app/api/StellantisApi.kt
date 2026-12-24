@@ -615,7 +615,7 @@ class StellantisApi(
             if (sinceIso != null) u += "&timestamps=$sinceIso/${untilIso.orEmpty()}"
             u
         }
-        Http.json(carHeaders(Request.Builder().url(url), token).get().build()) as? JSONObject ?: JSONObject()
+        Http.json(carHeaders(Request.Builder().url(url), token).get().build(), http ?: Http.client) as? JSONObject ?: JSONObject()
     }
 
     /** Trips are the server's answer: the trips (raw), and whether it said "no trips found" for the whole period. */
