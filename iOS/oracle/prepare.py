@@ -80,14 +80,16 @@ cfg = swap(cfg, 'ctx: Context', 'ctx: java.io.File')
 car = between(api, 'internal enum class MildHybridDetection', 'class AuthExpiredException', 'StellantisApi.kt')
 write('Vehicle.kt', 'package no.lionflow.app.api\nimport no.lionflow.app.model.VehicleStatus\nimport org.json.JSONArray\nimport org.json.JSONObject\nimport java.util.Locale\n' + cfg + car)
 
-# Charging places and sessions (the data, and the two functions that need no phone), from ChargeLog.kt.
+# Charging places and sessions (the data, and the functions that need no phone), from ChargeLog.kt.
 log = read('model/ChargeLog.kt')
-models = between(log, '/** A place where you charge', '/**\n * Charging log.', 'ChargeLog.kt')
+models = between(log, '/** One report during a charging session', '/**\n * Charging log.', 'ChargeLog.kt')
 match = swap(between(log, '    fun match(s: ChargeSession, cfg: PlacesConfig = _places.value): PlaceMatch {', '    /** Sets where a session was and its price by hand', 'ChargeLog.kt'),
              'cfg: PlacesConfig = _places.value', 'cfg: PlacesConfig')
 distance = between(log, '    fun distanceM(', None, 'ChargeLog.kt')
-write('ChargeModels.kt', 'package no.lionflow.app.model\nimport org.json.JSONObject\nimport kotlin.math.asin\nimport kotlin.math.cos\nimport kotlin.math.sin\nimport kotlin.math.sqrt\n'
-      + models + 'object ChargeLog {\n' + match + distance)
+# How a session's charging curve is kept with it.
+points = between(log, '    /** A session\'s curve as kept with it', '    private fun finish(', 'ChargeLog.kt')
+write('ChargeModels.kt', 'package no.lionflow.app.model\nimport org.json.JSONArray\nimport org.json.JSONObject\nimport kotlin.math.asin\nimport kotlin.math.cos\nimport kotlin.math.sin\nimport kotlin.math.sqrt\n'
+      + models + 'object ChargeLog {\n' + match + points + distance)
 
 # The sample car, without the phone's storage and with the settable clock.
 demo = read('demo/Demo.kt')
