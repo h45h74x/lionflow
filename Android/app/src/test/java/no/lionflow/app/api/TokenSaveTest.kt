@@ -40,7 +40,12 @@ class TokenSaveTest {
         @Volatile var lookupFails = false
         var creates = 0
         @Volatile var failAfterCreate = false
-        override fun find(): SecretKey? = if (lookupFails) throw KeyStoreException("Keystore down") else key
+        /** Runs once, at the lookup that many from now. */
+        var onFind: Pair<Int, () -> Unit>? = null
+        override fun find(): SecretKey? {
+            onFind?.let { (n, run) -> if (n > 1) onFind = n - 1 to run else { onFind = null; run() } }
+            return if (lookupFails) throw KeyStoreException("Keystore down") else key
+        }
         override fun create(): SecretKey {
             creates++
             lookupFails = failAfterCreate
@@ -132,5 +137,29 @@ class TokenSaveTest {
         server = { keys.key = null; keys.failAfterCreate = true; 200 }
         val e = failure { api.loadUserInfo() }
         assertEquals(e.toString(), true, e is KeyStoreException)
+    }
+
+    @Test fun signInWhileTheTokenIsReadSendsNothing() {
+        var asked = 0
+        server = { asked++; 200 }
+        keys.onFind = 3 to { secure.put(StellantisApi.K_REFRESH, "other") } // expiry, access, then the refresh token
+        val e = failure { api.loadUserInfo() }
+        assertEquals(e.toString(), true, e is IOException)
+        assertEquals(0, asked)
+        assertEquals("other", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    @Test fun signInWhileTheNewerTokenIsReadSendsNothingMore() {
+        var asked = 0
+        server = {
+            asked++
+            secure.put(StellantisApi.K_REFRESH, "newer")
+            keys.onFind = 1 to { secure.put(StellantisApi.K_REFRESH, "newest") }
+            401
+        }
+        val e = failure { api.loadUserInfo() }
+        assertEquals(e.toString(), true, e is IOException)
+        assertEquals(1, asked)
+        assertEquals("newest", secure.get(StellantisApi.K_REFRESH))
     }
 }
