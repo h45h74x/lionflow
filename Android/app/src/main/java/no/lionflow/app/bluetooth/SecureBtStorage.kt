@@ -14,18 +14,15 @@ class SecureBtStorage(ctx: Context, file: String = FILE) : BtStorage {
     }
 
     @Synchronized override fun put(key: String, value: String?) {
-        val keys = keys().toMutableSet() // read first: with an unreadable index nothing is written
-        fun index() = store.put(INDEX, keys.joinToString("\n"), strict = true)
-        // A listed key without a value is harmless, a value without its key is not: the index is written first
-        // for an add and last for a delete.
-        if (value != null && keys.add(key)) index()
         store.put(key, value, strict = true)
-        // The value is gone, so the delete has worked even when the index can't be written.
-        if (value == null && keys.remove(key)) runCatching { index() }
+        // Older versions listed the keys in one value: it goes with the first delete, so that nothing names the car.
+        if (value == null && store.stored(INDEX) != null) store.put(INDEX, null)
     }
 
-    @Synchronized override fun keys(): Set<String> =
-        get(INDEX)?.split('\n')?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+    @Synchronized override fun delete(keys: Collection<String>) = store.removeAll(keys + INDEX)
+
+    /** The entries name themselves: nothing to damage, and the same answer when the key store fails. */
+    override fun keys(): Set<String> = store.names() - INDEX
 
     companion object {
         const val FILE = SecureStore.BT_FILE

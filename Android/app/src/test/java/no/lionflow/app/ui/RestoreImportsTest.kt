@@ -110,14 +110,10 @@ class RestoreImportsTest {
         })
         CarSources.init(store, { null }, { "c1" }, { true }, { JSONObject() })
         val history = File(app.filesDir, "trip-history/x.json")
-        val vm = AppViewModel(app)
         for (file in listOf(zip(), iphone())) {
             assertThrows(UnreadableException::class.java) { restore(file) }
             assertEquals(ids(phone), restored().first)
             assertEquals("no trip history either", false, history.exists())
-            vm.clearMessage()
-            vm.restoreBackup(app, Uri.fromFile(file)) { restarted++ }
-            assertEquals("Couldn't save on this phone", vm.ui.value.message)
         }
         assertEquals(0, restarted)
         BtWiring.init(app)

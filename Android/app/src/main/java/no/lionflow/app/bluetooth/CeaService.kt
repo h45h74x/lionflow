@@ -124,7 +124,7 @@ class CeaService : Service() {
         job = scope.launch {
             try {
                 CeaServer.serve(l, car, packageName, onTrip = { BtWiring.saveTrip(app.api, car, it) },
-                    backup = { tripBackup.save(car.vin, it) }) { carData, rejected ->
+                    backup = { BtWiring.backupTrip(tripBackup, car.vin, it) }) { carData, rejected ->
                     tokens.tokenFor(car, carData, rejected)
                 }
             } catch (e: CancellationException) {

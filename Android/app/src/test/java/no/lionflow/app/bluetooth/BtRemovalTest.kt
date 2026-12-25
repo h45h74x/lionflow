@@ -9,13 +9,13 @@ class BtRemovalTest {
     @Test fun removeCallsClearPerVinOnce() {
         val s = BtCarStore(MemoryBtStorage()); s.add(car("V1"))
         val cleared = mutableListOf<String>()
-        BtRemoval.remove(s, "V1", { cleared += it })
+        s.remove("V1") { cleared += "V1" }
         assertEquals(listOf("V1"), cleared); assertNull(s.get("V1"))
     }
 
     @Test fun removeUnknownVinLeavesTheOtherCars() {
         val s = BtCarStore(MemoryBtStorage()); s.add(car("V1"))
-        BtRemoval.remove(s, "NOPE") {}
+        s.remove("NOPE")
         assertEquals(listOf("V1"), s.all().map { it.vin })
     }
 }

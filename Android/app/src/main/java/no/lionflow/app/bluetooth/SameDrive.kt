@@ -29,26 +29,37 @@ object SameDrive {
     /**
      * For a row of an export: whether the Bluetooth car it names already has that trip, by its number ("myp-<number>",
      * as an older version stored it) or as the same drive. Deleted trips count, as do trips of a car with "Trips"
-     * switched off. Reads every Bluetooth car's snapshot: build it off the main thread. Throws when
-     * one can't be read: taken as empty, its drives would be stored a second time.
+     * switched off. Reads every Bluetooth car's snapshot: build it off the main thread. Null for a row of a car that
+     * can't be read: taken as empty, its drives would be stored a second time. That car's rows only.
      */
-    fun carsHave(store: BtCarStore): (TripImport.Row) -> Boolean {
-        val cars = store.presentVins().map { vin ->
-            val a = JSONArray(store.storedSnapshot(vin)?.tripsJson ?: "[]")
-            val trips = (0 until a.length()).map { Trip.parse(a.getJSONObject(it)) }
-            val byStart = HashMap<Long, MutableList<Trip>>() // a lookup, as both sides can hold thousands
-            for (t in trips) for (at in starts(t.id, t.startMillis)) byStart.getOrPut(at) { ArrayList() }.add(t)
-            Triple("myp-${vin.takeLast(6)}-", trips.mapTo(HashSet()) { it.id }, byStart)
+    fun carsHave(store: BtCarStore): (TripImport.Row) -> Boolean? {
+        val cars = store.vins().map { vin ->
+            "myp-${vin.takeLast(6)}-" to try {
+                store.stored(vin)
+                val a = JSONArray(store.storedSnapshot(vin)?.tripsJson ?: "[]")
+                val trips = (0 until a.length()).map { Trip.parse(a.getJSONObject(it)) }
+                val byStart = HashMap<Long, MutableList<Trip>>() // a lookup, as both sides can hold thousands
+                for (t in trips) for (at in starts(t.id, t.startMillis)) byStart.getOrPut(at) { ArrayList() }.add(t)
+                trips.mapTo(HashSet()) { it.id } to byStart
+            } catch (e: Exception) {
+                CeaLog.add("a car's trips can't be read: ${CeaLog.error(e)}")
+                null
+            }
         }
         return have@{ row ->
             val id = row.json.optString("id")
             val start = row.json.optLong("start")
-            cars.any { (prefix, ids, byStart) ->
-                id.startsWith(prefix, ignoreCase = true) && ("myp-" + id.substring(prefix.length) in ids ||
+            var unknown = false
+            val found = cars.any { (prefix, car) ->
+                if (!id.startsWith(prefix, ignoreCase = true)) return@any false
+                if (car == null) { unknown = true; return@any false }
+                val (ids, byStart) = car
+                "myp-" + id.substring(prefix.length) in ids ||
                     (start / 1000 - 1..start / 1000 + 1).any { s ->
                         byStart[s].orEmpty().any { matches(it.id, it.startMillis, it.distanceKm, start, row.json.optDouble("km")) }
-                    })
+                    }
             }
+            if (found) true else if (unknown) null else false
         }
     }
 

@@ -7,11 +7,13 @@ import org.json.JSONObject
 /** A value that is stored but can't be read right now. Not the same as missing: it must not be written over from that. */
 class UnreadableException : java.io.IOException("stored value can't be read")
 
-/** [get] and [keys] throw [UnreadableException]; [put] throws when the value was not written. */
+/** [get] throws [UnreadableException]; [put] throws when the value was not written. */
 interface BtStorage {
     fun get(key: String): String?
     fun put(key: String, value: String?)
     fun keys(): Set<String>
+    /** Deletes many at once: one disk write where the storage can. */
+    fun delete(keys: Collection<String>) = keys.forEach { put(it, null) }
 }
 
 /** Default until the real encrypted storage is wired in. */
@@ -26,26 +28,26 @@ internal class MemoryBtStorage : BtStorage {
 class BtCarStore(private val storage: BtStorage) {
     private fun <T> shown(value: () -> T): T? = try { value() } catch (_: UnreadableException) { null }
     private fun read(key: String): String? = shown { storage.get(key) }
-    private fun stored(vin: String): BtCar? = storage.get(CAR + vin)?.let(::parse)
+    /** The car, or null when there is none. Throws when it can't be read. */
+    internal fun stored(vin: String): BtCar? = storage.get(CAR + vin)?.let(::parse)
 
     fun all(): List<BtCar> =
-        shown { storage.keys() }.orEmpty().filter { it.startsWith(CAR) }.sorted().mapNotNull { read(it)?.let(::parse) }
+        storage.keys().filter { it.startsWith(CAR) }.sorted().mapNotNull { read(it)?.let(::parse) }
 
-    /** The VINs of all cars. Unlike [all] it throws when they can't be read, for a caller that would delete on "no cars". */
+    /** The VINs of all cars, also of those whose record can't be read. */
     fun vins(): List<String> = storage.keys().filter { it.startsWith(CAR) }.map { it.removePrefix(CAR) }
-
-    /** The cars there are. Throws when that can't be told, for a caller that must not take "can't be read" for "none". */
-    fun presentVins(): List<String> = vins().filter { storage.get(CAR + it) != null }
 
     /** The VINs removed since the app started, so that work that runs meanwhile keeps nothing of them. */
     @Volatile var removed = listOf<String>()
         private set
 
+    /** Also repairs a record that can't be read. The write throws when the key store is down. */
     fun add(car: BtCar) = storage.put(CAR + car.vin, toJson(car))
 
-    @Synchronized fun remove(vin: String) {
-        // The car goes last: after a failed write it is still listed, and can be removed again.
+    @Synchronized fun remove(vin: String, rest: () -> Unit = {}) {
+        // The car goes last: after a failed delete, here or in [rest], it is still listed and can be removed again.
         storage.put(TOKEN + vin, null)
+        rest()
         storage.put(SNAP + vin, null)
         storage.put(SEEN + vin, null)
         storage.put(CAR + vin, null)

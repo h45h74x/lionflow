@@ -38,5 +38,11 @@ object BtSession {
     /** [ids] are trips that were not stored before; one already counted stays counted once. */
     fun imported(vin: String, ids: Collection<String>) = _state.update { s -> s.copy(imported = s.imported + ids.map { vin to it }) }
 
+    /** The car was removed: nothing about it is kept. */
+    fun forget(vin: String) {
+        disconnected(vin)
+        _state.update { s -> s.copy(imported = s.imported.filterNot { it.first.equals(vin, true) }.toSet(), problems = s.problems - vin) }
+    }
+
     internal fun reset() { _state.value = State() }
 }

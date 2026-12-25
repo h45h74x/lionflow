@@ -98,13 +98,30 @@ class BtStorageFailureTest {
         assertNotNull(store.mergeIf(vin, trip(1), null, 1) { true })
     }
 
-    @Test fun anUnreadableIndexDoesNotDropTheOtherCars() {
-        val restore = garble("_keys")
-        assertTrue(store.all().isEmpty())
-        assertUnwritten { store.add(car.copy(vin = "TESTVIN0000000002")) }
-        restore()
+    /** Older versions listed the keys in one stored value: damaged, it hid every car. The entries name themselves. */
+    @Test fun aDamagedKeyListHidesNoCar() {
+        prefs.edit().putString("_keys", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").commit()
+        assertEquals(listOf(vin), store.all().map { it.vin })
         store.add(car.copy(vin = "TESTVIN0000000002"))
         assertEquals(2, store.all().size)
+    }
+
+    private val other = "TESTVIN0000000002"
+    private fun twoCarsExport() = TripImport.parse("""[{"vin":"$vin","trips":[{"id":3,"startDateTime":100,"endDateTime":700,"distance":3}]},
+        {"vin":"$other","trips":[{"id":4,"startDateTime":9000,"endDateTime":9700,"distance":4}]}]""")
+
+    @Test fun anUnreadableCarBlocksOnlyItsOwnTrips() = runBlocking {
+        app.secure.profile = "2"
+        store.add(car.copy(vin = other)); store.merge(other, trip(1), null, 1)
+        val vm = AppViewModel(app)
+        val heal = garble("snap:$other")
+        vm.applyImport(ImportFile(twoCarsExport(), false, emptyList()))
+        assertEquals("Imported trips: 1. Not imported, because that car's data can't be read: 1. Try again later.", vm.ui.value.message)
+        assertTrue("myp-000001-3" in app.settings.importedTripsJson)
+        assertFalse("myp-000002-4" in app.settings.importedTripsJson)
+        heal()
+        vm.applyImport(ImportFile(twoCarsExport(), false, emptyList()))
+        assertTrue("myp-000002-4" in app.settings.importedTripsJson)
     }
 
     @Test fun displayReadsOfUnreadableDataNeitherThrowNorWrite() {
@@ -153,7 +170,7 @@ class BtStorageFailureTest {
 
     /** Nothing is stored but the key index, and that is empty. */
     private fun assertAllDeleted(message: String) {
-        assertEquals(message, setOf("_keys"), prefs.all.keys)
+        assertEquals(message, emptySet<String>(), prefs.all.keys)
         assertTrue(message, SecureBtStorage(disk).keys().isEmpty())
     }
 
@@ -162,16 +179,16 @@ class BtStorageFailureTest {
         do {
             fill()
             disk.failAt = ++n
-            val failed = runCatching { BtRemoval.remove(store, vin) {} }.isFailure
+            val failed = runCatching { store.remove(vin) }.isFailure
             val reached = disk.failAt <= 0
             disk.failAt = 0
             // Told it failed: the car is still there. Otherwise only the key index could be behind.
             assertEquals("commit $n", if (failed) listOf(vin) else emptyList<String>(), store.all().map { it.vin })
             assertEquals("commit $n", failed, store.get(vin) != null)
-            BtRemoval.remove(store, vin) {}
+            store.remove(vin)
             assertAllDeleted("commit $n")
         } while (reached)
-        assertTrue("every commit of remove() was tried", n > 8)
+        assertTrue("every commit of remove() was tried", n > 3)
     }
 
     /** An import holds the drive that the car sends: [FakeCar.trip], by the car's own time. */
@@ -242,7 +259,7 @@ class BtStorageFailureTest {
     @Test fun removingACarWithAnUnreadableRecordDeletesEverything() {
         fill()
         garble("car:$vin")
-        BtRemoval.remove(store, vin) {}
+        store.remove(vin)
         assertAllDeleted("unreadable record")
     }
 
@@ -291,7 +308,7 @@ class BtStorageFailureTest {
             val heal = garble(key)
             vm.clearMessage()
             vm.applyImport(export(), row)
-            assertEquals(key, "Couldn't save on this phone", vm.ui.value.message)
+            assertEquals(key, "Imported trips: 0. Not imported, because that car's data can't be read: 1. Try again later.", vm.ui.value.message)
             assertEquals(key, "[]", app.settings.importedTripsJson)
             heal()
         }
@@ -317,12 +334,34 @@ class BtStorageFailureTest {
         store.merge(vin, trip(1), null, 1)
         prefs.all.keys.forEach { garble(it) }
         val before = HashMap(prefs.all)
-        vm.addBluetoothCar(car)
-        vm.removeBluetoothCar(vin)
         vm.applyImport(export(), vin)
         app.api.signOut()
+        lookupFails = { true }
+        try { assertFalse(vm.addBluetoothCar(car)) } finally { lookupFails = { false } }
         assertEquals("nothing is written", before, prefs.all)
         assertEquals("nothing is stored blindly", "[]", app.settings.importedTripsJson)
+    }
+
+    private fun copies(n: Int) = TripBackup(SecureBtStorage(disk, TripBackup.FILE)) { 0L }.also { b ->
+        repeat(n) { b.save(vin, JSONObject().put("CEA.SmartApps.TripNumber", it)) }
+    }
+    private fun copyKeys() = SecureBtStorage(disk, TripBackup.FILE).keys()
+
+    @Test fun theRawCopiesGoInOneWrite() {
+        val backup = copies(5)
+        backup.save("TESTVIN0000000002", JSONObject())
+        disk.failAt = 2
+        backup.delete(vin)
+        assertEquals("one write", 1, disk.failAt)
+        disk.failAt = 0
+        assertEquals(setOf("trip|TESTVIN0000000002|unknown|0"), copyKeys())
+    }
+
+    @Test fun rawCopiesThatCannotBeDeletedAllStay() {
+        val backup = copies(3)
+        disk.failing += TripBackup.FILE
+        assertThrows(Exception::class.java) { backup.delete(vin) }
+        assertEquals(3, copyKeys().size)
     }
 
     /** After a new key nothing of the old Bluetooth data can be read: it goes, and Bluetooth works as with no car. */
@@ -379,12 +418,10 @@ class BtStorageFailureTest {
 
     @Test fun aCarThatIsOnlyUnreadableStaysOnTheScreen() {
         val vm = screenWithTheCar()
-        for (key in listOf("_keys", "car:$vin")) {
-            val restore = garble(key)
-            vm.refresh()
-            assertEquals(key, listOf(vin), listed(vm))
-            restore()
-        }
+        val restore = garble("car:$vin")
+        vm.refresh()
+        assertEquals(listOf(vin), listed(vm))
+        restore()
     }
 
     /** Requests for the customer id, and what the server answers them. */

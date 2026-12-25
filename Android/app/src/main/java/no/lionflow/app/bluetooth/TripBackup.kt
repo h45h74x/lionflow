@@ -6,7 +6,7 @@ import org.json.JSONObject
 
 /**
  * Interim raw copy of every trip read from the car, written before the trip is acknowledged (AckTrip makes the car
- * forget it). Append-only: nothing is ever removed or pruned.
+ * forget it). Nothing is pruned; only removing the car deletes its copies.
  *
  * @deprecated Obsolete on arrival. LionFlow's own trip store is the owner of the data.
  * shortcut: interim raw copy of every acked trip until the ack path is proven; remove this class, its storage file
@@ -24,6 +24,18 @@ class TripBackup(private val storage: BtStorage, private val now: () -> Long = S
             .put("raw", Base64.getEncoder().encodeToString(trip.toString().toByteArray(Charsets.UTF_8)))
         storage.put(key, entry.toString())
         check(storage.get(key) != null) { "backup not readable after writing" }
+    }
+
+    private fun keys(vin: String) = storage.keys().filter { it.startsWith("trip|$vin|") }
+
+    @Synchronized fun delete(vin: String) = storage.delete(keys(vin))
+
+    /** The ids the car's trips got, as far as the copies can be read; [unread] is told each one that can't. */
+    @Synchronized fun tripIds(vin: String, unread: (String) -> Unit = {}): List<String> = keys(vin).mapNotNull { key ->
+        runCatching {
+            val raw = JSONObject(storage.get(key)!!).getString("raw")
+            CeaTrip.from(JSONObject(String(Base64.getDecoder().decode(raw), Charsets.UTF_8)))?.trip?.getString("id")
+        }.onFailure { unread(key) }.getOrNull()
     }
 
     companion object {

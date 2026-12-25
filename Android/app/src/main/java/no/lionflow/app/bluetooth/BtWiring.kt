@@ -63,6 +63,12 @@ object BtWiring {
         return allowed
     }
 
+    /** The raw copy, only while the car exists: removing it deletes the copies, and none may follow. Throws otherwise. */
+    fun backupTrip(backup: TripBackup, vin: String, trip: JSONObject) = synchronized(CarSources.store()) {
+        check(CarSources.store().get(vin) != null) { "car removed" }
+        backup.save(vin, trip)
+    }
+
     fun tokens(app: LionFlowApp) = CeaTokens(
         CarSources.store(),
         fetch = { car, carData ->

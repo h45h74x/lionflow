@@ -74,8 +74,7 @@ class SecureStore internal constructor(context: Context, file: String, private v
     }
 
     /**
-     * Makes a key (under [KEY_LOCK]) and empties the Bluetooth files: only the old key could read them, and their index
-     * of names would block every later write. The sign-in files stay: a renewal compares what is stored there.
+     * Makes a key (under [KEY_LOCK]) and empties the Bluetooth files: only the old key could read them. The sign-in files stay: a renewal compares what is stored there.
      */
     private fun newKey(): SecretKey = keys.create().also {
         keysMade++
@@ -120,6 +119,25 @@ class SecureStore internal constructor(context: Context, file: String, private v
         // lock: waiting for the Keystore while holding that one would hold up reads.
         return if (strict) synchronized(KEY_LOCK) { write() } else write()
     }
+
+    /** Removes [names] in one disk write; throws, and keeps them all, when it can't be written. */
+    @Synchronized
+    fun removeAll(names: Collection<String>, prof: String = profile) {
+        val before = names.map { k(it, prof) }.associateWith { prefs.getString(it, null) }
+        val e = prefs.edit()
+        before.keys.forEach { e.remove(it) }
+        if (e.commit()) return
+        val undo = prefs.edit() // a failed commit still changes the memory copy
+        before.forEach { (key, value) -> undo.putString(key, value) }
+        undo.apply()
+        throw IOException("not written")
+    }
+
+    /** Throws when the key store does not answer. One damaged value does not make it throw: that one is lost for good. */
+    fun checkKey() { encrypt("", vital = false, signIn = false) }
+
+    /** The names of the stored values. They are not encrypted, so this works when no value can be read. */
+    fun names(): Set<String> = prefs.all.keys
 
     /** The value as it is on disk (encrypted): tells whether it was changed or removed meanwhile. */
     fun stored(name: String, prof: String = profile): String? = prefs.getString(k(name, prof), null)

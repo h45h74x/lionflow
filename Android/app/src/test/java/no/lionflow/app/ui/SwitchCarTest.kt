@@ -60,7 +60,7 @@ class Fake : Provider("AndroidKeyStore", 1.0, "fake") {
     init { put("KeyStore.AndroidKeyStore", Ks::class.java.name); put("KeyGenerator.AES", Gen::class.java.name) }
 }
 
-class SwitchTestApp : LionFlowApp() {
+open class SwitchTestApp : LionFlowApp() {
     override fun onCreate() {
         Security.addProvider(Fake())
         settings = SettingsStore(this)

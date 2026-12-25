@@ -32,6 +32,15 @@ object TripHistory {
     /** How many trips are saved, all cars together. */
     fun count(ctx: Context): Int = dir(ctx).listFiles()?.filter { it.name.endsWith(".json") }?.sumOf { read(it).size } ?: 0
 
+    /** Throws when the saved file can't be read. */
+    fun ids(ctx: Context, vin: String): List<String> = file(ctx, vin).let { f ->
+        if (!f.exists()) emptyList() else JSONArray(f.readText()).let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("id") } }
+    }
+
+    fun delete(ctx: Context, vin: String) = file(ctx, vin).let { f ->
+        if (f.exists() && !f.delete()) throw java.io.IOException("not deleted")
+    }
+
     fun clear(ctx: Context) { dir(ctx).deleteRecursively() }
 
     private fun read(f: File): List<JSONObject> = try {

@@ -527,9 +527,12 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         null
     }
 
-    /** Cars cached for another account (used by the car list in Settings). */
-    fun cachedVehiclesOf(profile: String): List<Vehicle> =
-        secure.get(K_VEHICLES, profile)?.let { s -> JSONArray(s).objects().map { Vehicle.fromJson(it) } }.orEmpty()
+    /**
+     * Cars cached for another account (used by the car list in Settings).
+     * [orThrow]: a list that is stored and can't be read is an error, not an empty list.
+     */
+    fun cachedVehiclesOf(profile: String, orThrow: Boolean = false): List<Vehicle> =
+        (if (orThrow) secure.getOrThrow(K_VEHICLES, profile) else secure.get(K_VEHICLES, profile))?.let { s -> JSONArray(s).objects().map { Vehicle.fromJson(it) } }.orEmpty()
     fun selectedVinOf(profile: String): String? = secure.get(K_SELECTED, profile)?.ifEmpty { null }
     fun customerIdOf(profile: String): String? = secure.get(K_CUSTOMER, profile)
     fun isSignedInTo(profile: String): Boolean = secure.get(K_REFRESH, profile) != null
