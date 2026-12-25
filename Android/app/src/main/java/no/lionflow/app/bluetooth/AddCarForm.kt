@@ -1,6 +1,7 @@
 package no.lionflow.app.bluetooth
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,19 @@ class AddCarForm(private val vm: AppViewModel, private val account: () -> Pair<S
         private set
     private var job: Job? = null
     private var openedFor: Pair<String, String?>? = null
+    private var online: Pair<String, List<String>>? = null
+    private var forgotten by mutableIntStateOf(0)
+
+    /** [read] once per VIN: the lists are encrypted, and the screen asks at each redraw. */
+    fun online(vin: String, read: () -> List<String>): List<String> {
+        forgotten // read, so that the screen draws again after forgetOnline
+        return (online?.takeIf { it.first == vin } ?: (vin to read()).also { online = it }).second
+    }
+
+    fun forgetOnline() {
+        online = null
+        forgotten++
+    }
     val state: AddCarState get() = entries ?: AddCarState(connection = vm.newCarConnection)
 
     private fun set(s: AddCarState) {
@@ -41,6 +55,7 @@ class AddCarForm(private val vm: AppViewModel, private val account: () -> Pair<S
     fun drop() {
         job?.cancel()
         entries = null
+        online = null
     }
 
     /** Reads the picked MyPeugeot export; Save is off until it is done, so that it can't go without the file. */

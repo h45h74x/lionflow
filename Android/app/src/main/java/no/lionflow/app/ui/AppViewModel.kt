@@ -304,7 +304,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The server knows no car on this account and no Bluetooth car is shown. */
     val showNoCar: Boolean get() = api.knownNoCars && btNoCar()
     val newCarConnection get() = if (api.knownNoCars) no.lionflow.app.bluetooth.Connection.Bluetooth else no.lionflow.app.bluetooth.Connection.Online // HOOK
-    fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, customerId)
+    fun canAddBtCar(s: no.lionflow.app.bluetooth.AddCarState) = no.lionflow.app.bluetooth.AddCarModel.canSave(s, api.isSignedIn, customerId) { addCar.online(s.vin, ::onlineVins) }
+    /** For the screen; [isOnlineCar] reads the lists again, for the last guard. */
+    fun showsOnlineCar(vin: String) = no.lionflow.app.bluetooth.AddCarModel.onlineCar(vin) { addCar.online(vin, ::onlineVins) }
+    fun isOnlineCar(vin: String) = no.lionflow.app.bluetooth.AddCarModel.onlineCar(vin, ::onlineVins)
+
+    /**
+     * The online cars of the open account and of the customer's other accounts, without the customer's own Bluetooth
+     * cars and the records that can't be read: adding such a car again repairs it. A list that can't be read names none.
+     */
+    private fun onlineVins(): List<String> {
+        val customer = api.customerId
+        val same = settings.accounts().map { it.id }.filter { customer != null && api.customerIdOf(it) == customer }
+        val store = no.lionflow.app.bluetooth.CarSources.store()
+        val held = store.vins().filter { v -> store.get(v).let { it == null || it.customerId == customer } }
+        return (same + api.profile).distinct().flatMap { id -> runCatching { api.cachedVehiclesOf(id) }.getOrDefault(emptyList()) }
+            .map { it.vin }.filterNot { v -> held.any { it.equals(v, true) } }
+    }
     fun addBluetoothCar(s: no.lionflow.app.bluetooth.AddCarState): Boolean {
         val acc = settings.accounts().firstOrNull { it.id == settings.activeAccount }
         return addBluetoothCar(no.lionflow.app.bluetooth.AddCarModel.toCar(s, api.customerId, api.profile, acc?.brand ?: settings.value.brand, acc?.country ?: settings.value.country))
@@ -319,6 +335,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Add a Bluetooth car, show it in the list and open it. False: it could not be saved. */
     fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar): Boolean {
+        if (isOnlineCar(car.vin)) {
+            addCar.forgetOnline()
+            toast(no.lionflow.app.ui.l10n.L10n.tr(no.lionflow.app.bluetooth.AddCarModel.ONLINE_CAR))
+            return false
+        }
         if (!savedBt { no.lionflow.app.bluetooth.CarSources.store().add(car) }) return false
         _ui.update { it.copy(vehicles = btShown(api.cachedVehicles())) }
         _ui.value.vehicles.firstOrNull { it.vin == car.vin }?.let { selectVehicle(it) }

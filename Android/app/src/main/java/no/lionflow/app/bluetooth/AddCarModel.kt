@@ -31,10 +31,15 @@ object AddCarModel {
 
     fun vinValid(vin: String): Boolean = VIN.matches(vin.uppercase())
 
+    const val ONLINE_CAR = "This car is already in LionFlow with connected services. To import its trips, use Import driving data in Settings."
+
+    /** Whether [vin] is that of one of the [online] cars: such a car is not added again over Bluetooth. */
+    fun onlineCar(vin: String, online: () -> List<String>): Boolean = vinValid(vin) && online().any { it.equals(vin, true) }
+
     // A car saved without a customer ID would be locked for good, so it is refused here.
-    fun canSave(s: AddCarState, signedIn: Boolean, customerId: String?): Boolean =
+    fun canSave(s: AddCarState, signedIn: Boolean, customerId: String?, online: () -> List<String> = { emptyList() }): Boolean =
         !s.busy && s.connection == Connection.Bluetooth && vinValid(s.vin) && s.deviceAddress != null &&
-            signedIn && customerId != null
+            signedIn && customerId != null && !onlineCar(s.vin, online)
 
     fun toCar(s: AddCarState, customerId: String?, profileId: String, brand: String, country: String): BtCar =
         BtCar(

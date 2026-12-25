@@ -133,7 +133,8 @@ class AddCarFlowTest {
         try {
             for (text in listOf("Reading the file…", "The car was added, but the import did not finish. Tap Save to try again.",
                 "This export is for another car (VIN {0}). The car will be added without the import.",
-                "The car was added without the import: the export is for another car.")) {
+                "The car was added without the import: the export is for another car.",
+                AddCarModel.ONLINE_CAR)) {
                 val row = lines.single { it.startsWith(text + "\t") }.split('\t')
                 for (i in 1 until langs.size) {
                     no.lionflow.app.ui.l10n.L10n.setPreference(langs[i])
@@ -301,5 +302,105 @@ class AddCarFlowTest {
         assertEquals("c1", store.get(vin)?.customerId)
         assertEquals(3, imported())
         assertFalse(open)
+    }
+
+    private fun online(account: String, customer: String, car: String = vin) {
+        app.settings.saveAccounts(listOf(SettingsStore.Account("", "peugeot", "NO"), SettingsStore.Account("a2", "peugeot", "NO")))
+        app.secure.put(StellantisApi.K_CUSTOMER, customer, account)
+        app.secure.put(StellantisApi.K_VEHICLES, JSONArray().put(no.lionflow.app.api.Vehicle("1", car, "Fuel", "Peugeot", null, null).toJson()).toString(), account)
+    }
+    private val ready get() = form.copy(vin = form.vin.trim())
+
+    @Test fun aCarThatIsOnlineCantBeAddedOverBluetooth() {
+        online("", "c1")
+        vm.addCar.edit { it.copy(vin = vin.lowercase()) }
+        assertTrue(vm.isOnlineCar(ready.vin))
+        assertFalse(vm.canAddBtCar(ready))
+        assertNull(vm.addCar.save())
+        assertFalse("the last guard", vm.addBluetoothCar(ready))
+        assertEquals(AddCarModel.ONLINE_CAR, vm.ui.value.message)
+        assertNull(store.get(vin))
+    }
+
+    @Test fun aPickedExportOfAnOnlineCarIsNotImportedHere() {
+        online("", "c1")
+        pick()
+        assertEquals(vin, form.vin)
+        assertFalse(vm.canAddBtCar(ready))
+        assertNull(vm.addCar.save())
+        assertEquals(0, imported())
+    }
+
+    @Test fun anOnlineCarOnAnotherAccountOfTheSameCustomerCounts() {
+        online("a2", "c1")
+        vm.addCar.edit { it.copy(vin = vin) }
+        assertFalse(vm.canAddBtCar(ready))
+    }
+
+    @Test fun anotherCustomersOnlineCarDoesNotCount() {
+        online("a2", "c2")
+        vm.addCar.edit { it.copy(vin = vin) }
+        assertTrue(vm.canAddBtCar(ready))
+    }
+
+    @Test fun aVehicleListThatCantBeReadBlocksNothing() {
+        online("", "c1")
+        app.getSharedPreferences("lf_secure", 0).edit().putString(StellantisApi.K_VEHICLES, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").commit()
+        vm.addCar.edit { it.copy(vin = vin) }
+        assertTrue(vm.canAddBtCar(ready))
+        app.secure.put(StellantisApi.K_VEHICLES, "[broken", "")
+        assertFalse(vm.isOnlineCar(vin))
+    }
+
+    @Test fun aDamagedRecordOfACarThatIsAlsoOnlineIsRepairedAndCanThenGo() {
+        vm.addCar.edit { it.copy(vin = vin) }
+        finish(vm.addCar.save())
+        online("", "c1")
+        app.settings.setNameFor(vin, "shared")
+        app.getSharedPreferences(SecureBtStorage.FILE, 0).edit().putString("car:$vin", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").commit()
+        assertNull(store.get(vin))
+        vm.openAddCar()
+        vm.addCar.edit { it.copy(connection = Connection.Bluetooth, deviceAddress = "00:00:00:00:00:00", vin = vin) }
+        assertTrue(vm.canAddBtCar(ready))
+        finish(vm.addCar.save())
+        assertEquals(vin, store.get(vin)?.vin)
+        vm.removeBluetoothCar(vin)
+        settle(vm)
+        assertTrue(store.vins().isEmpty())
+        assertEquals("shared", app.settings.nameFor(vin))
+    }
+
+    @Test fun theListsAreReadOncePerVinAndTheGuardReadsAgain() {
+        vm.addCar.edit { it.copy(vin = vin) }
+        assertTrue(vm.canAddBtCar(ready))
+        online("", "c1")
+        assertTrue("the answer for this VIN is kept", vm.canAddBtCar(ready))
+        assertFalse(vm.showsOnlineCar(vin))
+        assertFalse(vm.addBluetoothCar(ready))
+        assertNull(store.get(vin))
+        vm.closeAddCar()
+        assertTrue("read again for a new form", vm.showsOnlineCar(vin))
+    }
+
+    @Test fun anotherCustomersBluetoothCarIsNotTakenOverWhenItIsOnline() {
+        val theirs = BtCar(vin, "theirs", BtEnergy.Petrol, "00:00:00:00:00:00", emptySet(), "c2", "a2", "peugeot", "NO")
+        store.add(theirs)
+        online("", "c1")
+        vm.addCar.edit { it.copy(vin = vin) }
+        assertFalse(vm.canAddBtCar(ready))
+        assertFalse(vm.addBluetoothCar(ready))
+        assertEquals(theirs, store.get(vin))
+    }
+
+    @Test fun aRefusalByTheGuardTurnsSaveOffAndShowsTheHint() {
+        vm.addCar.edit { it.copy(vin = vin) }
+        val hint = androidx.compose.runtime.derivedStateOf { vm.showsOnlineCar(vin) }
+        assertFalse(hint.value)
+        assertTrue(vm.canAddBtCar(ready))
+        online("", "c1")
+        assertNull(vm.addCar.save())
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        assertFalse(vm.canAddBtCar(ready))
+        assertTrue("the screen draws again", hint.value)
     }
 }

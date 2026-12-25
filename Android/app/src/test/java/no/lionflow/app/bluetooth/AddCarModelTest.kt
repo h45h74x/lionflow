@@ -22,6 +22,11 @@ class AddCarModelTest {
     @Test fun cannotSaveWithoutCustomerId() = assertFalse(AddCarModel.canSave(ok, true, null))
     @Test fun onlineConnectionNeverSavesABluetoothCar() =
         assertFalse(AddCarModel.canSave(ok.copy(connection = Connection.Online), true, "c1"))
+    @Test fun aCarThatIsOnlineIsNotAddedOverBluetooth() {
+        assertFalse(AddCarModel.canSave(ok, true, "c1") { listOf(ok.vin.lowercase()) })
+        assertTrue(AddCarModel.canSave(ok, true, "c1") { listOf("VR3UHZKXZMT000009") })
+        assertFalse("the list is not read while the VIN is typed", AddCarModel.onlineCar("VR3") { error("read") })
+    }
     private fun file(vararg vins: String) = ImportFile(emptyList(), false, vins.map { MypVehicle(it, emptyList(), false, null, null) })
     private val vin = "VR3UHZKXZMT000001"
     private val other = "VR3UHZKXZMT000002"

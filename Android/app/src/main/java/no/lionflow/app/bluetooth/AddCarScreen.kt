@@ -90,12 +90,14 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             } else if (devices.isEmpty()) Text("Choose the car's Bluetooth device", style = Type.small, color = c.muted)
             SecondaryButton("Fill from MyPeugeot export", Modifier.fillMaxWidth(), enabled = !s.saving) { pickMyp() }
             val vin = s.vin.trim()
+            val online = vm.showsOnlineCar(vin)
             OutlinedTextField(
                 value = s.vin, onValueChange = { v -> edit { it.copy(vin = v.filter { ch -> !ch.isWhitespace() }.take(17).uppercase()) } },
                 label = { Text("VIN") }, singleLine = true, enabled = !s.vinLocked, modifier = Modifier.fillMaxWidth(),
                 isError = vin.isNotEmpty() && !AddCarModel.vinValid(vin),
                 supportingText = {
                     if (vin.length == 17 && !AddCarModel.vinValid(vin)) Text("That VIN doesn't look right")
+                    else if (online) Text(AddCarModel.ONLINE_CAR)
                     else AddCarModel.otherCar(s)?.let { Text("This export is for another car (VIN $it). The car will be added without the import.") }
                 },
             )
