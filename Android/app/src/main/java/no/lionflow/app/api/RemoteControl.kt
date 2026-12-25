@@ -246,7 +246,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         if (entry in unsupported.value) return
         val next = unsupported.value + entry
         unsupported.value = next
-        secure.put(K_UNSUPPORTED, next.joinToString(","))
+        // Called on the MQTT thread: an exception there would cost the car's answer.
+        runCatching { secure.put(K_UNSUPPORTED, next.joinToString(",")) }
         addLog(if (serviceKey(service) == WAKE) "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
             else "${serviceKey(service)}: the car or its subscription doesn't take this command; its button is hidden")
     }
