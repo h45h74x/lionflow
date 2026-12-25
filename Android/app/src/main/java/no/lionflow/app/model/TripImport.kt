@@ -87,21 +87,26 @@ object TripImport {
      */
     private fun merged(rows: List<Row>): List<Row> {
         val out = ArrayList<Row>()
+        // Where each row of [out] is, by its start in steps of [apart]: a twin is in the same step or one beside it.
+        // Comparing with every row instead takes half a minute for a file of some thousand trips on a phone.
+        val apart = 4 * 60_000L
+        val near = HashMap<Long, MutableList<Int>>()
         for (r in rows) {
             val j = r.json
             val start = j.optLong("start"); val km = j.optDouble("km"); val kwh = j.optDouble("kwh")
-            val twin = out.indexOfFirst { o ->
-                val a = o.json
+            fun isTwin(a: JSONObject): Boolean {
                 val gap = a.optLong("start") - start
-                // Most rows are far apart: leave early, a file holds thousands of them.
-                if (Math.abs(gap) > 4 * 60_000) return@indexOfFirst false
+                if (Math.abs(gap) > apart) return false
                 val energyPair = Math.abs(a.optDouble("km") - km) <= maxOf(1.0, 0.15 * maxOf(a.optDouble("km"), km)) &&
                     ((a.optDouble("kwh") > 0) != (kwh > 0))
                 val fuelRepeat = a.has("liters") && j.has("liters") && a.optDouble("kwh") <= 0 && kwh <= 0 &&
                     gap == 0L && a.optLong("end") == j.optLong("end") && a.optDouble("km") == km
-                energyPair || fuelRepeat
+                return energyPair || fuelRepeat
             }
-            if (twin < 0) { out += r; continue }
+            val step = Math.floorDiv(start, apart)
+            // The first listed of all that match: each step holds its rows in the order of [out].
+            val twin = (step - 1..step + 1).mapNotNull { s -> near[s]?.firstOrNull { isTwin(out[it].json) } }.minOrNull()
+            if (twin == null) { near.getOrPut(step) { ArrayList() } += out.size; out += r; continue }
             val a = out[twin].json
             fillFuel(a, j)
             if (a.optDouble("kwh") <= 0) {
