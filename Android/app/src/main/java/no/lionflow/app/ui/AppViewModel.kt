@@ -100,11 +100,6 @@ data class UiState(
     val alerts: List<no.lionflow.app.model.CarAlert> = emptyList(),
 )
 
-/** What an import file holds. [cars] are its vehicles when it is a MyPeugeot export, else empty. */
-class ImportFile(
-    val rows: List<no.lionflow.app.model.TripImport.Row>, val noTrips: Boolean, val cars: List<no.lionflow.app.bluetooth.MypVehicle>,
-)
-
 const val EMPTY_EXPORT = "That file holds no trips: the official app exported an empty list."
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -246,6 +241,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var importCache: Pair<String, List<Trip>>? = null
     val hasPin: Boolean get() = remote.hasPin
 
+    /** The entries of "Add a car". Every path that leaves the account drops them. */
+    val addCar = no.lionflow.app.bluetooth.AddCarForm(this) { settings.activeAccount to api.customerId }
+
     init {
         _ui.update { it.copy(lastRefresh = settings.lastRefresh, photoPath = curPhoto(), serviceHistory = loadHistory()) }
         decideStartPhase()
@@ -296,7 +294,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun btShownFor(id: String) = no.lionflow.app.bluetooth.BtVehicles.shown(api.cachedVehiclesOf(id), no.lionflow.app.bluetooth.CarSources.store(), api.customerIdOf(id), api.isSignedInTo(id))
 
     private fun btNoCar() = no.lionflow.app.bluetooth.CarSources.store().visibleFor(api.customerId, api.isSignedIn).isEmpty()
-    fun closeAddCar() = _ui.update { it.copy(addCar = false) }
+    /** Cancel, Back or success: the screen and its entries go. */
+    fun closeAddCar() {
+        addCar.drop()
+        _ui.update { it.copy(addCar = false) }
+    }
     fun openAddCar() = _ui.update { it.copy(addCar = true) }
     val canAddBtCars: Boolean get() = api.isSignedIn && customerId != null
     /** The server knows no car on this account and no Bluetooth car is shown. */
@@ -318,7 +320,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Add a Bluetooth car, show it in the list and open it. False: it could not be saved. */
     fun addBluetoothCar(car: no.lionflow.app.bluetooth.BtCar): Boolean {
         if (!savedBt { no.lionflow.app.bluetooth.CarSources.store().add(car) }) return false
-        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles()), addCar = false) }
+        _ui.update { it.copy(vehicles = btShown(api.cachedVehicles())) }
         _ui.value.vehicles.firstOrNull { it.vin == car.vin }?.let { selectVehicle(it) }
         return true
     }
@@ -408,6 +410,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-read the active car from storage (after the widget, watch or car screen switched it). */
     private fun resyncFromStore() {
         ticker?.cancel()
+        addCar.drop()
         _ui.value = UiState(photoPath = curPhoto(), serviceHistory = loadHistory())
         decideStartPhase()
     }
@@ -424,6 +427,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Start signing in to another account (maybe another brand). The current one stays signed in. */
     fun addAccount() {
         if (isDemo) return
+        addCar.drop()
         val list = settings.accounts()
         val id = "a" + (list.mapNotNull { it.id.removePrefix("a").toIntOrNull() }.maxOrNull() ?: 1).plus(1)
         _ui.value.vehicle?.let { settings.setNameFor(it.vin, settings.value.carName) }
@@ -514,6 +518,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Restores the backup at [uri] and starts the app again; says so when it can't. [restart] is for tests. */
     fun restoreBackup(ctx: Context, uri: Uri, restart: ((Context) -> Unit)? = null) {
+        addCar.drop()
         val ok = try {
             if (restart == null) no.lionflow.app.model.Backup.restore(ctx, uri) else no.lionflow.app.model.Backup.restore(ctx, uri, restart)
         } catch (_: no.lionflow.app.bluetooth.UnreadableException) {
@@ -567,6 +572,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Signed in, with the account's cars (none when it has none): save the account and open the app. */
     private fun finishSignIn(all: List<Vehicle>, withoutCar: Boolean = false) {
+        addCar.drop()
         val keepRemote = remote.isSetUp
         val v = btCurrent(all) ?: btShown(all).firstOrNull()?.also { api.selectedVin = it.vin } // HOOK: sign-out forgets the selection
         val cur = settings.activeAccount
@@ -638,6 +644,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startDemo(kind: String = "electric", brand: String? = null) {
         val app = getApplication<Application>()
+        addCar.drop()
         no.lionflow.app.demo.Demo.setOn(app, true)
         no.lionflow.app.demo.Demo.choose(app, kind)
         no.lionflow.app.demo.Demo.reset()
@@ -661,6 +668,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exitDemo() {
         val app = getApplication<Application>()
+        addCar.drop()
         no.lionflow.app.demo.Demo.setOn(app, false)
         no.lionflow.app.model.ChargeLog.exitDemo()
         // The demo may have shown another brand: go back to the account's own, or its server is asked as the wrong brand.
@@ -682,6 +690,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         remote.addLog("signed out by Peugeot: ${e.detail}")
         toast("Your Peugeot session expired — please sign in again")
         remote.disconnect()
+        addCar.drop()
         ticker?.cancel()
         api.forgetSignIn()
         _ui.value = UiState(phase = Phase.SignedOut, photoPath = curPhoto(), serviceHistory = loadHistory())
@@ -689,6 +698,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signOut() {
         if (isDemo) { exitDemo(); return }
+        addCar.drop()
         remote.forget()
         api.cachedVehicles().forEach { lastStatusFile(it.vin).delete() }
         api.signOut()
@@ -1719,23 +1729,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The one reader: CSV or .myp. Null when the file can't be read. Parsing a large file takes seconds. */
-    suspend fun readImport(read: () -> String?): ImportFile? = withContext(Dispatchers.Default) {
+    suspend fun readImport(read: () -> String?): no.lionflow.app.bluetooth.ImportFile? = withContext(Dispatchers.Default) {
         val text = try { read() } catch (_: Exception) { null } ?: return@withContext null
         val cars = try { no.lionflow.app.bluetooth.MypImport.parse(text) } catch (e: Exception) { emptyList() }
-        if (cars.isNotEmpty()) return@withContext ImportFile(cars.flatMap { it.trips }, cars.all { it.noTrips }, cars)
+        if (cars.isNotEmpty()) return@withContext no.lionflow.app.bluetooth.ImportFile(cars.flatMap { it.trips }, cars.all { it.noTrips }, cars)
         val rows = try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() }
-        ImportFile(rows, rows.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text), cars)
+        no.lionflow.app.bluetooth.ImportFile(rows, rows.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text), cars)
     }
 
     /**
      * The one writer. A trip that a Bluetooth car already has is not stored again. With [vin], a stored car's, it is
      * that car's import: only its part of the file, and its status. Nothing is kept of a car removed after the first
-     * [since] removals. Stops when the cars can't be read. Main thread only, where cars are removed too.
+     * [since] removals. Stops when the cars can't be read. False when it stopped before its result text. Main thread only, where cars are
+     * removed too.
      */
-    suspend fun applyImport(file: ImportFile, vin: String? = null, since: Int = no.lionflow.app.bluetooth.CarSources.store().removed.size) {
+    suspend fun applyImport(file: no.lionflow.app.bluetooth.ImportFile, vin: String? = null, since: Int = no.lionflow.app.bluetooth.CarSources.store().removed.size): Boolean {
+        fun stop(text: String): Boolean { toast(text); return false }
         val store = no.lionflow.app.bluetooth.CarSources.store()
         val car = vin?.let { v ->
-            file.cars.firstOrNull { it.vin.equals(v, true) } ?: return toast(when {
+            file.cars.firstOrNull { it.vin.equals(v, true) } ?: return stop(when {
                 file.cars.isNotEmpty() -> "This export is for another car (VIN ${file.cars.first().vin.uppercase()})"
                 file.noTrips -> EMPTY_EXPORT
                 else -> "That is not a MyPeugeot export"
@@ -1765,59 +1777,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             found = withContext(Dispatchers.IO) { runCatching { no.lionflow.app.bluetooth.SameDrive.carsHave(store) } }
         } while (store.writes != seen && ++reads < 3)
         var has: (no.lionflow.app.model.TripImport.Row) -> Boolean = { false }
-        if (!savedBt { has = found.getOrThrow() }) return
-        val read = notRemoved(car?.trips ?: file.rows) ?: return
-        // The official app's export also lists "trips" where the car was started but not driven: left out.
-        fun driven(l: List<no.lionflow.app.model.TripImport.Row>) =
-            l.filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
-        val added = HashSet<String>()
-        val tagged = HashMap<String, String>()
-        // The car's thread stores a drive under the same lock, so it can't arrive between the check and the write.
-        val stored = savedBt {
-            synchronized(store) {
-                if (store.writes != seen) has = no.lionflow.app.bluetooth.SameDrive.carsHave(store)
-                val arr = JSONArray(settings.importedTripsJson)
-                val have = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.associateByTo(HashMap()) { it.optString("id") }
-                for (r in driven(read)) {
-                    val id = r.json.optString("id")
-                    // A trip already stored keeps its values; only missing litres are added.
-                    val old = have[id]
-                    if (old != null) { no.lionflow.app.model.TripImport.fillFuel(old, r.json); continue }
-                    if (has(r)) continue
-                    have[id] = r.json; arr.put(r.json); added += id
-                    r.tag?.let { tagged[id] = it }
+        if (!savedBt { has = found.getOrThrow() }) return false
+        // From the first write on it runs to its end, also when the caller is cancelled: never half an import.
+        suspend fun store(): Boolean {
+            val read = notRemoved(car?.trips ?: file.rows) ?: return false
+            // The official app's export also lists "trips" where the car was started but not driven: left out.
+            fun driven(l: List<no.lionflow.app.model.TripImport.Row>) =
+                l.filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
+            val added = HashSet<String>()
+            val tagged = HashMap<String, String>()
+            // The car's thread stores a drive under the same lock, so it can't arrive between the check and the write.
+            val stored = savedBt {
+                synchronized(store) {
+                    if (store.writes != seen) has = no.lionflow.app.bluetooth.SameDrive.carsHave(store)
+                    val arr = JSONArray(settings.importedTripsJson)
+                    val have = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.associateByTo(HashMap()) { it.optString("id") }
+                    for (r in driven(read)) {
+                        val id = r.json.optString("id")
+                        // A trip already stored keeps its values; only missing litres are added.
+                        val old = have[id]
+                        if (old != null) { no.lionflow.app.model.TripImport.fillFuel(old, r.json); continue }
+                        if (has(r)) continue
+                        have[id] = r.json; arr.put(r.json); added += id
+                        r.tag?.let { tagged[id] = it }
+                    }
+                    settings.importedTripsJson = arr.toString()
                 }
-                settings.importedTripsJson = arr.toString()
             }
+            if (!stored) return false
+            if (tagged.isNotEmpty()) tags.setByName(loadImportedTrips().mapNotNull { t -> tagged[t.id]?.let { t to it } })
+            // The .myp trips are read again from storage, so that litres just filled in show.
+            showTrips()
+            if (vin != null) no.lionflow.app.bluetooth.BtSession.imported(vin.uppercase(), added)
+            // The status and any success come only when the trips are on disk.
+            val saved = withContext(Dispatchers.IO) { settings.flush() }
+            val there = notRemoved(read) ?: return false
+            if (!saved) return stop("Couldn't save on this phone")
+            car?.statusJson?.let { status ->
+                val merged = withContext(Dispatchers.IO) { runCatching { store.mergeIf(vin!!, emptyList(), status, car.syncMillis) { true } } }
+                if (!savedBt { merged.getOrThrow() }) return false
+                notRemoved(read) ?: return false
+            }
+            if (vin != null && _ui.value.vehicle?.vin == vin) { refresh(); loadTrips() }
+            // Counted only now, from the trips that are still there. Distinct ids: the numbers add up to the file's trips.
+            fun ids(l: List<no.lionflow.app.model.TripImport.Row>) = l.mapTo(HashSet()) { it.json.optString("id") }
+            val driven = ids(driven(there))
+            val new = driven.count { it in added }
+            val already = driven.size - new
+            val notDriven = ids(there).size - driven.size
+            toast(when {
+                there.isEmpty() -> if (car?.noTrips ?: file.noTrips) EMPTY_EXPORT
+                    else "Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."
+                new == 0 -> "No new trips. Already there: $already. Left out, car not driven: $notDriven."
+                already == 0 && notDriven == 0 -> "Imported $new trips"
+                else -> "Imported trips: $new. Already there: $already. Left out, car not driven: $notDriven."
+            })
+            return true
         }
-        if (!stored) return
-        if (tagged.isNotEmpty()) tags.setByName(loadImportedTrips().mapNotNull { t -> tagged[t.id]?.let { t to it } })
-        // The .myp trips are read again from storage, so that litres just filled in show.
-        showTrips()
-        if (vin != null) no.lionflow.app.bluetooth.BtSession.imported(vin.uppercase(), added)
-        // The status and any success come only when the trips are on disk.
-        val saved = withContext(Dispatchers.IO) { settings.flush() }
-        val there = notRemoved(read) ?: return
-        if (!saved) return toast("Couldn't save on this phone")
-        car?.statusJson?.let { status ->
-            val merged = withContext(Dispatchers.IO) { runCatching { store.mergeIf(vin!!, emptyList(), status, car.syncMillis) { true } } }
-            if (!savedBt { merged.getOrThrow() }) return
-            notRemoved(read) ?: return
-        }
-        if (vin != null && _ui.value.vehicle?.vin == vin) { refresh(); loadTrips() }
-        // Counted only now, from the trips that are still there. Distinct ids: the numbers add up to the file's trips.
-        fun ids(l: List<no.lionflow.app.model.TripImport.Row>) = l.mapTo(HashSet()) { it.json.optString("id") }
-        val driven = ids(driven(there))
-        val new = driven.count { it in added }
-        val already = driven.size - new
-        val notDriven = ids(there).size - driven.size
-        toast(when {
-            there.isEmpty() -> if (car?.noTrips ?: file.noTrips) EMPTY_EXPORT
-                else "Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."
-            new == 0 -> "No new trips. Already there: $already. Left out, car not driven: $notDriven."
-            already == 0 && notDriven == 0 -> "Imported $new trips"
-            else -> "Imported trips: $new. Already there: $already. Left out, car not driven: $notDriven."
-        })
+        return withContext(kotlinx.coroutines.NonCancellable) { store() }
     }
 
     /** A load that a newer one replaced, or whose car is no longer selected: it shows nothing. */

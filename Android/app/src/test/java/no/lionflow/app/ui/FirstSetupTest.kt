@@ -52,7 +52,8 @@ class FirstSetupTest {
         assertEquals(Phase.Ready, vm.ui.value.phase)
         assertTrue(vm.ui.value.addCar)
         assertEquals(Connection.Bluetooth, vm.newCarConnection)
-        vm.addBluetoothCar(AddCarState(connection = Connection.Bluetooth, vin = "VF3ABCDEFGH123456", deviceAddress = "00:11:22:33:44:55")); idle()
+        vm.addCar.edit { it.copy(vin = "VF3ABCDEFGH123456", deviceAddress = "00:11:22:33:44:55") }
+        vm.addCar.save(); idle()
         assertEquals("VF3ABCDEFGH123456", vm.ui.value.vehicle?.vin)
         assertFalse(vm.ui.value.addCar)
         assertEquals(Phase.Ready, vm.ui.value.phase)

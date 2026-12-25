@@ -95,17 +95,17 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, icon: ImageVector
 }
 
 @Composable
-fun SecondaryButton(text: String, modifier: Modifier = Modifier, textColor: Color? = null, onClick: () -> Unit) {
+fun SecondaryButton(text: String, modifier: Modifier = Modifier, textColor: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = LocalLf.current
     Box(
         modifier
             .heightIn(min = 50.dp)
             .clip(CircleShape)
             .border(1.dp, c.line2, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = Type.label, color = textColor ?: c.text) }
+    ) { Text(text, style = Type.label, color = if (enabled) textColor ?: c.text else c.muted) }
 }
 
 @Composable

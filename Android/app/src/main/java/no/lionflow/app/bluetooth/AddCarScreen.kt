@@ -24,19 +24,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.launch
 import no.lionflow.app.route.RouteService
 import no.lionflow.app.ui.AppViewModel
-import no.lionflow.app.ui.EMPTY_EXPORT
-import no.lionflow.app.ui.ImportFile
 import no.lionflow.app.ui.ScreenColumn
 import no.lionflow.app.ui.components.PrimaryButton
 import no.lionflow.app.ui.components.SecondaryButton
@@ -62,29 +57,20 @@ private fun pairedDevices(ctx: android.content.Context): List<Pair<String, Strin
 fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
     val c = LocalLf.current
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(AddCarState(connection = vm.newCarConnection)) }
+    val s = vm.addCar.state
+    fun edit(change: (AddCarState) -> AddCarState) = vm.addCar.edit(change)
+    val leave = { if (!s.saving) onDone() } // the import runs on; the screen closes when it is done
     var tick by remember { mutableIntStateOf(0) } // bumps after the permission answer, to list the devices
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val devices = remember(tick) { pairedDevices(ctx) }
-    var myp by remember { mutableStateOf<ImportFile?>(null) }
-    val scope = rememberCoroutineScope()
-    val pickMyp = rememberImportPicker { read ->
-        scope.launch {
-            vm.toastText("Loading…") // big files take a few seconds
-            val file = vm.readImport(read)
-            vm.clearMessage()
-            val first = file?.cars?.firstOrNull()
-            if (first == null) vm.toastText(if (file == null) "Couldn't read that file" else if (file.noTrips) EMPTY_EXPORT else "That is not a MyPeugeot export")
-            else { myp = file; s = s.copy(vin = first.vin.uppercase().take(17)) }
-        }
-    }
-    BackHandler { onDone() }
+    val pickMyp = rememberImportPicker { read -> vm.addCar.read(read) }
+    BackHandler { leave() }
 
     ScreenColumn(wide = true) {
         Text("Add a car", style = Type.title, color = c.text)
         for ((conn, label) in listOf(Connection.Online to "Online (connected services)", Connection.Bluetooth to "Bluetooth only")) {
-            Row(Modifier.fillMaxWidth().clickable { s = s.copy(connection = conn) }, verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(s.connection == conn, onClick = { s = s.copy(connection = conn) })
+            Row(Modifier.fillMaxWidth().clickable { edit { it.copy(connection = conn) } }, verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(s.connection == conn, onClick = { edit { it.copy(connection = conn) } })
                 Text(label, style = Type.body, color = c.text)
             }
         }
@@ -93,35 +79,37 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
         } else {
             Text("Bluetooth gives you:", style = Type.small, color = c.muted)
             for (f in AddCarModel.featureOptions(s.energy)) {
-                Row(Modifier.fillMaxWidth().clickable { s = s.copy(features = s.features.toggle(f)) }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(f in s.features, onCheckedChange = { s = s.copy(features = s.features.toggle(f)) })
+                Row(Modifier.fillMaxWidth().clickable { edit { it.copy(features = it.features.toggle(f)) } }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(f in s.features, onCheckedChange = { edit { it.copy(features = it.features.toggle(f)) } })
                     Text(featureLabels.getValue(f), style = Type.body, color = c.text)
                 }
             }
-            Picker("Car's Bluetooth", devices.firstOrNull { it.second == s.deviceAddress }?.first, devices.map { it.first }, translate = false) { s = s.copy(deviceAddress = devices[it].second) }
+            Picker("Car's Bluetooth", devices.firstOrNull { it.second == s.deviceAddress }?.first, devices.map { it.first }, translate = false) { i -> edit { it.copy(deviceAddress = devices[i].second) } }
             if (!RouteService.hasBluetooth(ctx)) {
                 SecondaryButton("Allow Bluetooth to pick your car", Modifier.fillMaxWidth()) { if (Build.VERSION.SDK_INT >= 31) ask.launch(android.Manifest.permission.BLUETOOTH_CONNECT) }
             } else if (devices.isEmpty()) Text("Choose the car's Bluetooth device", style = Type.small, color = c.muted)
-            SecondaryButton("Fill from MyPeugeot export", Modifier.fillMaxWidth()) { pickMyp() }
+            SecondaryButton("Fill from MyPeugeot export", Modifier.fillMaxWidth(), enabled = !s.saving) { pickMyp() }
             val vin = s.vin.trim()
             OutlinedTextField(
-                value = s.vin, onValueChange = { s = s.copy(vin = it.filter { ch -> !ch.isWhitespace() }.take(17).uppercase()) },
-                label = { Text("VIN") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                value = s.vin, onValueChange = { v -> edit { it.copy(vin = v.filter { ch -> !ch.isWhitespace() }.take(17).uppercase()) } },
+                label = { Text("VIN") }, singleLine = true, enabled = !s.vinLocked, modifier = Modifier.fillMaxWidth(),
                 isError = vin.isNotEmpty() && !AddCarModel.vinValid(vin),
-                supportingText = { if (vin.length == 17 && !AddCarModel.vinValid(vin)) Text("That VIN doesn't look right") },
+                supportingText = {
+                    if (vin.length == 17 && !AddCarModel.vinValid(vin)) Text("That VIN doesn't look right")
+                    else AddCarModel.otherCar(s)?.let { Text("This export is for another car (VIN $it). The car will be added without the import.") }
+                },
             )
             val energies = listOf(BtEnergy.Petrol to "Petrol", BtEnergy.Diesel to "Diesel", BtEnergy.Hybrid to "Hybrid", BtEnergy.Electric to "Electric")
-            Picker("Fuel", energies.first { it.first == s.energy }.second, energies.map { it.second }) { s = s.copy(energy = energies[it].first) }
+            Picker("Fuel", energies.first { it.first == s.energy }.second, energies.map { it.second }) { i -> edit { it.copy(energy = energies[i].first) } }
             if (!vm.canAddBtCars) Text("Sign in first, then add your car", style = Type.small, color = c.muted)
             if ((ctx.applicationContext as? no.lionflow.app.LionFlowApp)?.settings?.value?.rememberMe == false) Text(REMEMBER_OFF, style = Type.small, color = c.muted)
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
-            PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) {
-                if (!vm.addBluetoothCar(ready)) return@PrimaryButton
-                myp?.let { m -> vm.viewModelScope.launch { vm.applyImport(m, ready.vin.uppercase()) } }
-                onDone()
-            }
+            if (s.reading) Text("Reading the file…", style = Type.small, color = c.muted)
+            if (s.saving) Text("Loading…", style = Type.small, color = c.muted)
+            if (s.retry) Text("The car was added, but the import did not finish. Tap Save to try again.", style = Type.small, color = c.muted)
+            PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) { vm.addCar.save() }
         }
-        SecondaryButton("Cancel", Modifier.fillMaxWidth()) { onDone() }
+        SecondaryButton("Cancel", Modifier.fillMaxWidth(), enabled = !s.saving) { leave() }
     }
 }
 

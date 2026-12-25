@@ -6,6 +6,11 @@ import no.lionflow.app.model.TripImport
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** What an import file holds. [cars] are its vehicles when it is a MyPeugeot export, else empty. */
+class ImportFile(
+    val rows: List<no.lionflow.app.model.TripImport.Row>, val noTrips: Boolean, val cars: List<MypVehicle>,
+)
+
 data class MypVehicle(
     val vin: String,
     /** This car's trips, as [TripImport] reads them. */
