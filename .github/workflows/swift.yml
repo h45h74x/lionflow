@@ -1,0 +1,29 @@
+name: Swift tests
+on:
+  push:
+    branches: [ "ci/**" ]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: iOS
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -e beta -e rc | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
+          set -o pipefail
+          swift test 2>&1 | tee test.log | grep -E "error:|failed|Executed|warning: unused|Compiling|Build complete" | tail -80
+  oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fixtures from the Android code
+        run: |
+          java -version; kotlinc -version
+          cd iOS/CoreTests/Fixtures; for f in random demo vehicles configs misc otp import; do rm -f ${f}_expected.json; done; cd -
+          bash iOS/oracle/build.sh
+          git diff --stat; git diff --exit-code -- iOS/CoreTests/Fixtures | head -60
