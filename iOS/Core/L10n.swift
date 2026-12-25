@@ -141,17 +141,19 @@ enum L10n {
         placeholder.stringByReplacingMatches(in: t, range: NSRange(location: 0, length: (t as NSString).length), withTemplate: "")
     }
 
-    private static func toRegex(_ t: String) -> NSRegularExpression? {
+    static func toRegex(_ t: String) -> NSRegularExpression? {
         let ns = t as NSString
         var pattern = "\\A"
         var last = 0
+        var seen = Set<String>()
         for m in placeholder.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
             pattern += NSRegularExpression.escapedPattern(for: ns.substring(with: NSRange(location: last, length: m.range.location - last)))
-            pattern += "(?<p" + ns.substring(with: m.range(at: 1)) + ">.+?)"
+            let n = ns.substring(with: m.range(at: 1))
+            // A repeat must hold the same value; a second group of the same name is a syntax error.
+            pattern += seen.insert(n).inserted ? "(?<p" + n + ">.+?)" : "\\k<p" + n + ">"
             last = m.range.location + m.range.length
         }
         pattern += NSRegularExpression.escapedPattern(for: ns.substring(from: last)) + "\\z"
-        // A placeholder used twice gives the same group name twice: such a template is left out, as on Android.
         return try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators])
     }
 
