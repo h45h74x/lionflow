@@ -210,6 +210,8 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     val cfg: BrandConfig get() = StellantisConfig.load(ctx, no.lionflow.app.model.Brand.of(settings.value.brand), settings.value.country)
 
     val isSignedIn: Boolean get() = secure.get(K_REFRESH) != null
+    /** A sign-in is on the phone, whether or not the key store can read it just now. */
+    val hasStoredSignIn: Boolean get() = secure.stored(K_REFRESH) != null
     val customerId: String? get() = secure.get(K_CUSTOMER)
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -238,7 +240,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     suspend fun exchangeCode(code: String) {
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?redirect_uri=${cfg.redirectUri}" +
             "&grant_type=authorization_code&code=${enc(code)}"
-        tokenRequest(url)
+        tokenRequest(url, signIn = true)
     }
 
     /**
@@ -249,21 +251,26 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
      * was started for, even if another car or account was picked while the request was out.
      */
     private suspend fun refreshOauth(prof: String = secure.profile) {
-        val refresh = secure.get(K_REFRESH, prof) ?: run {
-            // Stored but not readable just now (the phone's key store can fail for a moment, e.g. right after an
-            // update or under memory pressure): an error to try again later, never a reason to sign out.
-            if (secure.unreadable(K_REFRESH, prof)) throw java.io.IOException("The stored sign-in couldn't be read just now")
-            throw AuthExpiredException("no refresh token stored")
-        }
+        // Taken before the token is read: whatever changes the sign-in from here on makes the answer stale.
+        val before = secure.stored(K_REFRESH, prof)
+        // Stored but not readable just now (the phone's key store can fail for a moment, e.g. right after an update or
+        // under memory pressure) throws an error to try again later: never a reason to sign out.
+        val token = secure.getOrThrow(K_REFRESH, prof)
+        // Signed in again while the token was read: the answer would be thrown away, so nothing is sent.
+        fun unchanged(since: String?) { if (secure.stored(K_REFRESH, prof) != since) throw IOException("The sign-in changed meanwhile") }
+        unchanged(before)
+        val refresh = token ?: throw AuthExpiredException("no refresh token stored")
         val url = "${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(refresh)}"
         try {
-            tokenRequest(url, prof, oneShot = true)
+            tokenRequest(url, prof, oneShot = true, before = before)
         } catch (e: ApiException) {
             if (tokenIsDead(e)) {
                 // A newer refresh token may have been saved while this one was out: try that one before giving up.
-                val now = secure.get(K_REFRESH, prof)
+                val newer = secure.stored(K_REFRESH, prof)
+                val now = secure.getOrThrow(K_REFRESH, prof)
+                unchanged(newer)
                 if (now != null && now != refresh) {
-                    tokenRequest("${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(now)}", prof, oneShot = true)
+                    tokenRequest("${cfg.oauthUrl}/am/oauth2/access_token?grant_type=refresh_token&refresh_token=${enc(now)}", prof, oneShot = true, before = newer)
                     return
                 }
                 throw AuthExpiredException("renewing the sign-in → ${e.code} · ${e.message.orEmpty().take(300)}")
@@ -286,11 +293,20 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         return e.code == 401 && !m.contains("invalid_client")
     }
 
-    private suspend fun tokenRequest(url: String, prof: String = secure.profile, oneShot: Boolean = false) {
+    private suspend fun tokenRequest(
+        url: String, prof: String = secure.profile, oneShot: Boolean = false,
+        /** A renewal: the stored refresh token it started from. */
+        before: String? = null,
+        signIn: Boolean = false,
+        /** Read here, with the caller's [url]: the account can be switched before the request goes out. */
+        basic: String = cfg.basicToken,
+    ) =
+        // Once asked, the server has given up the old token: a caller that gives up must not stop the new one being saved.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
         val req = Request.Builder().url(url)
             .post(ByteArray(0).toRequestBody(null))
             .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("Authorization", "Basic ${cfg.basicToken}")
+            .header("Authorization", "Basic $basic")
             .build()
         // A renewal is sent once only: the network library would otherwise send it again by itself after a dropped
         // connection, with the refresh token the server may already have swapped for a new one, and that second
@@ -298,19 +314,35 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         val j = Http.json(req, if (oneShot) Http.noRetryClient else Http.client) as? JSONObject ?: throw ApiException(0, "Empty token response")
         val access = j.str("access_token") ?: throw ApiException(0, "No access token in response")
         val expiresIn = j.optLong("expires_in", 3600L)
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            // The new refresh token first, and on disk before anything else: the old one is already dead on the server.
-            j.str("refresh_token")?.let { secure.put(K_REFRESH, it, prof, now = true) }
-            secure.put(K_ACCESS, access, prof)
-            secure.put(K_EXPIRES, (System.currentTimeMillis() + expiresIn * 1000).toString(), prof)
+        // Signed out while the request was out: nothing of the answer may come back.
+        var saved = if (signIn) secure.stored(K_REFRESH, prof) else before
+        val unchanged = { secure.stored(K_REFRESH, prof) == saved }
+        fun gone(): Nothing = throw IOException("Signed out while the sign-in was being renewed")
+        // The new refresh token first, and on disk before anything else: the old one is already dead on the server.
+        j.str("refresh_token")?.let {
+            if (!secure.put(K_REFRESH, it, prof, now = true, signIn = signIn) { signIn || (before != null && unchanged()) }) gone()
+            saved = secure.stored(K_REFRESH, prof)
         }
+        // At a sign-in the refresh token is what counts: if one of these two can't be saved, it is removed and the next
+        // request renews it. A renewal must fail instead, or the empty value would read as signed out.
+        fun save(name: String, value: String) {
+            val written = try {
+                secure.put(name, value, prof, onlyIf = unchanged)
+            } catch (e: Exception) {
+                if (!signIn) throw e
+                secure.put(name, null, prof, onlyIf = unchanged)
+            }
+            if (!written) gone()
+        }
+        save(K_ACCESS, access)
+        save(K_EXPIRES, (System.currentTimeMillis() + expiresIn * 1000).toString())
     }
 
     private suspend fun accessToken(): String = tokenLock.withLock {
         val prof = secure.profile
         val exp = secure.get(K_EXPIRES, prof)?.toLongOrNull() ?: 0L
         if (secure.get(K_ACCESS, prof) == null || System.currentTimeMillis() > exp - 5 * 60_000) refreshOauth(prof)
-        secure.get(K_ACCESS, prof) ?: throw AuthExpiredException()
+        secure.getOrThrow(K_ACCESS, prof) ?: throw AuthExpiredException()
     }
 
     private suspend fun <T> authed(block: suspend (String) -> T): T {
@@ -331,7 +363,7 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
             if (e.code == 401) {
                 // Renew, unless another request already did while this one was out (never two renewals for one token).
                 tokenLock.withLock { if (secure.get(K_ACCESS) == token) refreshOauth() }
-                block(secure.get(K_ACCESS) ?: throw AuthExpiredException())
+                block(secure.getOrThrow(K_ACCESS) ?: throw AuthExpiredException())
             } else throw e
         }
     }
@@ -412,7 +444,10 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
     /** The car chosen in the app (accounts can have several). */
     var selectedVin: String?
         get() = secure.get(K_SELECTED)?.ifEmpty { null }
-        set(v) = secure.put(K_SELECTED, v ?: "")
+        set(v) {
+            // Set from screens with no error handling: losing the choice beats crashing when the key store fails.
+            runCatching { secure.put(K_SELECTED, v ?: "") }
+        }
 
     fun pick(list: List<Vehicle>): Vehicle? = list.firstOrNull { it.vin == selectedVin } ?: list.firstOrNull()
     fun cachedVehicle(): Vehicle? = pick(cachedVehicles())

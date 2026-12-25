@@ -1,0 +1,165 @@
+package no.lionflow.app.api
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import no.lionflow.app.data.Keys
+import no.lionflow.app.data.SecureStore
+import no.lionflow.app.data.SettingsStore
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import java.io.IOException
+import java.security.KeyStoreException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+
+/** Renewing and signing in against a made-up server, with a key store that can be made to fail. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(sdk = [34], application = android.app.Application::class)
+class TokenSaveTest {
+    private class FakeKeys : Keys {
+        @Volatile var key: SecretKey? = null
+        @Volatile var lookupFails = false
+        var creates = 0
+        @Volatile var failAfterCreate = false
+        /** Runs once, at the lookup that many from now. */
+        var onFind: Pair<Int, () -> Unit>? = null
+        override fun find(): SecretKey? {
+            onFind?.let { (n, run) -> if (n > 1) onFind = n - 1 to run else { onFind = null; run() } }
+            return if (lookupFails) throw KeyStoreException("Keystore down") else key
+        }
+        override fun create(): SecretKey {
+            creates++
+            lookupFails = failAfterCreate
+            return KeyGenerator.getInstance("AES").apply { init(256) }.generateKey().also { key = it }
+        }
+    }
+
+    private val keys = FakeKeys()
+    private val app = RuntimeEnvironment.getApplication()
+    private val secure = SecureStore(app, SecureStore.MAIN_FILE, keys) {}
+    private val api = StellantisApi(app, secure, SettingsStore(app))
+
+    /** Runs when the server is asked, before it answers: (request is a token request) -> HTTP code. */
+    private var server: (Boolean) -> Int = { 200 }
+
+    @Before fun setUp() {
+        Http.testClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val token = chain.request().url.encodedPath.endsWith("access_token")
+            val code = server(token)
+            val body = if (token) """{"access_token":"access2","refresh_token":"refresh2","expires_in":3600}""" else "[]"
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }).build()
+        secure.put(StellantisApi.K_REFRESH, "refresh1")
+        secure.put(StellantisApi.K_ACCESS, "access1")
+        secure.put(StellantisApi.K_EXPIRES, "0")
+    }
+
+    @After fun tearDown() { Http.testClient = null }
+
+    private fun failure(block: suspend () -> Unit): Throwable? = runCatching { runBlocking { block() } }.exceptionOrNull()
+
+    @Test fun unreadableAccessTokenAfter401IsNotASignOut() {
+        secure.put(StellantisApi.K_EXPIRES, (System.currentTimeMillis() + 3_600_000).toString())
+        server = { keys.lookupFails = true; 401 }
+        val e = failure { api.loadUserInfo() }
+        assertEquals(e.toString(), true, e is IOException)
+    }
+
+    @Test fun cancelledRenewalStillSavesTheToken() = runBlocking {
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        server = { token -> if (token) { asked.countDown(); answer.await(5, TimeUnit.SECONDS) }; 200 }
+        val job = launch(Dispatchers.Default) { api.loadUserInfo() }
+        asked.await(5, TimeUnit.SECONDS)
+        job.cancel()
+        answer.countDown()
+        job.join()
+        assertEquals("refresh2", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    @Test fun signOutDuringRenewalStaysSignedOut() {
+        server = { token -> if (token) api.signOut(); 200 }
+        val e = failure { api.loadUserInfo() }
+        assertNull(secure.get(StellantisApi.K_REFRESH))
+        assertNull(secure.get(StellantisApi.K_ACCESS))
+        assertEquals(e.toString(), true, e is IOException)
+    }
+
+    @Test fun renewalNeverReplacesAFailingKey() {
+        val good = keys.key
+        server = { keys.key = SecretKeySpec(ByteArray(3), "AES"); 200 }
+        failure { api.loadUserInfo() }
+        assertEquals(1, keys.creates)
+        keys.key = good
+        assertEquals("refresh1", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    @Test fun signInReplacesAFailingKey() {
+        keys.key = SecretKeySpec(ByteArray(3), "AES")
+        assertNull(failure { api.exchangeCode("code") })
+        assertEquals(2, keys.creates)
+        assertEquals("refresh2", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    @Test fun signInStandsWhenOnlyTheAccessTokenCantBeSaved() {
+        keys.key = SecretKeySpec(ByteArray(3), "AES")
+        keys.failAfterCreate = true // the fault is back right after the key is replaced
+        assertNull(failure { api.exchangeCode("code") })
+        // Removed, not left over from the session before.
+        assertNull(secure.stored(StellantisApi.K_ACCESS))
+        assertNull(secure.stored(StellantisApi.K_EXPIRES))
+        keys.lookupFails = false
+        assertEquals("refresh2", secure.get(StellantisApi.K_REFRESH))
+        assertNull(failure { api.loadUserInfo() })
+    }
+
+    @Test fun renewalFailsWhenTheAccessTokenCantBeSaved() {
+        server = { keys.key = null; keys.failAfterCreate = true; 200 }
+        val e = failure { api.loadUserInfo() }
+        assertEquals(e.toString(), true, e is KeyStoreException)
+    }
+
+    @Test fun signInWhileTheTokenIsReadSendsNothing() {
+        var asked = 0
+        server = { asked++; 200 }
+        keys.onFind = 3 to { secure.put(StellantisApi.K_REFRESH, "other") } // expiry, access, then the refresh token
+        val e = failure { api.loadUserInfo() }
+        assertEquals(e.toString(), true, e is IOException)
+        assertEquals(0, asked)
+        assertEquals("other", secure.get(StellantisApi.K_REFRESH))
+    }
+
+    @Test fun signInWhileTheNewerTokenIsReadSendsNothingMore() {
+        var asked = 0
+        server = {
+            asked++
+            secure.put(StellantisApi.K_REFRESH, "newer")
+            keys.onFind = 1 to { secure.put(StellantisApi.K_REFRESH, "newest") }
+            401
+        }
+        val e = failure { api.loadUserInfo() }
+        assertEquals(e.toString(), true, e is IOException)
+        assertEquals(1, asked)
+        assertEquals("newest", secure.get(StellantisApi.K_REFRESH))
+    }
+}
