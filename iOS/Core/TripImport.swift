@@ -107,15 +107,17 @@ enum TripImport {
     /// start, end and distance are exactly the same: rows that are merely close could be two short drives.
     private static func merged(_ rows: [Row]) -> [Row] {
         var out: [Row] = []
+        // Where each row of `out` is, by its start in steps of 4 min: a twin is in the same step or one beside it.
+        // Comparing with every row instead takes half a minute for a file of some thousand trips on a phone.
+        var near: [Int64: [Int]] = [:]
         for r in rows {
             let j = r.json
             let start = j.optLong("start")
             let km = j.optDouble("km")
             let kwh = j.optDouble("kwh")
-            let twin = out.firstIndex { o in
-                let a = o.json
+            func isTwin(_ i: Int) -> Bool {
+                let a = out[i].json
                 let gap = a.optLong("start") - start
-                // Most rows are far apart: leave early, a file holds thousands of them.
                 if abs(gap) > 4 * 60_000 { return false }
                 let energyPair = abs(a.optDouble("km") - km) <= max(1.0, 0.15 * max(a.optDouble("km"), km)) &&
                     ((a.optDouble("kwh") > 0) != (kwh > 0))
@@ -123,7 +125,11 @@ enum TripImport {
                     gap == 0 && a.optLong("end") == j.optLong("end") && a.optDouble("km") == km
                 return energyPair || fuelRepeat
             }
-            guard let t = twin else { out.append(r); continue }
+            // Rounded down also for a start before 1970.
+            let step = start / 240_000 - (start % 240_000 < 0 ? 1 : 0)
+            // The first listed of all that match: each step holds its rows in the order of `out`.
+            let twin = (step - 1...step + 1).compactMap { near[$0]?.first(where: isTwin) }.min()
+            guard let t = twin else { near[step, default: []].append(out.count); out.append(r); continue }
             let a = out[t].json
             fillFuel(a, j)
             if a.optDouble("kwh") <= 0 {
