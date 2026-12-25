@@ -111,6 +111,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             { _ui.value.myLat?.let { la -> _ui.value.myLon?.let { lo -> la to lo } } })
     }
     private var ticker: Job? = null
+    private var customerLoad: Job? = null
+    /** Counts the loads of the customer id: its readers read this too, so the screens draw again once it is there. */
+    private var customerLoads by androidx.compose.runtime.mutableIntStateOf(0)
+    private val customerId: String? get() { customerLoads; return api.customerId }
     private val vehicleMetadataLock = Mutex()
     private val brandingAttempts = HashSet<Pair<String, String>>()
 
@@ -120,7 +124,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Store screenshots: demo without the "Demo mode" banner. */
     var hideDemoBanner by androidx.compose.runtime.mutableStateOf(false)
     /** False when Peugeot has no remote-services link for this car — then don't offer setup at all. */
-    val remotePossible: Boolean get() = api.customerId != null || remote.isSetUp || isDemo
+    val remotePossible: Boolean get() = customerId != null || remote.isSetUp || isDemo
     fun commandLog(): String = energyLog() + remote.log.joinToString("\n").ifEmpty { "No commands sent since the app was opened." }
 
     /**
@@ -826,6 +830,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(status = no.lionflow.app.demo.Demo.status(), lastRefresh = now, now = now) }
             return
         }
+        loadCustomerId()
         viewModelScope.launch {
             _ui.update { it.copy(refreshing = true) }
             val profile = api.profile
@@ -895,6 +900,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 if (_ui.value.refreshing && api.profile == profile) _ui.update { it.copy(refreshing = false) }
             }
+        }
+    }
+
+    /** The screens need the customer id, which a new key leaves unreadable: loaded beside the refresh, which doesn't wait. */
+    private fun loadCustomerId() {
+        if (customerLoad?.isActive == true || !api.needsCustomerId) return
+        customerLoad = viewModelScope.launch {
+            try { api.loadUserInfo() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch } // a dead sign-in is the refresh's to handle
+            customerLoads++
         }
     }
 
