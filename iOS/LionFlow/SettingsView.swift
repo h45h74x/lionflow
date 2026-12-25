@@ -72,7 +72,7 @@ private struct DropdownRow: View {
                     T(subtitle).font(LfType.tiny).foregroundColor(c.muted).multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                T((options.first { $0.0 == selected }?.1 ?? "Never") + " ▾").font(LfType.label).foregroundColor(c.accentInk)
+                T(L10n.tr(options.first { $0.0 == selected }?.1 ?? "Never") + " ▾").font(LfType.label).foregroundColor(c.accentInk)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
