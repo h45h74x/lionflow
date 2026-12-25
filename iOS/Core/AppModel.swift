@@ -1887,13 +1887,14 @@ final class AppModel: ObservableObject {
             return
         }
         let arr = (try? JSONArray(settings.importedTripsJson)) ?? JSONArray()
-        var have = Set(arr.objects().map { $0.optString("id") })
+        var have = Dictionary(arr.objects().map { ($0.optString("id"), $0) }, uniquingKeysWith: { _, last in last })
         var count = 0
         var tagged: [String: String] = [:]
         for r in rows {
             let id = r.json.optString("id")
-            if have.contains(id) { continue }
-            have.insert(id)
+            // A trip already stored keeps its values; only missing litres are added.
+            if let stored = have[id] { TripImport.fillFuel(stored, r.json); continue }
+            have[id] = r.json
             arr.put(r.json)
             count += 1
             if let tag = r.tag { tagged[id] = tag }
@@ -1907,7 +1908,9 @@ final class AppModel: ObservableObject {
             }
         }
         toast("Imported \(count) trips")
-        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(oneCopyPerDrive(ui.trips + loadImportedTrips(), ui.vehicle?.vin)))
+        // The .myp trips are read again from storage, so that litres just filled in show.
+        let others = ui.trips.filter { !$0.id.hasPrefix("myp-") }
+        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(oneCopyPerDrive(others + loadImportedTrips(), ui.vehicle?.vin)))
     }
 
     /// Deletes a trip from the history. Trips from Peugeot's server stay hidden, also when the server sends them again.
