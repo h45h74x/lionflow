@@ -204,7 +204,7 @@ object CarHub {
         if (isDemo(ctx)) {
             // The sample car does as it's told, after a moment, like a real one would.
             _busy.value = true
-            say("$label…", sticky = true)
+            say(no.lionflow.app.ui.l10n.tr(label) + "…", sticky = true)
             scope.launch {
                 delay(1500)
                 no.lionflow.app.demo.Demo.apply(label)
@@ -215,7 +215,7 @@ object CarHub {
             return
         }
         _busy.value = true
-        say("$label…", sticky = true)
+        say(no.lionflow.app.ui.l10n.tr(label) + "…", sticky = true)
         scope.launch {
             val t = Tracker(
                 onProgress = { p -> _message.value = "$label — $p" },

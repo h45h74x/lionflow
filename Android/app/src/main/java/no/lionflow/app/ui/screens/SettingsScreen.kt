@@ -553,7 +553,7 @@ private fun DropdownRow(title: String, subtitle: String, options: List<Pair<Int,
                 Text(title, style = Type.label, color = c.text)
                 Text(subtitle, style = Type.tiny, color = c.muted)
             }
-            Text((options.firstOrNull { it.first == selected }?.second ?: "Never") + " ▾", style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
+            Text(no.lionflow.app.ui.l10n.L10n.tr(options.firstOrNull { it.first == selected }?.second ?: "Never") + " ▾", style = Type.label, color = c.accentInk, modifier = Modifier.padding(start = 12.dp))
         }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { (v, label) ->
