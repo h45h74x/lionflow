@@ -439,12 +439,12 @@ class TripsScreen(ctx: CarContext) : Screen(ctx) {
         val today = day.format(java.util.Date())
         trips.take((max - 1).coerceAtLeast(1)).forEach { t ->
             val start = t.startMillis?.let { java.util.Date(it) }
-            val whenTxt = start?.let { d -> (if (day.format(d) == today) "Today" else day.format(d)) + " " + time.format(d) } ?: "Trip"
+            val whenTxt = start?.let { d -> (if (day.format(d) == today) tr("Today") else day.format(d)) + " " + time.format(d) } ?: tr("Trip")
             val bits = mutableListOf<String>()
             t.durationSec?.takeIf { it > 0 }?.let { sec -> val m = (sec / 60).toInt(); bits += if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" }
             t.avgLPer100?.let { bits += FuelEconomy.format(it, s.fuelEconomyUnit) }
             if (!mildHybrid) t.avgKwhPer100?.let { bits += consumption(it, s) }
-            t.avgSpeedKmh?.takeIf { it > 0 }?.let { v -> bits += if (s.distanceUnit == "mi") "${Math.round(v * 0.621371)} mph avg" else "${Math.round(v)} km/h avg" }
+            t.avgSpeedKmh?.takeIf { it > 0 }?.let { v -> bits += tr(if (s.distanceUnit == "mi") "${Math.round(v * 0.621371)} mph avg" else "${Math.round(v)} km/h avg") }
             list.addItem(Row.Builder().setTitle(tr("$whenTxt · ${fmtDistance(t.distanceKm, s)}"))
                 .addText(tr(bits.joinToString(" · ").ifBlank { "No details" })).build())
         }
