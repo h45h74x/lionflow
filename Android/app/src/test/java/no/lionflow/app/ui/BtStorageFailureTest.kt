@@ -271,15 +271,30 @@ class BtStorageFailureTest {
         assertNull(store.snapshot(vin))
     }
 
-    private fun export() = listOf(MypVehicle(vin, TripImport.parse("""[{"vin":"$vin","trips":[{"id":3,"startDateTime":100,"endDateTime":700,"distance":3}]}]"""), false, "{}", 3))
+    private fun export() = TripImport.parse("""[{"vin":"$vin","trips":[{"id":3,"startDateTime":100,"endDateTime":700,"distance":3}]}]""")
+        .let { ImportFile(it, false, listOf(MypVehicle(vin, it, false, "{}", 3))) }
 
     @Test fun tripsStayWhenTheStatusCannotBeSaved() = runBlocking {
         app.secure.profile = "2"
         val vm = AppViewModel(app)
         disk.failing += SecureBtStorage.FILE
-        importInto(app, car, export(), vm)
+        vm.applyImport(export(), vin)
         assertEquals("Couldn't save on this phone", vm.ui.value.message)
         assertEquals("myp-000001-3", JSONArray(app.settings.importedTripsJson).getJSONObject(0).getString("id"))
+    }
+
+    @Test fun anImportStopsOnAnUnreadableCarOrHistory() = runBlocking {
+        app.secure.profile = "2"
+        val vm = AppViewModel(app)
+        store.merge(vin, trip(1), null, 1)
+        for (key in listOf("snap:$vin", "car:$vin")) for (row in listOf(vin, null)) {
+            val heal = garble(key)
+            vm.clearMessage()
+            vm.applyImport(export(), row)
+            assertEquals(key, "Couldn't save on this phone", vm.ui.value.message)
+            assertEquals(key, "[]", app.settings.importedTripsJson)
+            heal()
+        }
     }
 
     @Test fun theScreensSurviveAStoreThatCannotWrite() = runBlocking {
@@ -291,7 +306,7 @@ class BtStorageFailureTest {
         vm.clearMessage()
         vm.removeBluetoothCar(vin)
         assertNotNull(vm.ui.value.message)
-        importInto(app, car, export(), vm)
+        vm.applyImport(export(), vin)
         app.api.signOut()
         assertEquals(listOf(vin), store.all().map { it.vin })
     }
@@ -304,9 +319,10 @@ class BtStorageFailureTest {
         val before = HashMap(prefs.all)
         vm.addBluetoothCar(car)
         vm.removeBluetoothCar(vin)
-        importInto(app, car, export(), vm)
+        vm.applyImport(export(), vin)
         app.api.signOut()
         assertEquals("nothing is written", before, prefs.all)
+        assertEquals("nothing is stored blindly", "[]", app.settings.importedTripsJson)
     }
 
     /** After a new key nothing of the old Bluetooth data can be read: it goes, and Bluetooth works as with no car. */

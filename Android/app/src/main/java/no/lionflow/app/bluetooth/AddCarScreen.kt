@@ -24,14 +24,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import no.lionflow.app.route.RouteService
 import no.lionflow.app.ui.AppViewModel
+import no.lionflow.app.ui.EMPTY_EXPORT
+import no.lionflow.app.ui.ImportFile
 import no.lionflow.app.ui.ScreenColumn
 import no.lionflow.app.ui.components.PrimaryButton
 import no.lionflow.app.ui.components.SecondaryButton
@@ -61,10 +66,17 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) } // bumps after the permission answer, to list the devices
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val devices = remember(tick) { pairedDevices(ctx) }
-    var myp by remember { mutableStateOf<List<MypVehicle>?>(null) }
-    val pickMyp = rememberMypPicker { vehicles, _ ->
-        myp = vehicles
-        vehicles.firstOrNull()?.vin?.uppercase()?.let { v -> s = s.copy(vin = v.take(17)) }
+    var myp by remember { mutableStateOf<ImportFile?>(null) }
+    val scope = rememberCoroutineScope()
+    val pickMyp = rememberImportPicker { read ->
+        scope.launch {
+            vm.toastText("Loading…") // big files take a few seconds
+            val file = vm.readImport(read)
+            vm.clearMessage()
+            val first = file?.cars?.firstOrNull()
+            if (first == null) vm.toastText(if (file == null) "Couldn't read that file" else if (file.noTrips) EMPTY_EXPORT else "That is not a MyPeugeot export")
+            else { myp = file; s = s.copy(vin = first.vin.uppercase().take(17)) }
+        }
     }
     BackHandler { onDone() }
 
@@ -105,7 +117,7 @@ fun AddCarScreen(vm: AppViewModel, onDone: () -> Unit) {
             val ready = s.copy(vin = s.vin.trim(), name = s.name.trim())
             PrimaryButton("Save", Modifier.fillMaxWidth(), enabled = vm.canAddBtCar(ready)) {
                 if (!vm.addBluetoothCar(ready)) return@PrimaryButton
-                myp?.let { m -> CarSources.store().get(ready.vin.uppercase())?.let { importAsync(ctx, it, m, vm) } }
+                myp?.let { m -> vm.viewModelScope.launch { vm.applyImport(m, ready.vin.uppercase()) } }
                 onDone()
             }
         }

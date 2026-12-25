@@ -34,6 +34,13 @@ class BtCarStore(private val storage: BtStorage) {
     /** The VINs of all cars. Unlike [all] it throws when they can't be read, for a caller that would delete on "no cars". */
     fun vins(): List<String> = storage.keys().filter { it.startsWith(CAR) }.map { it.removePrefix(CAR) }
 
+    /** The cars there are. Throws when that can't be told, for a caller that must not take "can't be read" for "none". */
+    fun presentVins(): List<String> = vins().filter { storage.get(CAR + it) != null }
+
+    /** The VINs removed since the app started, so that work that runs meanwhile keeps nothing of them. */
+    @Volatile var removed = listOf<String>()
+        private set
+
     fun add(car: BtCar) = storage.put(CAR + car.vin, toJson(car))
 
     @Synchronized fun remove(vin: String) {
@@ -42,6 +49,7 @@ class BtCarStore(private val storage: BtStorage) {
         storage.put(SNAP + vin, null)
         storage.put(SEEN + vin, null)
         storage.put(CAR + vin, null)
+        removed = removed + vin
     }
 
     /** The car's permission token. A credential: deleted with the car and when its account signs out. */
@@ -75,11 +83,16 @@ class BtCarStore(private val storage: BtStorage) {
         stored(vin)?.let { add(it.copy(features = features)) }
     }
 
+    /** Counts the snapshot writes: whoever read the cars' trips can tell that they may have changed. */
+    @Volatile var writes = 0
+        private set
+
     fun saveSnapshot(vin: String, statusJson: String?, tripsJson: String?, atMillis: Long) {
         val o = JSONObject().put("at", atMillis)
         statusJson?.let { o.put("status", it) }
         tripsJson?.let { o.put("trips", it) }
         storage.put(SNAP + vin, o.toString())
+        writes++
         CeaLog.add("snapshot saved, ${o.toString().length} bytes")
     }
 
@@ -138,7 +151,7 @@ class BtCarStore(private val storage: BtStorage) {
     fun snapshot(vin: String): BtSnapshot? = runCatching { storedSnapshot(vin) }.getOrNull()
 
     /** Null only when there is none. Throws when it is unreadable or corrupt. */
-    private fun storedSnapshot(vin: String): BtSnapshot? {
+    fun storedSnapshot(vin: String): BtSnapshot? {
         val o = JSONObject(storage.get(SNAP + vin) ?: return null)
         return BtSnapshot(
             o.optString("status").ifEmpty { null }, o.optString("trips").ifEmpty { null },

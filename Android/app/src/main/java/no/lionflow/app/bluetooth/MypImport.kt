@@ -42,7 +42,8 @@ object MypImport {
         }
         // Each car's trips are read on their own, so that two cars' trips are never taken for one.
         val text = o.toString()
-        return MypVehicle(o.getString("vin"), TripImport.parse(text), TripImport.holdsNoTrips(text), newest?.let { status(it, newestEnd!!) }, newestEnd?.toEpochMilli())
+        val trips = TripImport.parse(text)
+        return MypVehicle(o.getString("vin"), trips, trips.isEmpty() && TripImport.holdsNoTrips(text), newest?.let { status(it, newestEnd!!) }, newestEnd?.toEpochMilli())
     }
 
     private fun status(t: JSONObject, end: Instant): String {

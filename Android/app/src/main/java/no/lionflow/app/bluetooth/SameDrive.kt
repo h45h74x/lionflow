@@ -29,17 +29,16 @@ object SameDrive {
     /**
      * For a row of an export: whether the Bluetooth car it names already has that trip, by its number ("myp-<number>",
      * as an older version stored it) or as the same drive. Deleted trips count, as do trips of a car with "Trips"
-     * switched off. Reads every Bluetooth car's snapshot: build it off the main thread.
+     * switched off. Reads every Bluetooth car's snapshot: build it off the main thread. Throws when
+     * one can't be read: taken as empty, its drives would be stored a second time.
      */
     fun carsHave(store: BtCarStore): (TripImport.Row) -> Boolean {
-        val cars = store.all().map { car ->
-            val trips = runCatching {
-                val a = JSONArray(store.snapshot(car.vin)?.tripsJson ?: "[]")
-                (0 until a.length()).map { Trip.parse(a.getJSONObject(it)) }
-            }.getOrDefault(emptyList())
+        val cars = store.presentVins().map { vin ->
+            val a = JSONArray(store.storedSnapshot(vin)?.tripsJson ?: "[]")
+            val trips = (0 until a.length()).map { Trip.parse(a.getJSONObject(it)) }
             val byStart = HashMap<Long, MutableList<Trip>>() // a lookup, as both sides can hold thousands
             for (t in trips) for (at in starts(t.id, t.startMillis)) byStart.getOrPut(at) { ArrayList() }.add(t)
-            Triple("myp-${car.vin.takeLast(6)}-", trips.mapTo(HashSet()) { it.id }, byStart)
+            Triple("myp-${vin.takeLast(6)}-", trips.mapTo(HashSet()) { it.id }, byStart)
         }
         return have@{ row ->
             val id = row.json.optString("id")

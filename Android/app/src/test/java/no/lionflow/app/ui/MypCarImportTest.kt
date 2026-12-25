@@ -1,6 +1,7 @@
 package no.lionflow.app.ui
 
 import android.app.Application
+import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.launch
@@ -55,16 +56,18 @@ class MypCarImportTest {
         vm.loadTrips(); settle(vm)
     }
 
-    private fun import(text: String = sample) {
-        runBlocking { importInto(app, store.get(vin)!!, MypImport.parse(text), vm) }
-        settle(vm)
-    }
-    /** "Import driving data": runs on the main looper, so the test must not block it. */
-    private fun importDrivingData(text: String) {
-        val job = vm.importTripsCsv { text }
+    /** The car row's "Import MyPeugeot export". */
+    private fun start(text: String) = vm.importTripsCsv(vin) { text }
+    private fun finish(job: kotlinx.coroutines.Job) {
         val end = System.currentTimeMillis() + 10_000
         while (!job.isCompleted && System.currentTimeMillis() < end) { settle(vm); Thread.sleep(5) }
         assertEquals("the import finished", true, job.isCompleted)
+        settle(vm)
+    }
+    private fun import(text: String = sample) = finish(start(text))
+    /** "Import driving data": runs on the main looper, so the test must not block it. */
+    private fun importDrivingData(text: String) {
+        finish(vm.importTripsCsv { text })
     }
     private fun reload(): List<String> { vm.loadTrips(); settle(vm); return shown() }
     private fun shown() = vm.ui.value.trips.map { it.id }
@@ -287,7 +290,8 @@ class MypCarImportTest {
         assertEquals(3, count())
     }
 
-    @Test fun aBluetoothImportSaysNoSuccessWhenTheDiskWriteFails() {
+    /** Runs [test] with settings whose writes to disk go through [commit]. */
+    private fun withDisk(commit: (() -> Boolean) -> Boolean, test: () -> Unit) {
         val real = app.getSharedPreferences("lf_settings", android.content.Context.MODE_PRIVATE)
         val good = app.settings
         app.settings = no.lionflow.app.data.SettingsStore(object : android.content.SharedPreferences by real {
@@ -295,22 +299,140 @@ class MypCarImportTest {
                 val e = real.edit()
                 return object : android.content.SharedPreferences.Editor by e {
                     override fun putString(key: String?, value: String?) = also { e.putString(key, value) }
-                    override fun commit() = e.commit() && false
+                    override fun commit() = commit { e.commit() }
                 }
             }
         })
-        try {
-            vm = AppViewModel(app as Application)
-            settle(vm)
-            val said = ArrayList<String>()
-            runBlocking {
-                val watch = launch(kotlinx.coroutines.Dispatchers.Unconfined) { vm.ui.collect { s -> s.message?.let(said::add) } }
-                importInto(app, store.get(vin)!!, MypImport.parse(sample), vm)
-                watch.cancel()
+        try { vm = AppViewModel(app as Application); settle(vm); test() } finally { app.settings = good }
+    }
+
+    @Test fun aBluetoothImportSaysNoSuccessWhenTheDiskWriteFails() = withDisk({ write -> write() && false }) {
+        import()
+        assertEquals("Couldn't save on this phone", vm.ui.value.message)
+        assertEquals("no status before the trips are on disk", null, store.snapshot(vin))
+    }
+
+    private val removed = "The car was removed. Nothing was imported."
+    private fun assertGone() {
+        assertEquals(null, store.get(vin))
+        assertEquals(null, store.snapshot(vin))
+        assertEquals(emptyList<String>(), imported())
+        assertEquals(removed, vm.ui.value.message)
+    }
+
+    @Test fun aCarRemovedWhileItsImportRunsStaysRemoved() {
+        for (drivingData in listOf(false, true)) {
+            clear()
+            val job = if (drivingData) vm.importTripsCsv { sample } else start(sample)
+            vm.removeBluetoothCar(vin)
+            finish(job)
+            assertGone()
+        }
+    }
+
+    /** Runs [action] while the import [start] waits for its trips to reach the disk, then hands over to [check]. */
+    private fun duringFlush(start: () -> kotlinx.coroutines.Job, action: () -> Unit, check: () -> Unit) {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val flushing = java.util.concurrent.CountDownLatch(1)
+        withDisk({ write ->
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { flushing.countDown(); gate.await() }
+            write()
+        }) {
+            val job = start()
+            while (flushing.count > 0) { settle(vm); Thread.sleep(5) }
+            action()
+            gate.countDown()
+            finish(job)
+            check()
+        }
+    }
+
+    @Test fun aCarRemovedDuringTheFlushStaysRemoved() = duringFlush({ start(sample) }, { vm.removeBluetoothCar(vin) }) { assertGone() }
+
+    @Test fun aCarRemovedAndAddedAgainDuringItsImportKeepsNothing() = duringFlush({ start(sample) }, { vm.removeBluetoothCar(vin); vm.addBluetoothCar(car) }) {
+        assertEquals(emptyList<String>(), imported())
+        assertEquals(null, store.snapshot(vin))
+        assertEquals(removed, vm.ui.value.message)
+    }
+
+    @Test fun theNumbersCountOnlyTheTripsStillThereAfterTheFlush() {
+        val other = JSONArray(sample).getJSONObject(0).put("vin", "VF3OTHER000000001")
+        val two = JSONArray(sample).put(other).toString()
+        duringFlush({ vm.importTripsCsv { two } }, { vm.removeBluetoothCar(vin) }) {
+            assertEquals(3, imported().size)
+            assertEquals("Imported 3 trips", vm.ui.value.message)
+        }
+    }
+
+    @Test fun aFileWithTheVinInLowerCaseBringsTheStatusToo() {
+        import(sample.replace(vin, vin.lowercase()))
+        assertEquals(MypImport.parse(sample).single().statusJson, store.snapshot(vin)?.statusJson)
+    }
+
+    @Test fun anEmptyListSaysSoOnTheCarRowToo() {
+        import("[]")
+        assertEquals("That file holds no trips: the official app exported an empty list.", vm.ui.value.message)
+    }
+
+    @Test fun drivesArrivingDuringTheReadAreReadAgainOffTheMainThread() {
+        val real = SecureBtStorage(app)
+        var watching = false
+        var sent = false
+        var readOnMain = 0
+        lateinit var cars: BtCarStore
+        cars = BtCarStore(object : BtStorage by real {
+            override fun get(key: String): String? {
+                val value = real.get(key)
+                if (watching && key.startsWith("snap:")) {
+                    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) { if (app.settings.importedTripsJson == "[]") readOnMain++ }
+                    else if (!sent) { sent = true; cars.merge(vin, listOf(carTrip), null, 2) }
+                }
+                return value
             }
-            assertEquals(true, "Couldn't save on this phone" in said)
-            assertEquals(emptyList<String>(), said.filter { it.startsWith("Imported") || it.startsWith("No new") })
-        } finally { app.settings = good }
+        })
+        CarSources.init(cars, { app.api.selectedVin }, { app.api.customerId }, { app.api.isSignedIn }, { app.api.blankStatus(BtVehicles.toVehicle(it)) })
+        cars.merge(vin, emptyList(), null, 1)
+        watching = true
+        import()
+        assertEquals(true, sent)
+        assertEquals(0, readOnMain)
+        assertEquals("the drive that arrived is not stored twice", 2, imported().size)
+    }
+
+    @Test fun anImportLeavesTheSelectedCarAndLaterEditsAlone() {
+        val second = car.copy(vin = "VF3SECOND00000000")
+        store.add(second)
+        val job = start(sample)
+        vm.addBluetoothCar(second)
+        store.setFeatures(vin, emptySet())
+        finish(job)
+        assertEquals(second.vin, vm.ui.value.vehicle?.vin)
+        assertEquals(emptySet<BtFeature>(), store.get(vin)!!.features)
+        assertEquals(3, imported().size)
+    }
+
+    @Test fun anExportWithAByteOrderMarkOrInUtf16Works() {
+        for (bytes in listOf(("\uFEFF" + sample).toByteArray(), sample.toByteArray(Charsets.UTF_16))) {
+            clear()
+            import(no.lionflow.app.model.TripImport.decode(bytes))
+            assertEquals(3, imported().size)
+        }
+    }
+
+    /** The car hands a drive over at any point of a running import: it is stored once. */
+    @Test fun aDriveTheCarSendsWhileItsImportRunsIsStoredOnce() {
+        for (steps in 0..5) {
+            clear()
+            val job = start(sample)
+            repeat(steps) { Thread.sleep(200); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).runOneTask() }
+            Thread.sleep(200)
+            val trip = JSONObject().put("CEA.SmartApps.TripNumber", 5)
+                .put("CEA.SmartApps.TripStart.Time", trueTime.first).put("CEA.SmartApps.TripEnd.Time", trueTime.second)
+                .put("CEA.SmartApps.TripStart.Mileage", "10000").put("CEA.SmartApps.TripEnd.Mileage", "10010.0")
+            BtWiring.saveTrip(app.api, store.get(vin)!!, trip)
+            finish(job)
+            assertEquals("after $steps steps: ${snapshotIds()} ${imported()}", 3, snapshotIds().size + imported().size)
+        }
     }
 
     @Test fun importsShowWithTripsSwitchedOff() {

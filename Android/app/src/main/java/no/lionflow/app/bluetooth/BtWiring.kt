@@ -40,10 +40,14 @@ object BtWiring {
         var allowed = false
         // A drive that an export brought first stays there; the car's status after it is still news.
         val id = t.trip.getString("id")
-        val stored = CarSources.store().snapshot(car.vin)?.tripsJson?.contains("\"$id\"") == true
-        val fromImport = !stored && SameDrive.imported(imports(), car.vin, t.trip)
-        val new = if (fromImport) emptyList() else listOf(t.trip)
-        val added = CarSources.store().mergeIf(car.vin, new, t.status, t.statusAt) { owns(api, car).also { allowed = it } }
+        var fromImport = false
+        // One step against an import, which looks here before it stores a drive.
+        val added = synchronized(CarSources.store()) {
+            val stored = CarSources.store().snapshot(car.vin)?.tripsJson?.contains("\"$id\"") == true
+            fromImport = !stored && SameDrive.imported(imports(), car.vin, t.trip)
+            val new = if (fromImport) emptyList() else listOf(t.trip)
+            CarSources.store().mergeIf(car.vin, new, t.status, t.statusAt) { owns(api, car).also { allowed = it } }
+        }
         if (added == null) {
             CeaLog.add(if (allowed) "trip from the car: nothing new to store" else "trip from the car: car removed or signed out")
         } else {
