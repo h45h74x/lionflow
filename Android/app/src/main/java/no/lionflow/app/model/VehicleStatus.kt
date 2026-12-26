@@ -49,7 +49,7 @@ data class VehicleStatus(
     val isMildHybrid: Boolean = false,
     // More of what the car reports. Surfacing these came from lionCar, the iPhone port of LionFlow.
     val heading: Double? = null,                    // the way the car points, in degrees (0 = north)
-    val signalQuality: Int? = null,                 // the car's mobile signal with its last position, 0 to 31 (see [Signal])
+    val signalQuality: Int? = null,                 // how good the car's GPS signal was at its last position; Stellantis gives no scale (nearly always 9)
     val privacyState: String? = null,               // None | Geolocation | Full
     val fogLightsOn: List<String> = emptyList(),    // "Front", "Rear" … for each fog light that is on
     val alarmOn: Boolean? = null,
@@ -194,7 +194,7 @@ data class VehicleStatus(
             )
         }
 
-        /** The car's mobile signal from lastPosition › properties: 0 to 31, or null (99 means unknown). */
+        /** The car's GPS signal quality from lastPosition › properties: 0 to 31, or null (99 means unknown). */
         fun signalQuality(props: JSONObject?): Int? = props?.num("signalQuality")?.takeIf { it in 0.0..31.0 }?.toInt()
 
         /** "PT7H30M" -> (7, 30) */

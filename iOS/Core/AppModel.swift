@@ -245,7 +245,7 @@ final class AppModel: ObservableObject {
             sb += "Energy \(st.energyType) · battery \(pct) % · capacity \(num(st.capacityKwh)) kWh · residual \(num(st.residualKwh))\n"
             sb += "Charging \(st.chargingStatus ?? "null") · \(st.chargeType ?? "null") · plugged \(st.plugged) · preheat \(st.preconditioningOn) · ignition \(st.ignition ?? "null")\n"
             sb += "Car reported \(st.updatedAtMillis.map { AppModel.stamp($0) } ?? "null")\n"
-            sb += "Mobile signal \(st.signalQuality.map { String($0) } ?? "null") (bars \(Signal.bars(st.signalQuality).map { String($0) } ?? "null"))\n"
+            sb += "GPS signal \(st.signalQuality.map { String($0) } ?? "null")\n"
         }
         sb += "Remote control set up: \(remoteReady)\n"
         sb += "Trips: \(ui.trips.count) shown, server none-found \(tripsNone), logged from the car \(CarTrips.list().count)\n\n"

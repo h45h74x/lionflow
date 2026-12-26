@@ -47,7 +47,7 @@ struct VehicleStatus: Equatable {
     var fuelRangeKm: Double? = nil
     var isMildHybrid: Bool = false
     var heading: Double? = nil            // the way the car points, in degrees (0 = north)
-    var signalQuality: Int? = nil         // the car's mobile signal with its last position, 0 to 31 (see `Signal`)
+    var signalQuality: Int? = nil         // how good the car's GPS signal was at its last position (see `Signal`)
     var privacyState: String? = nil       // None | Geolocation | Full
     var fogLightsOn: [String] = []        // "Front", "Rear" … for each fog light that is on
     var alarmOn: Bool? = nil
