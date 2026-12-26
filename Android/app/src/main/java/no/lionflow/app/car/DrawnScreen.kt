@@ -181,13 +181,20 @@ internal abstract class DrawnScreen(ctx: CarContext, protected val ui: CarUi) : 
         if (icons != hostIcons || chars != hostChars) { hostIcons = icons; hostChars = chars; redraw() }
         // If Android Auto won't take the buttons as they are: first without their own colours (some versions don't
         // take a colour on these buttons), then only the icons, without being kept on show.
-        return try { template(shownBtns, true) } catch (e: Exception) {
-            ui.log("template of ${javaClass.simpleName}", e)
+        return try { template(shownBtns, true, colours) } catch (e: Exception) {
+            // Only the colours: known, and not tried again.
+            if (colours && e is IllegalArgumentException && e.message.orEmpty().contains("color", true)) colours = false
+            else ui.log("template of ${javaClass.simpleName}", e)
             try { template(shownBtns, true, colours = false) } catch (e2: Exception) {
                 ui.log("template of ${javaClass.simpleName} without colours", e2)
                 template(shownBtns.filter { it.title == null }.ifEmpty { listOf(Btn(R.drawable.ic_car_refresh) { CarHub.refresh(carContext, force = true) }) }, false)
             }
         }
+    }
+
+    private companion object {
+        /** Whether this Android Auto takes a colour on the buttons. */
+        var colours = true
     }
 
     private fun template(btns: List<Btn>, full: Boolean, colours: Boolean = true): Template {

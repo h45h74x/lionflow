@@ -70,7 +70,7 @@ internal object Drive {
  */
 internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     private val map = NavMap(ctx, lifecycleScope, { what, e -> ui.log(what, e) }, { redraw() }, NavWorld(ctx, { what, e -> ui.log(what, e) }) { redraw() })
-        .also { it.tilt = CarHub.app(ctx).settings.raw(FLAT) != "1" }
+        .also { it.tilt = CarHub.app(ctx).settings.raw(NavMap.FLAT) != "1" }
     private var seen = ""
     private var over = ""
 
@@ -121,7 +121,7 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     private fun overlay(): String { val b = battery(); return "${speed()?.let { (it * (if (NavLink.miles(carContext)) 2.23694f else 3.6f)).roundToInt() }}:${b?.first?.name}:${b?.second?.roundToInt()}:${CarTheme.refresh(carContext).dark}:${CarMap.satellite(carContext)}" }
 
     override fun under(c: Context): View? = map.world?.view(c)
-    override fun shown() { map.on = true; Navigator.onScreen = true }
+    override fun shown() { map.tilt = CarHub.app(carContext).settings.raw(NavMap.FLAT) != "1"; map.on = true; Navigator.onScreen = true }
     override fun hidden() { map.hide(); Navigator.onScreen = false }
 
     override val themeButton: Boolean get() = false
@@ -149,7 +149,7 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         return listOf(
             Btn(R.drawable.ic_car_plus) { if (map.closer < 3) map.closer++; redraw() },
             Btn(R.drawable.ic_car_minus) { if (map.closer > -9) map.closer--; redraw() },
-            Btn(if (map.tilt) R.drawable.ic_car_2d else R.drawable.ic_car_3d) { map.tilt = !map.tilt; CarHub.app(carContext).settings.setRaw(FLAT, if (map.tilt) "" else "1"); invalidate(); redraw() },
+            Btn(if (map.tilt) R.drawable.ic_car_2d else R.drawable.ic_car_3d) { map.tilt = !map.tilt; CarHub.app(carContext).settings.setRaw(NavMap.FLAT, if (map.tilt) "" else "1"); invalidate(); redraw() },
             Btn(R.drawable.ic_car_route) { overview() },
         )
     }
@@ -224,7 +224,7 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
 
     override fun tapped(key: String) {}
 
-    private companion object { const val LANES_M = 700.0; const val FLAT = "navFlat" }
+    private companion object { const val LANES_M = 700.0 }
 }
 
 /** The choices while navigating: what to avoid, the map's look, and the next stop. */
@@ -255,7 +255,10 @@ internal class NavLookScreen(ctx: CarContext) : Screen(ctx) {
             .setToggle(Toggle.Builder { on -> CarMap.setSatellite(carContext, on) }.setChecked(CarMap.satellite(carContext)).build()).build())
         list.addItem(Row.Builder().setTitle(tr("Plain grey buildings")).addText(tr("Without colours and windows"))
             .setToggle(Toggle.Builder { on -> set.update { it.copy(mapPlain = on) } }.setChecked(v.mapPlain).build()).build())
-        list.addItem(Row.Builder().setTitle(tr("Light or dark look")).setOnClickListener { CarTheme.toggle(carContext); invalidate() }.build())
+        list.addItem(Row.Builder().setTitle(tr("Seen straight from above"))
+            .setToggle(Toggle.Builder { on -> set.setRaw(NavMap.FLAT, if (on) "1" else "") }.setChecked(set.raw(NavMap.FLAT) == "1").build()).build())
+        list.addItem(Row.Builder().setTitle(tr("Dark mode")).addText(tr(CarTheme.CHOICES.firstOrNull { it.first == CarTheme.choice(carContext) }?.second ?: "Automatic")).setBrowsable(true)
+            .setOnClickListener { screenManager.push(PickScreen(carContext, "Dark mode", CarTheme.CHOICES.map { Triple(it.first, it.second, null) }, { CarTheme.choice(carContext) }) { k -> CarTheme.choose(carContext, k) }) }.build())
         list.addItem(Row.Builder().setTitle(tr("Type of car")).addText(tr(NavWorld.KINDS.firstOrNull { it.first == v.mapCar }?.second ?: "SUV")).setBrowsable(true)
             .setOnClickListener { screenManager.push(PickScreen(carContext, "Type of car", NavWorld.KINDS.map { Triple(it.first, it.second, null) }, { set.value.mapCar }) { k -> set.update { it.copy(mapCar = k) } }) }.build())
         list.addItem(Row.Builder().setTitle(tr("Colour of the car")).addText(tr(NavWorld.PAINTS.firstOrNull { it.first == v.mapCarPaint }?.second?.first ?: "White")).setBrowsable(true)

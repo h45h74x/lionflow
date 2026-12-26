@@ -34,6 +34,8 @@ import kotlin.math.pow
 internal class NavMap(private val ctx: Context, private val scope: CoroutineScope, private val log: (String, Throwable?) -> Unit, private val redraw: () -> Unit, /** The 3D world this map is shown in, where there is one; the map here is then only drawn until that is ready. */ val world: NavWorld? = null) {
     /** 3D: seen from behind the car. */
     var tilt = false
+    /** The setting for the map seen straight from above ("1"). */
+    companion object { const val FLAT = "navFlat" }
     /** Steps closer (+) or further out (−) than the zoom that follows the speed. */
     var closer = 0
     /** The whole way that is left, north up. */

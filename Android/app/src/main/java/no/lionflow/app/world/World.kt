@@ -69,6 +69,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
     /** Steps closer (+) or further out (−). */
     var closer = 0
     /** Seen from above, as on an ordinary map. */
+    /** Seen straight from above. */
     var flat = false
     /** How much is drawn, 0–[MOST]. */
     var level = 2; set(v) { val n = v.coerceIn(0, MOST); if (n != field) { field = n; dropShadow() } }
@@ -479,7 +480,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         if (r != null && s != null && t != null && t - s in -12.0..240.0) { val k = ((230 - (t - s)) / 130).coerceIn(0.0, 1.0); wantR += 0.27 * k; wantD *= 1 + 0.22 * k }
         // Further out it is looked at from higher up, as on a map.
         wantR += ((wantD - 60) / 500).coerceIn(0.0, 1.1)
-        if (flat) { wantD = (170.0 + simV * 9) * far; wantR = 5.5 }
+        if (flat) { wantD = (170.0 + simV * 9) * far; wantR = 40.0 }
         // In a tunnel it is looked at from above, as there is nothing to see from the road.
         if (under != null && !flat) { wantD = (95.0 + simV * 2.2) * far; wantR = 2.1 }
         val k = if (first) 1.0 else 1 - exp(-dt * 1.7)
@@ -791,7 +792,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         val r = route ?: return; val s = simAlong ?: return; val t = turnAt ?: return
         val left = t - s; if (left > 520 || left < -30) return
         // Bigger the further off it is, so it can be seen from afar.
-        val big = Math.round(max(dist / 34, (left + dist) / 74).coerceIn(1.0, 5.0) * 2).toInt()
+        val big = Math.round((if (flat) dist / 150 else max(dist / 34, (left + dist) / 74)).coerceIn(1.0, 5.0) * 2).toInt()
         if (arrowFor != t || arrowBig != big) {
             arrowFor = t; arrowBig = big; arrowX = carX; arrowY = carY; arrowShape?.free(); arrowShape = null
             val k = big / 2.0; val a = max(0.0, t - 19 * k); val b = min(r.end, t + 15 * k); val n = 40

@@ -386,6 +386,11 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         PaintRow(s.mapCarPaint) { v -> set { it.copy(mapCarPaint = v) } }
                         ToggleRow("Plain grey buildings", "Without colours and windows", s.mapPlain) { v -> set { it.copy(mapPlain = v) } }
                         val here = androidx.compose.ui.platform.LocalContext.current
+                        val raw = (here.applicationContext as no.lionflow.app.LionFlowApp).settings
+                        var above by remember { mutableStateOf(raw.raw(no.lionflow.app.car.NavMap.FLAT) == "1") }
+                        ToggleRow("Seen straight from above", "The map in Android Auto while you navigate", above) { v -> above = v; raw.setRaw(no.lionflow.app.car.NavMap.FLAT, if (v) "1" else "") }
+                        val looks = no.lionflow.app.car.CarTheme.CHOICES; var look by remember { mutableStateOf(no.lionflow.app.car.CarTheme.choice(here)) }
+                        DropdownRow("Dark mode", "In Android Auto", looks.mapIndexed { i, k -> i to no.lionflow.app.ui.l10n.L10n.tr(k.second) }, looks.indexOfFirst { it.first == look }.coerceAtLeast(0)) { i -> look = looks[i].first; no.lionflow.app.car.CarTheme.choose(here, look) }
                         var alert by remember { mutableStateOf(no.lionflow.app.nav.Navigator.alertOn(here)) }
                         ToggleRow("Alert sound before turns", "When another app is on the screen", alert, showDivider = false) { v -> alert = v; no.lionflow.app.nav.Navigator.setAlert(here, v) }
                     }

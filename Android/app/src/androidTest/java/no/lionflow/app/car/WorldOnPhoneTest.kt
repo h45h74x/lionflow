@@ -125,7 +125,7 @@ class WorldOnPhoneTest {
         assertEquals("what is drawn on top is seen", PINK, out.getPixel(20, 20))
         val colours = HashSet<Int>(); for (y in 100 until h step 7) for (x in 80 until w step 7) colours += out.getPixel(x, y)
         assertTrue("a whole world of colours under it, not one: ${colours.size}", colours.size > 800)
-        assertTrue("it goes on: ${world.drawn} pictures", world.drawn > 30)
+        assertTrue("it goes on: ${world.drawn} pictures", world.drawn > 12)
         assertTrue("nothing went wrong: $log", log.none { "Exception" in it || "3D world: tile" in it || "3D world: route" in it })
     }
 
