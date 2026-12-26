@@ -384,6 +384,10 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         DropdownRow("Your car on the map", "On the 3D map in Android Auto while you navigate", kinds.mapIndexed { i, k -> i to no.lionflow.app.ui.l10n.L10n.tr(k.second) },
                             kinds.indexOfFirst { it.first == s.mapCar }.coerceAtLeast(0)) { i -> set { it.copy(mapCar = kinds[i].first) } }
                         PaintRow(s.mapCarPaint) { v -> set { it.copy(mapCarPaint = v) } }
+                        ToggleRow("Plain grey buildings", "Without colours and windows", s.mapPlain) { v -> set { it.copy(mapPlain = v) } }
+                        val here = androidx.compose.ui.platform.LocalContext.current
+                        var alert by remember { mutableStateOf(no.lionflow.app.nav.Navigator.alertOn(here)) }
+                        ToggleRow("Alert sound before turns", "When another app is on the screen", alert, showDivider = false) { v -> alert = v; no.lionflow.app.nav.Navigator.setAlert(here, v) }
                     }
                     GroupCard {
                         LinkRow("Buttons at the top right", "Which round buttons the start screen in the car has, and their order", LfIcons.Car) { editCarButtons = true }

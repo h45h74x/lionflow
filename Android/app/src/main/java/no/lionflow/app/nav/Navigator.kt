@@ -39,7 +39,8 @@ object Navigator {
     enum class Phase { LOCATING, ROUTING, DRIVING, ARRIVED, FAILED }
 
     /** Where the car is: from the phone's GPS, or made up while a test drive runs. */
-    class Pos(val lat: Double, val lon: Double, val speed: Double?, val bearing: Double?, val accuracy: Double, /** SystemClock.elapsedRealtime() */ val at: Long)
+    class Pos(val lat: Double, val lon: Double, val speed: Double?, val bearing: Double?, val accuracy: Double, /** SystemClock.elapsedRealtime() */ val at: Long,
+        /** Worked out in a tunnel, and not to move on until there are satellites again. */ val waits: Boolean = false)
 
     class State(
         val phase: Phase,
@@ -99,6 +100,7 @@ object Navigator {
     // ---------------- choices ----------------
 
     private const val VOICE_OFF = "navVoiceOff"
+    private const val ALERT_OFF = "navAlertOff"
     private const val AVOID = "navAvoid"
     private const val RESUME = "navResume"
 
@@ -108,6 +110,12 @@ object Navigator {
         if (!on) voice?.hush()
         push(_state.value)
     }
+
+    /** Whether Android Auto may show a turn that is close on top of other apps, which it does with a sound of its own. */
+    fun alertOn(ctx: Context): Boolean = (ctx.applicationContext as LionFlowApp).settings.raw(ALERT_OFF) != "1"
+    fun setAlert(ctx: Context, on: Boolean) = (ctx.applicationContext as LionFlowApp).settings.setRaw(ALERT_OFF, if (on) "" else "1")
+    /** LionFlow's own map shows in the car now: the turn is seen there, so no alert is needed. */
+    var onScreen = false
 
     /** What to avoid: any of "t" (tolls), "h" (motorways) and "f" (ferries). */
     fun avoids(ctx: Context, what: Char): Boolean = what in (ctx.applicationContext as LionFlowApp).settings.raw(AVOID)
@@ -162,7 +170,7 @@ object Navigator {
 
     private fun end() {
         routeJob?.cancel(); driveJob?.cancel(); routeJob = null; driveJob = null
-        tracker = null; speech = null
+        tracker = null; speech = null; coastJob?.cancel(); coastJob = null
         unlisten()
         // What is being said ("You have arrived") may be said to the end.
         val v = voice; voice = null
@@ -225,6 +233,27 @@ object Navigator {
         override fun onProviderDisabled(p: String) {}
     }
     private var gpsAt = 0L
+    /** Goes on along the route where there are no satellites, as in a tunnel. */
+    private val coast = NavCoast()
+    private var coastJob: Job? = null
+
+    /** The tunnels ahead on [r], when the map knows them. */
+    fun tunnels(r: NavRoute, list: List<Pair<Double, Double>>) { if (tracker?.r === r) coast.tunnels(list, SystemClock.elapsedRealtime()) }
+
+    private fun coasting(t: NavTracker) {
+        coastJob?.cancel(); coast.forget()
+        coastJob = scope.launch {
+            while (isActive && tracker === t) {
+                delay(1_000L)
+                if (testDrive || _state.value?.phase != Phase.DRIVING) continue
+                val was = coast.guessing; val car = CarHub.carSpeed()
+                val m = coast.next(car, SystemClock.elapsedRealtime(), t.r.m[t.r.ends[t.leg.coerceAtMost(t.r.ends.size - 1)]] - 90.0) ?: continue
+                if (!was) app?.remote?.addLog("Navigation: no satellites, goes on along the route")
+                val (i, f) = t.r.at(m)
+                moved(Pos(t.r.lat[i] + (t.r.lat[i + 1] - t.r.lat[i]) * f, t.r.lon[i] + (t.r.lon[i + 1] - t.r.lon[i]) * f, coast.pace(car), t.r.headingAt(m), 10.0, SystemClock.elapsedRealtime(), coast.waits), guessed = true)
+            }
+        }
+    }
 
     private fun seen(l: Location) {
         val now = SystemClock.elapsedRealtime()
@@ -232,6 +261,11 @@ object Navigator {
         // The mobile network's guess only counts while there is no GPS (in a garage, before the first fix).
         else if (now - gpsAt < 15_000L) return
         if (testDrive && _state.value?.phase == Phase.DRIVING) return
+        val t = tracker
+        if (t != null && _state.value?.phase == Phase.DRIVING) {
+            val x = NavTracker.Fix(l.latitude, l.longitude, if (l.hasSpeed()) l.speed.toDouble() else null, if (l.hasBearing() && l.speed > 1.5f) l.bearing.toDouble() else null, l.accuracy.toDouble())
+            if (!coast.believes(x, l.provider == LocationManager.GPS_PROVIDER, t.off(x, coast.since), now)) return
+        }
         moved(Pos(l.latitude, l.longitude, if (l.hasSpeed()) l.speed.toDouble() else null, if (l.hasBearing() && l.speed > 1.5f) l.bearing.toDouble() else null, l.accuracy.toDouble(), now))
     }
 
@@ -297,7 +331,7 @@ object Navigator {
         }
         tries = 0
         val t = NavTracker(r)
-        tracker = t
+        tracker = t; coasting(t)
         speech = NavSpeech(r, NavWords.of(voice?.lang ?: lang), miles, own = (voice?.lang ?: lang) != lang)
         val p = t.update(NavTracker.Fix(from.lat, from.lon, from.speed, from.bearing, from.accuracy))
         val now = _state.value ?: return
@@ -356,12 +390,15 @@ object Navigator {
 
     // ---------------- on the way ----------------
 
-    private fun moved(x: Pos) {
+    private fun moved(x: Pos, guessed: Boolean = false) {
         _pos.value = x
         val s = _state.value ?: return
         if (s.phase != Phase.DRIVING) return
         val t = tracker ?: return
-        val p = t.update(NavTracker.Fix(x.lat, x.lon, x.speed, x.bearing, x.accuracy))
+        val was = coast.guessing && !guessed
+        val p = t.update(NavTracker.Fix(x.lat, x.lon, x.speed, x.bearing, x.accuracy), if (was) coast.since else null)
+        if (was) app?.remote?.addLog("Navigation: satellites again, ${Math.round(p.along - (s.progress?.along ?: p.along))} m from the guess")
+        if (!guessed) { if (p.offM < 40.0) coast.sure(p.along, x.speed, CarHub.carSpeed(), SystemClock.elapsedRealtime()) else coast.beside() }
         var next = s.with(progress = p)
         p.reached?.let {
             val left = t.r.points.drop(p.leg)
@@ -390,7 +427,7 @@ object Navigator {
         s ?: return
         if (!s.active) return
         listener?.changed(s)
-        app?.let { NavService.show(it, s, pop) }
+        app?.let { NavService.show(it, s, pop && !onScreen && alertOn(it)) }
     }
 
     // ---------------- test drive ----------------

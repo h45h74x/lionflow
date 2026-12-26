@@ -60,7 +60,11 @@ class NavTracker(val r: NavRoute) {
 
     private fun indexAt(metres: Double) = r.at(metres).first
 
-    fun update(x: Fix): Progress {
+    /** How far a position is from the route around where the car is (or [since] a place further back). */
+    fun off(x: Fix, since: Double = along): Double = match(x, indexAt(minOf(since, along) - 80.0), indexAt(along + 2_000.0))?.d ?: Double.MAX_VALUE
+
+    /** [since]: the place on the route the last sure position was at, when those after it were guessed (in a tunnel). */
+    fun update(x: Fix, since: Double? = null): Progress {
         val speed = x.speed ?: 0.0
         val loose = max(45.0, minOf(x.accuracy * 1.5, 90.0))
         // First near where the car was (a little back, and as far on as it can have come), so a road passed twice isn't mixed up.
@@ -70,6 +74,11 @@ class NavTracker(val r: NavRoute) {
             // Further on along the same part of the trip, or later parts: joined again after a detour.
             val g = match(x, indexAt(along), r.size - 2)
             if (g != null && g.d < 30.0 && (g.turn == null || g.turn < 60.0)) m = g
+        }
+        if ((m == null || m.d > loose) && since != null) {
+            // The guess was too far on: somewhere between the last sure place and it.
+            val g = match(x, indexAt(since - 80.0), indexAt(along))
+            if (g != null && g.d < loose && (g.turn == null || g.turn < 60.0)) m = g
         }
         val hit = m ?: Match(seg, 0.0, Double.MAX_VALUE, null)
         val on = hit.d <= loose

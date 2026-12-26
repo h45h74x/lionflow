@@ -9,6 +9,7 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -147,16 +148,17 @@ class TileData(val z: Int, val x: Int, val y: Int, val size: Double, val cells: 
 /** Turns the map data of a tile into shapes. */
 /**
  * [dots]: how many dots the ground's picture has each way. [bake]: which way the shadows fall (east, north: metres for each
- * metre of height), to paint them on the ground for phones that can't work them out in every picture.
+ * metre of height), to paint them on the ground for phones that can't work them out in every picture. [plain]: houses as
+ * grey blocks, without colours, windows and pitched roofs.
  */
-class TileBuild(private val src: Source, private val dem: Dem, private val satellite: Boolean, private val dots: Int = 1024, private val bake: DoubleArray? = null) {
+class TileBuild(private val src: Source, private val dem: Dem, private val satellite: Boolean, private val dots: Int = 1024, private val bake: DoubleArray? = null, private val plain: Boolean = false) {
     private class Kind(val wide: Double, val rank: Int, val style: Int, val marks: Int, val lanes: Int)
 
     companion object {
         const val NEAR = 14; const val FAR = 11
         const val NEAR_CELLS = 64; const val FAR_CELLS = 96
         /** What a wall or roof is made of (the fourth number of its direction). */
-        const val WALL = 0; const val ROOF = 1; const val STONE = 2; const val DARK = 3; const val LIT = 4
+        const val WALL = 0; const val ROOF = 1; const val STONE = 2; const val DARK = 3; const val LIT = 4; const val PLAIN = 5
         private val WANT_NEAR = setOf("transportation", "transportation_name", "building", "landcover", "landuse", "park", "water", "waterway", "aeroway", "place")
         private val WANT_FAR = setOf("transportation", "landcover", "landuse", "park", "water", "waterway", "aeroway")
 
@@ -209,6 +211,8 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
         val tr = m.layers["transportation"]
         if (tr != null) roads(t, tr, block, home, house, m)
         m.layers["building"]?.let { houses(t, it, block, house, lat) }
+        for (o in mouths) portal(t, o, block)
+        mouths.clear()
         m.layers["water"]?.let { w -> for (f in w.features) if (f.type == Mvt.AREA) block.area(f.parts, block.n.toDouble() / w.extent, 1) }
         if (tr != null) lamps(t, tr, home, house)
         shadeByHouses(t, house, green)
@@ -384,7 +388,8 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
             for (i in listOf(0, n - 1)) {
                 if (p[2 * i] !in 0 until edge || p[2 * i + 1] !in 0 until edge || (dark[key(p[2 * i], p[2 * i + 1])] ?: 0) > 1) continue
                 val o = if (i == 0) 1 else n - 2
-                portal(t, ux[i], uy[i], ux[i] - ux[o], uy[i] - uy[o], u.k.wide)
+                val dx = ux[i] - ux[o]; val dy = uy[i] - uy[o]; val q = hypot(dx, dy)
+                if (q > 0.1) mouths += Mouth(ux[i], uy[i], dx / q, dy / q, u.k.wide / 2 + 0.9)
             }
         }
     }
@@ -546,16 +551,88 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
         quad(t, Array(4) { pt(p[it][0], p[it][1], z1) }, what, col, 0)
     }
 
-    /** The mouth of a tunnel: a concrete front with a dark arch, facing (dx, dy). */
-    private fun portal(t: TileData, x: Double, y: Double, dx0: Double, dy0: Double, wide: Double) {
-        val q = hypot(dx0, dy0); if (q < 0.1) return
-        val dx = dx0 / q; val dy = dy0 / q; val g = t.land(x, y); val r = wide / 2 + 0.9
-        box(t, x - dx * 3, y - dy * 3, dx, dy, 3.0, r + 2.2, g - 3, g + r + 4.6, STONE, c(0x9B9A95))
-        val fx = x + dx * 0.12; val fy = y + dy * 0.12; val rx = dy; val ry = -dx
-        fun at(o: Double, up: Double, what: Int, col: Int) = solid(t, fx + rx * o, fy + ry * o, g + up, dx, dy, 0.0, what, 0.0, 0.0, col, 0)
-        val c0 = at(0.0, 2.6, DARK, 0); var last = at(r, -0.4, DARK, 0)
-        for (i in 0..12) { val a = PI * i / 12; val v = at(cos(a) * r, 2.6 + sin(a) * r, DARK, 0); t.solidIdx.tri(c0, last, v); last = v }
-        val e = at(-r, -0.4, DARK, 0); t.solidIdx.tri(c0, last, e); t.solidIdx.tri(c0, e, at(r, -0.4, DARK, 0))
+    /** The mouth of a tunnel: where it is, the way out of it (one metre long), and the arch's half width. */
+    private class Mouth(val x: Double, val y: Double, val dx: Double, val dy: Double, val r: Double)
+    private val mouths = ArrayList<Mouth>()
+
+    /**
+     * The mouth of a tunnel: a concrete arch in a rock face, with the hill it goes into sloping away behind it. The land's
+     * own heights are too coarse to show that, so the hill is made here, as large as the roads and houses around allow.
+     */
+    private fun portal(t: TileData, m: Mouth, block: Mask) {
+        val g = t.land(m.x, m.y); val r = m.r; val rx = -m.dy; val ry = m.dx
+        /** [o] metres to the right, [b] metres into the hill, [z] over the road. */
+        fun at(o: Double, b: Double, z: Double) = pt(m.x + rx * o - m.dx * b, m.y + ry * o - m.dy * b, g + z)
+        fun free(o: Double, b: Double): Boolean { val p = at(o, b, 0.0); return block.at(p[0] / t.size, -p[1] / t.size) == 0 }
+        var long = 14.0; while (long < 44 && free(0.0, long + 3) && free(r, long + 3) && free(-r, long + 3)) long += 3
+        val wide = DoubleArray(2) { i ->
+            val side = if (i == 0) -1.0 else 1.0; var w = r + 3.0
+            while (w < r + 17 && free(side * (w + 2), 13.0) && free(side * (w + 2), 19.0)) w += 2
+            // Two tunnels beside each other share the hill between them.
+            for (o in mouths) if (o !== m && o.dx * m.dx + o.dy * m.dy > 0.6) {
+                val ax = ((o.x - m.x) * rx + (o.y - m.y) * ry) * side; val back = -((o.x - m.x) * m.dx + (o.y - m.y) * m.dy)
+                if (ax > 1 && ax < w + o.r + 2 && abs(back) < 45) w = max(r + 1.0, min(w, ax - o.r - 0.9))
+            }
+            w
+        }
+        // No trees in front of it or on the edge over it.
+        block.area(listOf(IntArray(8) { i -> val p = at(if (i / 2 == 0 || i / 2 == 3) -wide[0] * 0.8 else wide[1] * 0.8, if (i / 2 < 2) -16.0 else 9.0, 0.0); ((if (i % 2 == 0) p[0] else -p[1]) / t.size * block.n * 16).toInt() }), 1 / 16.0, 1)
+        val top = 2.6 + r + 2.6
+        fun ease(x: Double): Double { val k = x.coerceIn(0.0, 1.0); return k * k * (3 - 2 * k) }
+        /** How high the hill is there. */
+        fun hill(o: Double, b: Double): Double {
+            val w = if (o < 0) wide[0] else wide[1]; val flat = r + 0.9
+            val k = (if (w < r + 2.5) 1.0 else 1 - ease((abs(o) - flat) / (w - flat))) * (1 - ease((b - long * 0.35) / (long * 0.65)))
+            val p = at(o, b, 0.0); val low = min(t.land(p[0], p[1]) - g, 2.0) - 0.8
+            return low + (top - low) * k
+        }
+        val rock = c(0x7C776D); val grass = c(0x5A6A3E)
+        // The hill, row by row away from the road.
+        val across = ArrayList<Double>(); for (i in 0..5) across += -wide[0] + (wide[0] - r * 0.6) * i / 5; across += 0.0; for (i in 5 downTo 0) across += wide[1] - (wide[1] - r * 0.6) * i / 5
+        val rows = 7
+        for (j in 0 until rows) for (i in 0 until across.size - 1) {
+            val b0 = long * j / rows; val b1 = long * (j + 1) / rows; val o0 = across[i]; val o1 = across[i + 1]
+            val z = doubleArrayOf(hill(o0, b0), hill(o1, b0), hill(o1, b1), hill(o0, b1)); val p = arrayOf(at(o0, b0, z[0]), at(o1, b0, z[1]), at(o1, b1, z[2]), at(o0, b1, z[3]))
+            val col = if (max(abs(z[0] - z[1]), abs(z[0] - z[3])) > 1.5 * min(o1 - o0, b1 - b0)) rock else shade(grass, 0.88 + 0.06 * ((i * 7 + j * 5) % 5))
+            for (q in listOf(intArrayOf(0, 1, 2), intArrayOf(0, 2, 3))) face(t, p[q[0]], p[q[1]], p[q[2]], col)
+        }
+        for (side in listOf(-1.0, 1.0)) if (wide[if (side < 0) 0 else 1] < r + 2.5) for (j in 0 until rows) {
+            // Cut off straight beside another road.
+            val o = side * wide[if (side < 0) 0 else 1]; val b0 = long * j / rows; val b1 = long * (j + 1) / rows
+            val p = arrayOf(at(o, b0, -1.0), at(o, b1, -1.0), at(o, b1, hill(o, b1)), at(o, b0, hill(o, b0))); if (side < 0) p.reverse()
+            quad(t, p, STONE, rock, 0)
+        }
+        // The outline of the arch, from the right foot over the top to the left one.
+        val turns = 14
+        fun arch(i: Int, w: Double, b: Double): DoubleArray = if (i == 0) at(w, b, -0.4) else if (i == turns + 2) at(-w, b, -0.4) else { val a = PI * (i - 1) / turns; at(cos(a) * w, b, 2.6 + sin(a) * w) }
+        // The rock face round it.
+        for (i in 0 until turns + 2) {
+            fun out(k: Int): DoubleArray {
+                if (k == 0) return at(wide[1], 0.0, -1.0); if (k == turns + 2) return at(-wide[0], 0.0, -1.0)
+                val a = cos(PI * (k - 1) / turns); val o = (if (a < 0) -wide[0] else wide[1]) * abs(a).pow(1.4); return at(o, 0.0, hill(o, 0.0))
+            }
+            quad(t, arrayOf(arch(i, r, 0.0), out(i), out(i + 1), arch(i + 1, r, 0.0)), STONE, shade(rock, 0.92 + 0.05 * (i * 5 % 4)), 0)
+        }
+        // The concrete arch, standing out a little.
+        val stone = c(0xBDBAB2); val lip = r + 0.75
+        for (i in 0 until turns + 2) {
+            quad(t, arrayOf(arch(i, r, -1.2), arch(i, lip, -1.2), arch(i + 1, lip, -1.2), arch(i + 1, r, -1.2)), STONE, stone, 0)
+            quad(t, arrayOf(arch(i, lip, -1.2), arch(i, lip, 0.4), arch(i + 1, lip, 0.4), arch(i + 1, lip, -1.2)), STONE, stone, 0)
+            quad(t, arrayOf(arch(i, r, 0.0), arch(i, r, -1.2), arch(i + 1, r, -1.2), arch(i + 1, r, 0.0)), STONE, shade(stone, 0.55), 0)
+        }
+        // What is seen of the inside, drawn on the opening: walls that get darker and smaller towards the middle, with lamps.
+        val ring = doubleArrayOf(1.0, 0.80, 0.62, 0.47, 0.35); val tone = intArrayOf(0x4A4640, 0x35322E, 0x252320, 0x181715)
+        fun deep(i: Int, k: Double, f: Double): DoubleArray { val p = arch(i, r, -f); val q = at(0.0, -f, 1.9); return DoubleArray(3) { q[it] + (p[it] - q[it]) * k } }
+        for (n in tone.indices) for (i in 0 until turns + 3) { val j = if (i == turns + 2) 0 else i + 1; quad(t, arrayOf(deep(i, ring[n + 1], 0.05), deep(i, ring[n], 0.05), deep(j, ring[n], 0.05), deep(j, ring[n + 1], 0.05)), STONE, c(tone[n]), 0) }
+        val mid = at(0.0, -0.05, 1.9); val dark = solid(t, mid[0], mid[1], mid[2], m.dx, m.dy, 0.0, DARK, 0.0, 0.0, 0, 0)
+        for (i in 0 until turns + 3) { val p = deep(i, ring.last(), 0.05); val q = deep(if (i == turns + 2) 0 else i + 1, ring.last(), 0.05); t.solidIdx.tri(dark, solid(t, p[0], p[1], p[2], m.dx, m.dy, 0.0, DARK, 0.0, 0.0, 0, 0), solid(t, q[0], q[1], q[2], m.dx, m.dy, 0.0, DARK, 0.0, 0.0, 0, 0)) }
+        for (k in listOf(0.92, 0.72, 0.55, 0.42, 0.32)) { val z = 1.9 + (2.6 + r - 1.9) * k; val h = 0.16 * k; val w = 0.75 * k; quad(t, arrayOf(at(w, -0.10, z - h), at(w, -0.10, z + h), at(-w, -0.10, z + h), at(-w, -0.10, z - h)), LIT, 0, 0) }
+    }
+
+    private fun face(t: TileData, a: DoubleArray, b: DoubleArray, d: DoubleArray, col: Int) {
+        val ax = b[0] - a[0]; val ay = b[1] - a[1]; val az = b[2] - a[2]; val bx = d[0] - a[0]; val by = d[1] - a[1]; val bz = d[2] - a[2]
+        val nx = ay * bz - az * by; val ny = az * bx - ax * bz; val nz = ax * by - ay * bx; val q = sqrt(nx * nx + ny * ny + nz * nz); if (q < 1e-6) return
+        val i = listOf(a, b, d).map { solid(t, it[0], it[1], it[2], nx / q, ny / q, nz / q, STONE, 0.0, 0.0, col, 0) }; t.solidIdx.tri(i[0], i[1], i[2])
     }
 
     private fun houses(t: TileData, l: Mvt.Layer, block: Mask, house: Mask, lat: Double) {
@@ -632,12 +709,13 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
         for (p in outer) { val u = p[0] * dx + p[1] * dy; val v = -p[0] * dy + p[1] * dx; u0 = min(u0, u); u1 = max(u1, u); v0 = min(v0, v); v1 = max(v1, v) }
         val fills = area / ((u1 - u0) * (v1 - v0))
         val small = area < 420 && tall < 13 && lift == 0.0 && shapes.size == 1
-        val gable = small && fills > 0.78 && min(u1 - u0, v1 - v0) > 2.5
+        val gable = !plain && small && fills > 0.78 && min(u1 - u0, v1 - v0) > 2.5
         val seed = h % 251
-        val wall = given ?: if (north && small) WOODEN[h % WOODEN.size] else shade(WALLS[h % WALLS.size], 0.94 + (h / 64 % 12) / 100.0)
-        val roof = if (gable) ROOFS[(h / 7) % ROOFS.size] else if (!north && tall < 22 && h % 3 != 0) TILED[(h / 5) % TILED.size] else FLAT[(h / 7) % FLAT.size]
+        val wall = if (plain) shade(c(0x84878B), 0.95 + (h % 11) / 100.0) else given ?: if (north && small) WOODEN[h % WOODEN.size] else shade(WALLS[h % WALLS.size], 0.94 + (h / 64 % 12) / 100.0)
+        val roof = if (plain) shade(wall, 1.08) else if (gable) ROOFS[(h / 7) % ROOFS.size] else if (!north && tall < 22 && h % 3 != 0) TILED[(h / 5) % TILED.size] else FLAT[(h / 7) % FLAT.size]
         val eaves = if (gable) max(2.4, tall * 0.62) else tall
         val base = mid + lift
+        val side = if (plain) PLAIN else WALL
 
         for (sh in shapes) {
             val n = sh.size
@@ -650,8 +728,8 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
                 val z0 = if (lift > 0) base else low - 1.0
                 // Whole windows on every wall: the count starts at the corner and is spread out.
                 val nx = (b[1] - a[1]) / len; val ny = -(b[0] - a[0]) / len
-                val ia = solid(t, a[0], a[1], z0, nx, ny, 0.0, WALL, 0.0, z0 - mid, wall, seed, lift + eaves); val ib = solid(t, b[0], b[1], z0, nx, ny, 0.0, WALL, len, z0 - mid, wall, seed, lift + eaves)
-                val ic = solid(t, b[0], b[1], base + eaves, nx, ny, 0.0, WALL, len, lift + eaves, wall, seed, lift + eaves); val id = solid(t, a[0], a[1], base + eaves, nx, ny, 0.0, WALL, 0.0, lift + eaves, wall, seed, lift + eaves)
+                val ia = solid(t, a[0], a[1], z0, nx, ny, 0.0, side, 0.0, z0 - mid, wall, seed, lift + eaves); val ib = solid(t, b[0], b[1], z0, nx, ny, 0.0, side, len, z0 - mid, wall, seed, lift + eaves)
+                val ic = solid(t, b[0], b[1], base + eaves, nx, ny, 0.0, side, len, lift + eaves, wall, seed, lift + eaves); val id = solid(t, a[0], a[1], base + eaves, nx, ny, 0.0, side, 0.0, lift + eaves, wall, seed, lift + eaves)
                 t.solidIdx.tri(ia, ib, ic); t.solidIdx.tri(ia, ic, id)
                 u += len
             }
@@ -662,7 +740,7 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
             shapes.forEachIndexed { k, sh -> if (k > 0) holes += flat.size / 2; for (p in sh) { flat += p[0]; flat += p[1] } }
             val xy = flat.toDoubleArray(); val tri = Earcut.cut(xy, holes.toIntArray())
             val first = t.solid.n / 8
-            for (k in 0 until xy.size / 2) solid(t, xy[2 * k], xy[2 * k + 1], base + tall, 0.0, 0.0, 1.0, ROOF, 0.0, lift + tall, roof, seed)
+            for (k in 0 until xy.size / 2) solid(t, xy[2 * k], xy[2 * k + 1], base + tall, 0.0, 0.0, 1.0, if (plain) PLAIN else ROOF, 0.0, lift + tall, roof, seed)
             var k = 0
             while (k + 2 < tri.size) {
                 val a = tri[k]; val b = tri[k + 1]; val c2 = tri[k + 2]; k += 3
@@ -670,7 +748,7 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
                 if (up) t.solidIdx.tri(first + a, first + b, first + c2) else t.solidIdx.tri(first + a, first + c2, first + b)
             }
             // Big roofs have something on them: lifts, fans.
-            if (area > 260 && tall > 9 && lift == 0.0) {
+            if (!plain && area > 260 && tall > 9 && lift == 0.0) {
                 val r = Random(h.toLong())
                 for (q in 0 until min(5, (area / 260).toInt())) {
                     val p = outer[r.nextInt(outer.size)]; val mx = (u0 + u1) / 2; val my = (v0 + v1) / 2; val cx = mx * dx - my * dy; val cy = mx * dy + my * dx

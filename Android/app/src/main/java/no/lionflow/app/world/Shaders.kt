@@ -229,6 +229,13 @@ void main() {
   seeThrough(vP);
   vec3 n = normalize(vN); vec3 col = lin(vC.rgb); float seed = floor(vC.a * 255. + .5);
   vec3 glow = vec3(0.);
+  // A house as a plain block: only its shape, a little darker towards the ground.
+  if (vM > 4.5) {
+    vec3 c = lit(col * (n.z > .5 ? 1. : .70 + .30 * smoothstep(-1., 7., vUv.y)), vP, n) + col * uNight * .04;
+    // Grey in blue shade and yellow sun too.
+    o = done(haze(mix(vec3(dot(c, vec3(.30, .55, .15))), c, .22), vP), 1.); return;
+  }
+  if (vM > 3.5) { o = done(haze(vec3(1., .80, .50) * 1.5, vP), 1.); return; }
   if (vM > 2.5) { if (dot(n, vP - uEye) > 0.) discard; o = done(haze(vec3(.004) + vec3(.9, .6, .3) * uNight * .03, vP), 1.); return; }
   if (vM < .5) {
     float up = vUv.y; float r1 = rnd(vec2(seed, 1.)); float r2 = rnd(vec2(seed, 2.)); float r3 = rnd(vec2(seed, 3.));
@@ -356,7 +363,7 @@ void main() {
 """
     const val ROUTE_F = HEAD + LIGHT + """
 in vec3 vP; in vec3 vT; in float vW;
-uniform vec3 uCol; uniform vec3 uBack; uniform float uClear; uniform float uAlong; uniform float uGhost; uniform float uEnd;
+uniform vec3 uCol; uniform vec3 uBack; uniform float uClear; uniform float uAlong; uniform float uGhost; uniform float uDeep; uniform float uEnd;
 out vec4 o;
 void main() {
   float x = abs(vT.x); float e = max(fwidth(vT.x), .002);
@@ -372,7 +379,7 @@ void main() {
   c *= mix(1., .82 + .18 * shade(vP, vec3(0., 0., 1.)), day);
   float halo = exp(-max(x - 1., 0.) * 7.) * smoothstep(1.5, 1.2, x) * (1. - past);
   float a = max(in0 * mix(mix(uClear * (.80 + .20 * x), 1., max(rim, arrow)), .55, past), halo * mix(.20, .38, uNight));
-  if (vT.z > .5) a *= .45;                                          // through a tunnel
+  if (vT.z > .5) a *= mix(.45, 1., uDeep);                          // through a tunnel: faint from outside, clear once in it
   a *= smoothstep(uEnd, uEnd * .85, length(vP.xy)) * mix(1., .26, uGhost);
   o = done(haze(c, vP) , a);
 }
@@ -469,31 +476,6 @@ void main() { float a = aTint.a * 6.2832; float s = sin(a); float c = cos(a); ve
     const val DARK_CAR_V = HEAD + "layout(location=0) in vec3 aPos; uniform mat4 uVP; uniform mat4 uModel;\nvoid main() { gl_Position = uVP * uModel * vec4(aPos, 1.); }\n"
     const val DARK_F = HEAD + "void main() {}\n"
 
-    /** Inside a tunnel: walls along the route with lamps in the roof. */
-    const val TUNNEL_V = HEAD + """
-layout(location=0) in vec3 aPos; layout(location=1) in vec4 aDir; layout(location=2) in vec2 aUv; uniform mat4 uVP; uniform vec3 uTile; uniform float uScale;
-out vec3 vP; out vec3 vN; out vec2 vUv;
-void main() { vP = vec3(aPos.xy * uScale, aPos.z) + uTile; vN = aDir.xyz; vUv = aUv; gl_Position = uVP * vec4(vP, 1.); }
-"""
-    const val TUNNEL_F = HEAD + LIGHT + """
-in vec3 vP; in vec3 vN; in vec2 vUv; uniform vec3 uCentre; out vec4 o;
-float band(float x, float w, float e) { return clamp((w * .5 - abs(x)) / e + .5, 0., 1.) * min(1., w / e); }
-void main() {
-  // vUv: metres along, and across: −1…1 is the roadway, further out up the wall to 3 at the top.
-  vec4 a = texture(uNoise, vUv * vec2(.12, .6)); float d = length(vP - uEye); vec3 col;
-  float l = fract(vUv.x / 12.) * 12. - 6.; float r = abs(vUv.y);
-  float pool = exp(-l * l * .045);
-  if (r < 1.) {
-    float x = vUv.y * 4.6; float e = max(fwidth(x), .004); float ea = max(fwidth(vUv.x), .01);
-    col = vec3(.075) * (.75 + a.r * .5); float m = band(abs(x) - 3.7, .16, e);
-    float c = band(x, .17, e) * band(fract(vUv.x / 12.) * 12. - 6., 5., ea); col = mix(col, vec3(.7), m * .85); col = mix(col, uCentre, c * .9);
-  } else col = mix(vec3(.36, .35, .33), vec3(.16, .155, .15), smoothstep(1.3, 2.1, r)) * (.7 + a.g * .6) * (1. - .35 * smoothstep(.03, .0, abs(fract(vUv.x / 6.) - .5)));
-  vec3 c = col * (vec3(.20, .17, .13) + vec3(1., .80, .52) * pool * (r < 1. ? 1.25 : 1.5)) + col * lamps(vP, normalize(vN)) * .8;
-  float lamp = step(2.78, r) * step(abs(l), 1.1); c += vec3(1., .86, .62) * lamp * 2.4;
-  c = mix(c, vec3(.30, .22, .13), 1. - exp(-d * .0032));
-  o = done(c, 1.);
-}
-"""
     const val VEIL_V = HEAD + "layout(location=0) in vec2 aPos; void main() { gl_Position = vec4(aPos, 0., 1.); }\n"
     const val VEIL_F = HEAD + "uniform vec4 uCol; out vec4 o; void main() { o = uCol; }\n"
 }

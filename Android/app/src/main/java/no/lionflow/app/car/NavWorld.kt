@@ -78,7 +78,7 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
     private fun allowed() = tries() < 3
     private fun tried(n: Int) = app.settings.setRaw(TRIES, "${BuildConfig.VERSION_CODE}:$n")
 
-    private var shownRoute: NavRoute? = null
+    private var shownRoute: NavRoute? = null; private var shownLine: World.Line? = null
     private var fed = 0; private var yellow = false
     private var shownLook = ""
 
@@ -89,17 +89,18 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
         // Yellow lines between the directions, as the roads have there. (The country may not be known at first.)
         if (fed++ % 100 == 0) yellow = (Where.country(ctx) ?: java.util.Locale.getDefault().country) in setOf("NO", "US", "CA")
         val set = app.settings.value
-        val key = "$yellow:${pal.dark}:$satellite:${pal.accent}:${pal.accentInk}:${set.mapCar}:${set.mapCarPaint}"
+        val key = "$yellow:${pal.dark}:$satellite:${pal.accent}:${pal.accentInk}:${set.mapCar}:${set.mapCarPaint}:${set.mapPlain}"
         if (key != shownLook) {
             shownLook = key
-            val look = World.Look(pal.dark, satellite, yellow, (if (pal.dark) pal.accent else LIGHT_ROUTE.takeIf { pal.accentInk == Palette.LIGHT.accentInk } ?: pal.accent) and 0xffffff, paint(set.mapCarPaint), set.mapCar)
+            val look = World.Look(pal.dark, satellite, yellow, (if (pal.dark) pal.accent else LIGHT_ROUTE.takeIf { pal.accentInk == Palette.LIGHT.accentInk } ?: pal.accent) and 0xffffff, paint(set.mapCarPaint), set.mapCar, set.mapPlain)
             st.tell { it.look = look }
         }
         val r = s?.route
-        if (r !== shownRoute) { shownRoute = r; val l = r?.let { World.Line(it.lat, it.lon, it.m) }; st.tell { it.route = l } }
+        if (r !== shownRoute) { shownRoute = r; val l = r?.let { World.Line(it.lat, it.lon, it.m) }; shownLine = l; st.tell { it.route = l } }
+        if (r != null) st.tunnels?.let { (l, list) -> if (l === shownLine) Navigator.tunnels(r, list) }
         val p = s?.progress
         val on = r != null && p != null && p.offM < 40.0
-        val pose = World.Pose(here.lat, here.lon, here.bearing, here.speed ?: 0.0, if (on) p!!.along else null, here.at / 1000.0)
+        val pose = World.Pose(here.lat, here.lon, here.bearing, if (here.waits) 0.0 else here.speed ?: 0.0, if (on) p!!.along else null, here.at / 1000.0)
         val stops = if (r == null) emptyList() else s.points.mapIndexed { i, q -> World.Stop(q.lat, q.lon, if (i == s.points.size - 1) World.GOAL else if (q.charging) World.CHARGER else World.WAY) }
         val turn = s?.step?.takeIf { on && !it.turn.arrives }?.m
         st.set(Now(pose, stops, turn, closer, flat, w, h, RectF(free)))
@@ -116,6 +117,7 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
         @Volatile var failed = false
         val made = SystemClock.elapsedRealtime()
         @Volatile var held = false
+        @Volatile var tunnels: Pair<World.Line, List<Pair<Double, Double>>>? = null
         @Volatile private var now: Now? = null
         private val told = ConcurrentLinkedQueue<(World) -> Unit>()
         private var painter: Painter? = null
@@ -239,7 +241,7 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
                 val kx = w.toFloat() / a.w.coerceAtLeast(1); val ky = h.toFloat() / a.h.coerceAtLeast(1)
                 world.size(w, h, a.free.left * kx, a.free.top * ky, a.free.right * kx, a.free.bottom * ky)
                 world.stops = a.stops; world.turnAt = a.turn; world.closer = a.closer; world.flat = a.flat; world.clock = System.currentTimeMillis()
-                world.moved(a.pose)
+                world.moved(a.pose); tunnels = world.tunnels
                 // Even steps from picture to picture, whatever small delays there are in between.
                 world.frame((at + (t0 - System.nanoTime())) / 1e9)
                 if (!world.ready) return

@@ -121,8 +121,8 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     private fun overlay(): String { val b = battery(); return "${speed()?.let { (it * (if (NavLink.miles(carContext)) 2.23694f else 3.6f)).roundToInt() }}:${b?.first?.name}:${b?.second?.roundToInt()}:${CarTheme.refresh(carContext).dark}:${CarMap.satellite(carContext)}" }
 
     override fun under(c: Context): View? = map.world?.view(c)
-    override fun shown() { map.on = true }
-    override fun hidden() { map.hide() }
+    override fun shown() { map.on = true; Navigator.onScreen = true }
+    override fun hidden() { map.hide(); Navigator.onScreen = false }
 
     override val themeButton: Boolean get() = false
 
@@ -237,6 +237,8 @@ internal class NavOptionsScreen(ctx: CarContext) : Screen(ctx) {
         fun avoid(title: String, what: Char) = list.addItem(Row.Builder().setTitle(tr(title))
             .setToggle(Toggle.Builder { on -> Navigator.setAvoid(carContext, what, on) }.setChecked(Navigator.avoids(carContext, what)).build()).build())
         avoid("Avoid toll roads", 't'); avoid("Avoid motorways", 'h'); avoid("Avoid ferries", 'f')
+        list.addItem(Row.Builder().setTitle(tr("Alert sound before turns")).addText(tr("When another app is on the screen"))
+            .setToggle(Toggle.Builder { on -> Navigator.setAlert(carContext, on) }.setChecked(Navigator.alertOn(carContext)).build()).build())
         list.addItem(Row.Builder().setTitle(tr("How the map looks")).addText(tr("Satellite pictures, light or dark, and your car")).setBrowsable(true)
             .setOnClickListener { screenManager.push(NavLookScreen(carContext)) }.build())
         return ListTemplate.Builder().setTitle(tr("Navigation")).setHeaderAction(Action.BACK).setSingleList(list.build()).build()
@@ -251,6 +253,8 @@ internal class NavLookScreen(ctx: CarContext) : Screen(ctx) {
         val v = set.value; val list = ItemList.Builder()
         list.addItem(Row.Builder().setTitle(tr("Satellite pictures"))
             .setToggle(Toggle.Builder { on -> CarMap.setSatellite(carContext, on) }.setChecked(CarMap.satellite(carContext)).build()).build())
+        list.addItem(Row.Builder().setTitle(tr("Plain grey buildings")).addText(tr("Without colours and windows"))
+            .setToggle(Toggle.Builder { on -> set.update { it.copy(mapPlain = on) } }.setChecked(v.mapPlain).build()).build())
         list.addItem(Row.Builder().setTitle(tr("Light or dark look")).setOnClickListener { CarTheme.toggle(carContext); invalidate() }.build())
         list.addItem(Row.Builder().setTitle(tr("Type of car")).addText(tr(NavWorld.KINDS.firstOrNull { it.first == v.mapCar }?.second ?: "SUV")).setBrowsable(true)
             .setOnClickListener { screenManager.push(PickScreen(carContext, "Type of car", NavWorld.KINDS.map { Triple(it.first, it.second, null) }, { set.value.mapCar }) { k -> set.update { it.copy(mapCar = k) } }) }.build())

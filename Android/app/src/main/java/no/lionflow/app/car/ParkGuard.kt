@@ -54,6 +54,7 @@ class ParkGuard(private val ctx: CarContext) {
         if (v.status == CarValue.STATUS_SUCCESS && v.value != null) {
             carSpeed = Math.abs(v.value!!)
             carSpeedAt = System.currentTimeMillis()
+            CarHub.carSpeed(carSpeed!!)
         }
         update()
     }

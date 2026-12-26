@@ -55,6 +55,11 @@ object CarHub {
     /** Where the phone is, from its GPS, while Android Auto runs (the driver's display draws its map from this). */
     val here = MutableStateFlow<android.location.Location?>(null)
 
+    private var speed = 0f; private var speedAt = 0L
+    fun carSpeed(v: Float) { speed = v; speedAt = android.os.SystemClock.elapsedRealtime() }
+    /** The speed the car itself tells, in m/s, when it does. */
+    fun carSpeed(): Double? = if (speedAt > 0 && android.os.SystemClock.elapsedRealtime() - speedAt < 5_000) speed.toDouble() else null
+
     /** True while chargers or fuel stations are being looked up, so the list can say "Loading…" only then. */
     private val _placesLoading = MutableStateFlow(false)
     val placesLoading: StateFlow<Boolean> = _placesLoading

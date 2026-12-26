@@ -1,5 +1,7 @@
 package no.lionflow.app.model
 
+import no.lionflow.app.nav.NavCoast
+import no.lionflow.app.nav.NavStep
 import no.lionflow.app.nav.NavGeo
 import no.lionflow.app.nav.NavGuide
 import no.lionflow.app.nav.NavParse
@@ -212,5 +214,51 @@ class NavigationTest {
         assertEquals("driven eastwards there", 90.0, via[0].heading, 2.0)
         assertEquals("before the charger", 0, via[0].stopsBefore)
         assertEquals("nothing to add when it is the same road", 0, NavGuide.through(g, nav(plan)).size)
+    }
+
+    private fun fix(v: Double, acc: Double) = NavTracker.Fix(0.0, 0.0, v, 0.0, acc)
+
+    /** Through a tunnel from 1000 to 4000 m: along the route as fast as the car drove, not out of it before the satellites say so. */
+    @Test fun goesOnThroughATunnel() {
+        val c = NavCoast(); var t = 100_000L
+        c.tunnels(listOf(1_000.0 to 2_400.0, 2_500.0 to 4_000.0), t); c.sure(960.0, 20.0, null, t)
+        assertEquals("not at once", null, c.next(null, t + 1_000, 9_000.0))
+        // The last place told again, and the mobile network's guess, are not believed.
+        assertTrue(!c.believes(fix(0.0, 30.0), true, 5.0, t + 1_500)); assertTrue(!c.believes(fix(0.0, 900.0), false, 700.0, t + 20_000))
+        var at = 0.0
+        for (i in 2..61) at = c.next(null, t + i * 1_000L, 9_000.0)!!
+        assertEquals(960.0 + 61 * 20, at, 1.0); assertTrue(c.guessing); assertEquals(960.0, c.since, 0.0)
+        for (i in 62..400) at = c.next(null, t + i * 1_000L, 9_000.0)!!
+        assertEquals("waits at the end of the tunnel", 3_994.0, at, 0.1)
+        assertTrue("a good position ends it", c.believes(fix(20.0, 15.0), true, 8.0, t + 401_000)); c.sure(4_050.0, 20.0, null, t + 401_000); assertTrue(!c.guessing)
+    }
+
+    /** The car's own speed is used where it tells one, set right by what the satellites said before the tunnel. */
+    @Test fun usesTheCarsOwnSpeedInATunnel() {
+        val c = NavCoast(); var t = 0L; var m = 0.0
+        for (i in 1..30) { t += 1_000; m += 20; c.sure(m, 20.0, 10.0, t) }
+        c.tunnels(listOf(610.0 to Double.MAX_VALUE), t)
+        var at = 0.0; for (i in 1..10) { t += 1_000; c.next(5.0, t, 9_000.0)?.let { at = it } }
+        assertEquals("half the speed: a queue", m + 100, at, 5.0)
+        val still = at; for (i in 1..10) { t += 1_000; at = c.next(0.0, t, 9_000.0)!! }
+        assertEquals("stands still", still, at, 0.1)
+    }
+
+    @Test fun guessesOnlyForAMomentOutsideTunnels() {
+        val c = NavCoast(); c.tunnels(listOf(5_000.0 to 6_000.0), 1_000); c.sure(500.0, 15.0, null, 1_000)
+        assertTrue(c.next(null, 4_000, 9_000.0) != null); c.tunnels(listOf(5_000.0 to 6_000.0), 14_000); assertEquals(null, c.next(null, 14_500, 9_000.0))
+        val slow = NavCoast(); slow.sure(500.0, 3.0, null, 1_000); assertEquals("a car park", null, slow.next(null, 5_000, 9_000.0))
+        val stop = NavCoast(); stop.sure(500.0, 20.0, null, 1_000); assertEquals("not past the next stop", 600.0, stop.next(null, 60_000, 600.0)!!, 0.1)
+        for (i in 0..2) stop.beside(); assertEquals("it has left the route", null, stop.next(null, 61_000, 600.0))
+    }
+
+    /** The guess was 900 m too far on: found again further back. */
+    @Test fun isFoundAgainBehindTheGuess() {
+        val n = 100; val la = DoubleArray(n) { 60.0 + it * 0.001 }; val lo = DoubleArray(n) { 10.0 }; val m = DoubleArray(n) { it * 111.19 }
+        val r = NavRoute(la, lo, m, DoubleArray(n) { m[it] / 20 }, listOf(NavStep(Turn.DESTINATION, n - 1, m[n - 1], 0, "", "", "", "")), listOf(NavPoint("x", la[n - 1], 10.0)), intArrayOf(n - 1), "")
+        val t = NavTracker(r); t.update(NavTracker.Fix(60.010, 10.0, 20.0, 0.0, 5.0)); for (i in 11..40) t.update(NavTracker.Fix(60.0 + i * 0.001, 10.0, 20.0, 0.0, 10.0))
+        val x = NavTracker.Fix(60.032, 10.0, 20.0, 0.0, 10.0)
+        assertTrue(t.off(x, 10 * 111.0) < 5); val p = t.update(x, 10 * 111.0)
+        assertEquals(32 * 111.19, p.along, 5.0); assertTrue(!p.offRoute)
     }
 }

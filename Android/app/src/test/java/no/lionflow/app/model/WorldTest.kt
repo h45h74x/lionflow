@@ -129,6 +129,13 @@ class WorldTest {
     @Test fun glidesAlongTheRoute() { for (l in 0..World.MOST) drive(l, true) }
     @Test fun glidesWithoutARoute() = drive(1, false)
 
+    /** Houses as plain blocks: there are as many, with less to draw. */
+    @Test fun buildsPlainHouses() {
+        val full = TileBuild(source, Dem(source), false, 256).near(tx, ty)!!; val plain = TileBuild(source, Dem(source), false, 256, null, true).near(tx, ty)!!
+        val a = plain.ready!!.solidIdx!!.limit(); val b = full.ready!!.solidIdx!!.limit()
+        assertTrue("$a of $b", a in 1 until b)
+    }
+
     /** The satellite pictures take their time, and one of them never comes: the land and the way are there long before them. */
     @Test fun showsTheLandBeforeTheSatellitePictures() {
         val gate = java.util.concurrent.CountDownLatch(1); val asked = java.util.concurrent.atomic.AtomicInteger(); val near = java.util.Collections.synchronizedSet(HashSet<String>())

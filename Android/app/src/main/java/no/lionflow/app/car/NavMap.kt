@@ -59,7 +59,7 @@ internal class NavMap(private val ctx: Context, private val scope: CoroutineScop
     private fun car(s: Navigator.State?, here: Navigator.Pos?): Car? {
         val r = s?.route; val p = s?.progress
         val age = here?.let { ((android.os.SystemClock.elapsedRealtime() - it.at) / 1000.0).coerceIn(0.0, 1.5) } ?: 0.0
-        val v = here?.speed ?: 0.0
+        val v = if (here?.waits == true) 0.0 else here?.speed ?: 0.0
         if (r != null && p != null && p.offM < 40.0) {
             // Moves on along the road for the time since the last position.
             val m = (p.along + if (v > 1.0) v * age else 0.0).coerceAtMost(r.totalM)
