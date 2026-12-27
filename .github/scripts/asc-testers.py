@@ -52,10 +52,17 @@ if not apps:
 app = apps[0]["id"]
 
 if status_only:
+    in_group = {}
+    for g in call("GET", f"/v1/apps/{app}/betaGroups?limit=200")["data"]:
+        try:
+            for gb in call("GET", f"/v1/betaGroups/{g['id']}/builds?limit=200")["data"]:
+                in_group.setdefault(gb["id"], []).append(g["attributes"].get("name"))
+        except ApiError as e:
+            print("::warning::could not list the builds of group", g["attributes"].get("name"), e.code)
     for b in call("GET", f"/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=6")["data"]:
         a = b["attributes"]
         d = call("GET", f"/v1/builds/{b['id']}/buildBetaDetail")["data"]["attributes"]
-        groups = [g["attributes"].get("name") for g in call("GET", f"/v1/builds/{b['id']}/betaGroups?limit=20")["data"]]
+        groups = in_group.get(b["id"], [])
         print(f"build {a.get('version')} uploaded {a.get('uploadedDate')} | {a.get('processingState')} | "
               f"external: {d.get('externalBuildState')} | internal: {d.get('internalBuildState')} | groups: {groups}")
     sys.exit(0)
