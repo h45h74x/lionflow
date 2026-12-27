@@ -5,13 +5,18 @@ Apple's beta review (when it needs one). Without this step a build only reaches 
 the group by hand in App Store Connect.
 
 usage: asc-testers.py <bundle id> <version (MARKETING_VERSION)> <build number> [<what to test>]
+       asc-testers.py --status <bundle id>   (only lists the newest builds and where they are for the testers)
 env: ASC_KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID
 """
 import json, os, sys, time, urllib.error, urllib.parse, urllib.request
 import jwt
 
 API = "https://api.appstoreconnect.apple.com"
-bundle, version, number = sys.argv[1], sys.argv[2], sys.argv[3]
+status_only = sys.argv[1] == "--status"
+if status_only:
+    sys.argv.pop(1)
+bundle = sys.argv[1]
+version, number = (sys.argv[2], sys.argv[3]) if not status_only else ("", "")
 what = (sys.argv[4] if len(sys.argv) > 4 else "").strip()[:3900]
 key = open(os.environ["ASC_KEY_PATH"]).read().strip()
 
@@ -45,6 +50,15 @@ apps = [a for a in apps if a["attributes"].get("bundleId") == bundle]
 if not apps:
     raise SystemExit(f"no app with the bundle id {bundle} in App Store Connect")
 app = apps[0]["id"]
+
+if status_only:
+    for b in call("GET", f"/v1/builds?filter[app]={app}&sort=-uploadedDate&limit=6")["data"]:
+        a = b["attributes"]
+        d = call("GET", f"/v1/builds/{b['id']}/buildBetaDetail")["data"]["attributes"]
+        groups = [g["attributes"].get("name") for g in call("GET", f"/v1/builds/{b['id']}/betaGroups?limit=20")["data"]]
+        print(f"build {a.get('version')} uploaded {a.get('uploadedDate')} | {a.get('processingState')} | "
+              f"external: {d.get('externalBuildState')} | internal: {d.get('internalBuildState')} | groups: {groups}")
+    sys.exit(0)
 
 # Apple needs a few minutes (sometimes half an hour) before the build is listed and processed.
 build, deadline = None, time.time() + 60 * 60

@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       check_key:
-        description: "Only check the App Store Connect key (nothing is built)"
+        description: "Only check the App Store Connect key and list the newest TestFlight builds (nothing is built)"
         type: boolean
         default: false
       testflight:
@@ -71,6 +71,18 @@ jobs:
           except Exception as e:
               print("could not use the key:", type(e).__name__, e)
           PY
+
+      # The newest builds and where they are for the testers (processed, in beta review, given to the testers).
+      - uses: actions/checkout@v4
+      - name: TestFlight builds for the testers
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc" && printf '%s\n' "$P8" > "$RUNNER_TEMP/asc/key.p8"
+          ASC_KEY_PATH="$RUNNER_TEMP/asc/key.p8" python3 .github/scripts/asc-testers.py --status no.antpath.lionflow
+          rm -rf "$RUNNER_TEMP/asc"
 
   build:
     if: ${{ github.event.inputs.check_key != 'true' }}
