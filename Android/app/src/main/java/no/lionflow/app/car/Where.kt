@@ -47,14 +47,7 @@ object Where {
 
     fun inNorway(ctx: Context) = country(ctx) == "NO"
 
-    /** The spoken language for where the car is (English where we don't know it). */
-    fun speechLanguage(ctx: Context): String = when (country(ctx)) {
-        "NO", "SJ" -> "nb-NO"; "SE" -> "sv-SE"; "DK" -> "da-DK"; "FI" -> "fi-FI"; "IS" -> "is-IS"
-        "DE" -> "de-DE"; "AT" -> "de-AT"; "CH" -> "de-CH"; "LI" -> "de-DE"; "LU" -> "fr-LU"
-        "FR", "MC" -> "fr-FR"; "BE" -> "fr-BE"; "NL" -> "nl-NL"; "ES" -> "es-ES"; "PT" -> "pt-PT"; "IT", "SM" -> "it-IT"
-        "PL" -> "pl-PL"; "CZ" -> "cs-CZ"; "SK" -> "sk-SK"; "HU" -> "hu-HU"; "SI" -> "sl-SI"; "HR" -> "hr-HR"; "RO" -> "ro-RO"
-        "GR" -> "el-GR"; "TR" -> "tr-TR"; "EE" -> "et-EE"; "LV" -> "lv-LV"; "LT" -> "lt-LT"
-        "GB" -> "en-GB"; "IE" -> "en-IE"; "AU" -> "en-AU"; "CA" -> "en-CA"; "US" -> "en-US"
-        else -> "en-GB"
-    }
+    /** The language to listen in where the car is (see [Spoken]). */
+    fun speechLanguage(ctx: Context): String =
+        Spoken.language(country(ctx), listOf(no.lionflow.app.ui.l10n.L10n.lang, Locale.getDefault().language))
 }

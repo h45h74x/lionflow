@@ -394,7 +394,18 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         var alert by remember { mutableStateOf(no.lionflow.app.nav.Navigator.alertOn(here)) }
                         ToggleRow("Alert sound before turns", "When another app is on the screen", alert, showDivider = false) { v -> alert = v; no.lionflow.app.nav.Navigator.setAlert(here, v) }
                     }
+                    // Voice search in the car needs the microphone. Asked for here, so nobody has to pick up the phone while driving.
+                    val phone = LocalContext.current
+                    var mic by remember { mutableStateOf(phone.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) }
+                    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                        mic = ok
+                        // Said no before: Android doesn't ask again, only its own settings can change it.
+                        if (!ok) try {
+                            phone.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + phone.packageName)))
+                        } catch (_: Exception) { }
+                    }
                     GroupCard {
+                        if (!mic && android.os.Build.VERSION.SDK_INT >= 33) LinkRow("Say where you want to go", "Allow the microphone to search by voice in the car, in the language of the country you are in", LfIcons.Search) { askMic.launch(android.Manifest.permission.RECORD_AUDIO) }
                         LinkRow("Buttons at the top right", "Which round buttons the start screen in the car has, and their order", LfIcons.Car) { editCarButtons = true }
                         ToggleRow("Line up the video picture with the car's sound", "YouTube and NRK in the car. Android Auto plays sound a little late. This holds the picture back by about 0.4 seconds so they match. Turn it off if playback looks choppy", s.carVideoSync) { v -> set { it.copy(carVideoSync = v) } }
                         ToggleRow("Battery on the driver's display", "In cars that show LionFlow behind the steering wheel: the time, the battery and the range, large, instead of the map", s.clusterBattery) { v -> set { it.copy(clusterBattery = v) } }
