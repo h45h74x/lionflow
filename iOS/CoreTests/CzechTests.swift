@@ -29,11 +29,12 @@ final class CzechTests: XCTestCase {
     func testEveryLineHasAllFourteenLanguages() throws {
         for text in try files() {
             let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-            XCTAssertEqual(lines.first.map(String.init)?.hasSuffix("\tcs\tsl"), true)
+            XCTAssertEqual(lines.first.map(String.init)?.hasSuffix("\tcs\tsl\ten-US"), true)
             for line in lines {
                 let cols = line.split(separator: "\t", omittingEmptySubsequences: false)
-                XCTAssertEqual(cols.count, 14, String(line.prefix(60)))
-                XCTAssertFalse(cols.last?.isEmpty ?? true, String(line.prefix(60)))
+                // One more only where American English differs from British.
+                XCTAssertTrue(cols.count == 14 || cols.count == 15, String(line.prefix(60)))
+                XCTAssertFalse(cols.contains { $0.isEmpty }, String(line.prefix(60)))
             }
         }
     }
