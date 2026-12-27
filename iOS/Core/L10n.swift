@@ -7,10 +7,14 @@ import Foundation
 /// The texts are the same file the Android app uses (`l10n.tsv`), and the matching follows the same rules, so a
 /// text reads the same on both.
 enum L10n {
+    /** American English: the app's own English, with the texts of the last column where the words or the spelling differ. */
+    static let us = "en-US"
+
     /** Languages offered in Settings: code to native name. "system" follows the phone. */
     static let options: [(String, String)] = [
         ("system", "System default"),
-        ("en", "English"),
+        ("en", "English (UK)"),
+        (us, "English (US)"),
         ("fr", "Français"),
         ("de", "Deutsch"),
         ("es", "Español"),
@@ -25,7 +29,7 @@ enum L10n {
         ("cs", "Čeština"),
         ("sl", "Slovenščina"),
     ]
-    static let columns = ["fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it", "hu", "cs", "sl"]
+    static let columns = ["fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it", "hu", "cs", "sl", us]
 
     private struct Template {
         let regex: NSRegularExpression
@@ -51,6 +55,7 @@ enum L10n {
         switch lang {
         case "nb": return Locale(identifier: "nb_NO")
         case "en": return Locale(identifier: "en")
+        case us: return Locale(identifier: "en_US")
         default: return Locale(identifier: lang)
         }
     }
@@ -64,7 +69,10 @@ enum L10n {
                 let cols = line.components(separatedBy: "\t").map { unesc($0) }
                 if cols.count < 5 { continue }
                 let en = cols[0]
-                let tr = (0..<columns.count).map { $0 + 1 < cols.count ? cols[$0 + 1] : "" }
+                let tr = (0..<columns.count).map { i -> String in
+                    let text = i + 1 < cols.count ? cols[i + 1] : ""
+                    return text.isEmpty && columns[i] == us ? en : text
+                }
                 ex[en] = tr
                 // Fragments that are glued to other text: "Ready at " + time, base + " · auto when open".
                 var t = en
@@ -102,7 +110,9 @@ enum L10n {
 
     private static func systemLang() -> String {
         let first = Locale.preferredLanguages.first ?? "en"
-        let code = first.components(separatedBy: CharacterSet(charactersIn: "-_")).first?.lowercased() ?? "en"
+        let parts = first.components(separatedBy: CharacterSet(charactersIn: "-_"))
+        let code = parts.first?.lowercased() ?? "en"
+        if code == "en", parts.dropFirst().contains(where: { $0.uppercased() == "US" }) { return us }
         return (code == "no" || code == "nb" || code == "nn") ? "nb" : code
     }
 

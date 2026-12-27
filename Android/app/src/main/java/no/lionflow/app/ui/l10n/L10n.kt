@@ -13,10 +13,14 @@ import java.util.Locale
  * ("Stop at {0} %"), and the values are translated too when they are known words.
  */
 object L10n {
+    /** American English: the app's own English, with the texts of the last column where the words or the spelling differ. */
+    const val US = "en-US"
+
     /** Languages offered in Settings: code to native name. "system" follows the phone. */
     val OPTIONS = listOf(
         "system" to "System default",
-        "en" to "English",
+        "en" to "English (UK)",
+        US to "English (US)",
         "fr" to "Français",
         "de" to "Deutsch",
         "es" to "Español",
@@ -31,7 +35,7 @@ object L10n {
         "cs" to "Čeština",
         "sl" to "Slovenščina",
     )
-    private val COLUMNS = listOf("fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it", "hu", "cs", "sl")
+    private val COLUMNS = listOf("fr", "de", "es", "nb", "nl", "fi", "da", "pt", "pl", "it", "hu", "cs", "sl", US)
 
     /** The language in use right now (never "system"). Compose re-draws when it changes. */
     var lang by mutableStateOf("en")
@@ -58,6 +62,7 @@ object L10n {
 
     private fun systemLang(): String = when (val l = Locale.getDefault().language) {
         "no", "nb", "nn" -> "nb"
+        "en" -> if (Locale.getDefault().country == "US") US else "en"
         else -> l
     }
 
@@ -70,7 +75,7 @@ object L10n {
                 val cols = line.split('\t').map { unesc(it) }
                 if (cols.size < 5) continue
                 val en = cols[0]
-                val tr = Array(COLUMNS.size) { cols.getOrElse(it + 1) { "" } }
+                val tr = Array(COLUMNS.size) { i -> cols.getOrElse(i + 1) { "" }.ifEmpty { if (COLUMNS[i] == US) en else "" } }
                 ex[en] = tr
                 // Fragments that are glued to other text: "Ready at " + time, base + " · auto when open".
                 var t = en; var trs = tr

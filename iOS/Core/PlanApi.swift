@@ -222,7 +222,8 @@ enum PlanApi {
     static func search(_ q: String, _ lat: Double?, _ lon: Double?, _ lang: String) async throws -> [Place] {
         var url = "https://photon.komoot.io/api/?q=" + urlEncode(q) + "&limit=7"
         if let lat = lat, let lon = lon { url += "&lat=" + num(lat) + "&lon=" + num(lon) }
-        if ["en", "de", "fr"].contains(lang) { url += "&lang=" + lang }
+        let two = String(lang.prefix(2))
+        if ["en", "de", "fr"].contains(two) { url += "&lang=" + two }
         guard case .object(let j)? = try await get(url) else { return [] }
         return PlanParse.places(j)
     }

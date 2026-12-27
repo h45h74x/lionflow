@@ -28,7 +28,7 @@ enum TimeFmt {
     /** A time in milliseconds since 1970, written with a pattern like "EEE d MMM HH:mm" in the app's language. */
     static func format(_ millis: Int64, _ pattern: String, timeZone: TimeZone = .current) -> String {
         let f = DateFormatter()
-        f.locale = L10n.lang == "en" ? Locale(identifier: "en_US_POSIX") : L10n.locale
+        f.locale = L10n.lang.hasPrefix("en") ? Locale(identifier: "en_US_POSIX") : L10n.locale
         f.timeZone = timeZone
         f.dateFormat = TimeFmt.pattern(pattern)
         return f.string(from: Date(timeIntervalSince1970: Double(millis) / 1000))

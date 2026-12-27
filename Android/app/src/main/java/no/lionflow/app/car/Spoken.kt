@@ -27,7 +27,7 @@ internal object Spoken {
     fun language(country: String?, own: List<String>): String {
         fun two(tag: String) = tag.take(2).lowercase(Locale.ROOT).let { if (it == "no" || it == "nn") "nb" else it }
         val there = LANGUAGES[country?.uppercase(Locale.ROOT)]
-            ?: return own.firstOrNull { it.isNotBlank() }?.let { o -> LANGUAGES.values.flatten().firstOrNull { two(it) == two(o) } } ?: "en-GB"
+            ?: return own.firstOrNull { it.isNotBlank() }?.let { o -> LANGUAGES.values.flatten().let { all -> all.firstOrNull { it == o } ?: all.firstOrNull { two(it) == two(o) } } } ?: "en-GB"
         return there.firstOrNull { t -> own.any { two(it) == two(t) } } ?: there.first()
     }
 

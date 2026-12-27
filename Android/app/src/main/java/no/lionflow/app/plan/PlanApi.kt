@@ -23,7 +23,7 @@ object PlanApi {
             .addQueryParameter("q", q)
             .addQueryParameter("limit", "7")
         if (lat != null && lon != null) url.addQueryParameter("lat", num(lat)).addQueryParameter("lon", num(lon))
-        if (lang in setOf("en", "de", "fr")) url.addQueryParameter("lang", lang)
+        if (lang.take(2) in setOf("en", "de", "fr")) url.addQueryParameter("lang", lang.take(2))
         val j = Http.json(Request.Builder().url(url.build()).header("User-Agent", Http.CONTACT_AGENT).get().build()) as? JSONObject ?: return emptyList()
         return PlanParse.places(j)
     }

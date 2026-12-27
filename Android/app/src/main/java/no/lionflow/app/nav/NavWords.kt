@@ -65,7 +65,7 @@ class NavWords private constructor(val lang: String, private val t: Array<String
         private const val FERRY = 20; private const val FERRY_OFF = 21; private const val ONTO = 22; private const val TOWARDS = 23; private const val STOP = 24
 
         /** The voice for each language, which is also what the route service is asked to write in. */
-        val TAGS = mapOf("en" to "en-GB", "fr" to "fr-FR", "de" to "de-DE", "es" to "es-ES", "nb" to "nb-NO", "nl" to "nl-NL", "fi" to "fi-FI",
+        val TAGS = mapOf("en" to "en-GB", "en-US" to "en-US", "fr" to "fr-FR", "de" to "de-DE", "es" to "es-ES", "nb" to "nb-NO", "nl" to "nl-NL", "fi" to "fi-FI",
             "da" to "da-DK", "pt" to "pt-PT", "pl" to "pl-PL", "it" to "it-IT", "hu" to "hu-HU", "cs" to "cs-CZ", "sl" to "sl-SI")
 
         private fun one(single: String, many: String): (Double) -> String = { v -> if (v == 1.0) single else many }
@@ -80,6 +80,10 @@ class NavWords private constructor(val lang: String, private val t: Array<String
                 "Turn sharp right", "Turn sharp left", "Make a U-turn", "Keep right", "Keep left", "Take the exit on the right", "Take the exit on the left", "Merge", "At the roundabout, take exit {n}", "Enter the roundabout",
                 "Take the ferry", "Drive off the ferry", "onto {x}", "towards {x}", "You have reached your stop."),
                 same("metres"), one("kilometre", "kilometres"), same("feet"), one("mile", "miles")),
+            NavWords("en-US", arrayOf("In {d}, {t}", "Drive", "You have arrived.", "It is on the right.", "It is on the left.", "Continue straight ahead", "Bear right", "Bear left", "Turn right", "Turn left",
+                "Make a sharp right", "Make a sharp left", "Make a U-turn", "Keep right", "Keep left", "Take the exit on the right", "Take the exit on the left", "Merge", "At the traffic circle, take exit {n}", "Enter the traffic circle",
+                "Take the ferry", "Drive off the ferry", "onto {x}", "toward {x}", "You have reached your stop."),
+                same("meters"), one("kilometer", "kilometers"), same("feet"), one("mile", "miles")),
             NavWords("fr", arrayOf("Dans {d}, {t}", "Roulez", "Vous êtes arrivé.", "C'est à droite.", "C'est à gauche.", "Continuez tout droit", "Serrez légèrement à droite", "Serrez légèrement à gauche", "Tournez à droite", "Tournez à gauche",
                 "Tournez franchement à droite", "Tournez franchement à gauche", "Faites demi-tour", "Restez à droite", "Restez à gauche", "Prenez la sortie à droite", "Prenez la sortie à gauche", "Insérez-vous", "Au rond-point, prenez la sortie {n}", "Entrez dans le rond-point",
                 "Prenez le ferry", "Quittez le ferry", "sur {x}", "vers {x}", "Vous êtes arrivé à votre arrêt."),
