@@ -63,6 +63,10 @@ object ChargeWindow {
         val ws = windows(s)
         val names = listOf("window_start" to "window_end", "window2_start" to "window2_end")
         val now = minutesNow()
+        // The jobs below can be held back for hours by a sleeping phone; this alarm may wake it, for the next one due.
+        val nextEvent = ws.filter { it.from != it.to }.flatMap { w ->
+            listOf(ChargeTimes.minutesUntilStart(now, dayNow(), w) + 3L, ChargeTimes.minutesUntil(now, w.to) + 1L) }.minOrNull()
+        if (nextEvent == null) ChargeWindowAlarm.cancel(app) else ChargeWindowAlarm.schedule(app, nextEvent)
         names.forEachIndexed { i, (startName, endName) ->
             val w = ws.getOrNull(i)
             if (w == null) { wm.cancelUniqueWork(startName); wm.cancelUniqueWork(endName); return@forEachIndexed }

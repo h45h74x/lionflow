@@ -80,7 +80,16 @@ class WakeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             return Result.success()
         }
         Waker.headsUp(app, "Waking your car to update LionFlow")
-        return try { Waker.wakeAndRefresh(app, "background wake-up (every ${s.bgWakeHours} h)"); Result.success() } catch (e: Exception) {
+        return try {
+            Waker.wakeAndRefresh(app, "background wake-up (every ${s.bgWakeHours} h)")
+            // The car has just answered: run the full check now (charging times, charge limit), so a phone that lets
+            // only this wake-up through still stops charging when a charging time has ended.
+            if (s.chargeWindowOn || s.chargeLimitOn) androidx.work.WorkManager.getInstance(app).enqueueUniqueWork("after_wake",
+                androidx.work.ExistingWorkPolicy.REPLACE, androidx.work.OneTimeWorkRequestBuilder<StatusWorker>()
+                    .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()).build())
+            Result.success()
+        } catch (e: Exception) {
             app.remote.addLog("background wake-up failed: ${no.lionflow.app.api.Http.describe(e)}")
             Result.success()
         }

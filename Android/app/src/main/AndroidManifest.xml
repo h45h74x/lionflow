@@ -125,6 +125,11 @@
             android:name=".work.ChargeLimitAlarmReceiver"
             android:exported="false" />
 
+        <!-- Charging times: an alarm that may wake a sleeping phone when a charging time starts or ends -->
+        <receiver
+            android:name=".work.ChargeWindowAlarmReceiver"
+            android:exported="false" />
+
         <!-- Android Auto -->
         <meta-data
             android:name="com.google.android.gms.car.application"
