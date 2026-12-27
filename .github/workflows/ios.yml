@@ -290,7 +290,7 @@ jobs:
     if: ${{ github.event.inputs.testflight == 'true' || (github.ref == 'refs/heads/main' && github.event_name == 'push') }}
     # Apple wants App Store builds made with the newest SDK, so this job runs on the Xcode 27 image.
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 110
     defaults:
       run:
         working-directory: iOS
@@ -414,6 +414,16 @@ jobs:
           xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" 2>&1 | tee upload.log | tail -20
           grep -qiE "No errors uploading|UPLOAD SUCCEEDED|successfully uploaded" upload.log || exit 1
           echo "Sent $IOS_VERSION ($GITHUB_RUN_NUMBER) to TestFlight. Apple processes it for a few minutes before it shows up."
+
+      # Gives the build to the testers: adds it to the external tester groups and sends it to Apple's beta review
+      # (see .github/scripts/asc-testers.py). Without this a build only reaches them when added by hand.
+      - name: Give it to the testers
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          python3 ../.github/scripts/asc-testers.py "$BUNDLE_ID" "$IOS_VERSION" "$GITHUB_RUN_NUMBER" "$(git log -1 --format=%s)"
 
       - name: Remove the key
         if: always()
