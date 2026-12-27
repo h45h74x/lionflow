@@ -375,7 +375,6 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         }
                     }
                     if (editGarage != 0) GarageSetup(vm, s, if (editGarage == 2) no.lionflow.app.door.GarageDoor.second else no.lionflow.app.door.GarageDoor) { editGarage = 0 }
-                    if (editCarButtons) CarButtonsEditor(vm, ui, s) { editCarButtons = false }
                 }
                 "auto" -> {
                     // The car on the map while navigating: which kind, and its colour.
@@ -510,6 +509,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             dismissButton = { TextButton(onClick = { editBattery = false }) { Text("Cancel", color = c.muted) } },
         )
     }
+    if (editCarButtons) CarButtonsEditor(vm, ui, s) { editCarButtons = false }
     if (showFeedback) FeedbackDialog(vm, fieldColors) { showFeedback = false }
     askRestore?.let { uri ->
         AlertDialog(
