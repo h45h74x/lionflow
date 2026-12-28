@@ -151,7 +151,7 @@ struct TripsView: View {
             HStack(alignment: .top, spacing: 4) {
                 Stat(value: numberPart(fmtDistance(sum.km, s)), label: s.distanceUnit == "mi" ? "mi driven" : "km driven")
                 if sum.showFuel { Stat(value: sum.avgL.map { FuelEconomy.number($0, s.fuelEconomyUnit) } ?? "—", label: FuelEconomy.unit(s.fuelEconomyUnit)) }
-                if showElectric { Stat(value: sum.avg.map { one($0) } ?? "—", label: "kWh/100 km") }
+                if showElectric { Stat(value: sum.avg.map { EnergyEconomy.number($0, s.distanceUnit) } ?? "—", label: EnergyEconomy.unit(s.distanceUnit)) }
                 Stat(value: "\(sum.list.count)", label: "trips")
             }
             HStack(alignment: .bottom, spacing: 8) {
@@ -197,7 +197,7 @@ private struct TripRow: View {
     private var lines: [String] {
         let s = model.prefs
         var out: [String] = []
-        if !mildHybrid, let a = trip.avgKwhPer100 { out.append(approx + one(a) + " kWh/100") }
+        if !mildHybrid, let a = trip.avgKwhPer100 { out.append(approx + EnergyEconomy.short(a, s.distanceUnit)) }
         // Battery used on the trip, in % and kWh.
         var used: Double? = nil
         if let k = trip.kwh, k > 0 { used = k } else if let a = trip.avgKwhPer100 { used = a * trip.distanceKm / 100 }
@@ -287,7 +287,7 @@ private struct TripDetail: View {
         var speedText = "—"
         if let v = speed { speedText = s.distanceUnit == "mi" ? "\((v * 0.621371).roundToLong) mph" : "\(v.roundToLong) km/h" }
         var use = ("Consumption", "—")
-        if !mildHybrid, let a = trip.avgKwhPer100 { use = ("Consumption", (trip.energyEstimated ? "≈ " : "") + one(a) + " kWh/100") } else if let l = trip.avgLPer100 { use = ("Fuel", FuelEconomy.format(l, s.fuelEconomyUnit)) }
+        if !mildHybrid, let a = trip.avgKwhPer100 { use = ("Consumption", (trip.energyEstimated ? "≈ " : "") + EnergyEconomy.short(a, s.distanceUnit)) } else if let l = trip.avgLPer100 { use = ("Fuel", FuelEconomy.format(l, s.fuelEconomyUnit)) }
         var energy: String? = nil
         if !mildHybrid, let k = trip.kwh, k > 0 { energy = (trip.energyEstimated ? "≈ " : "") + one(k) + " kWh" }
         let fuel = trip.liters.map { one($0) + " l" }

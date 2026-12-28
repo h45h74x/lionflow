@@ -97,3 +97,22 @@ enum FuelEconomy {
         number(litersPer100, preference) + " " + unit(preference)
     }
 }
+
+/// Presentation only: electric consumption stays in kWh/100 km. With miles as the distance unit it is shown as mi/kWh.
+enum EnergyEconomy {
+    static func unit(_ distanceUnit: String) -> String { distanceUnit == "mi" ? "mi/kWh" : "kWh/100 km" }
+    static func value(_ kwhPer100: Double, _ distanceUnit: String) -> Double? {
+        guard kwhPer100.isFinite, kwhPer100 >= 0 else { return nil }
+        if distanceUnit != "mi" { return kwhPer100 }
+        guard kwhPer100 > 0 else { return nil }
+        let v = 100 / kwhPer100 / 1.609344
+        return v.isFinite ? v : nil
+    }
+    static func number(_ kwhPer100: Double, _ distanceUnit: String) -> String {
+        value(kwhPer100, distanceUnit).map { Fmt.fixed($0, 1) } ?? "—"
+    }
+    /// "17.2 kWh/100" (short, as in the trip list) or "3.6 mi/kWh".
+    static func short(_ kwhPer100: Double, _ distanceUnit: String) -> String {
+        number(kwhPer100, distanceUnit) + (distanceUnit == "mi" ? " mi/kWh" : " kWh/100")
+    }
+}
