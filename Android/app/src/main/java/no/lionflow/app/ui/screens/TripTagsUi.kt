@@ -246,7 +246,7 @@ fun TagStats(vm: AppViewModel, ui: UiState, s: AppSettings, trips: List<Trip>) {
     fun show(v: Double): String = when (metric) {
         "trips" -> "${v.toInt()}"
         "time" -> if (v >= 1) "${v.toInt()} h ${((v - v.toInt()) * 60).toInt()} min" else "${(v * 60).toInt()} min"
-        else -> fmtDistance(v, s)
+        else -> fmtDistance(v, s, 1)
     }
     val groups = trips.groupBy { t -> data.marks[t.id]?.tag?.let { id -> data.tags.firstOrNull { it.id == id } } }
     val rows = (data.tags.map { it to groups[it].orEmpty() } + listOf(null to groups[null].orEmpty()))

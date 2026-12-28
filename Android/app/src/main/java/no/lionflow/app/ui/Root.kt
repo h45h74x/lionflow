@@ -407,10 +407,13 @@ fun ScreenColumn(wide: Boolean = false, maxWidth: Int = 720, content: @Composabl
 
 // ---------------- formatting helpers ----------------
 
-fun fmtDistance(km: Double?, s: AppSettings): String {
+/** [decimals] = 1 for trip distances ("14.5 km"); whole kilometres otherwise. */
+fun fmtDistance(km: Double?, s: AppSettings, decimals: Int = 0): String {
     if (km == null) return "—"
-    return if (s.distanceUnit == "mi") String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d mi", Math.round(km * 0.621371))
-    else String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d km", Math.round(km))
+    val v = if (s.distanceUnit == "mi") km * 0.621371 else km
+    val unit = if (s.distanceUnit == "mi") "mi" else "km"
+    return if (decimals > 0) String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,.${decimals}f $unit", v)
+    else String.format(no.lionflow.app.ui.l10n.L10n.locale, "%,d $unit", Math.round(v))
 }
 
 /** A speed in the unit chosen for distances: "80 km/h" or "50 mph". */

@@ -149,7 +149,7 @@ struct TripsView: View {
         let showElectric = !sum.showFuel || (sum.avg != nil && Caps.battery(ui.status))
         return LfCard {
             HStack(alignment: .top, spacing: 4) {
-                Stat(value: numberPart(fmtDistance(sum.km, s)), label: s.distanceUnit == "mi" ? "mi driven" : "km driven")
+                Stat(value: numberPart(fmtDistance(sum.km, s, decimals: 1)), label: s.distanceUnit == "mi" ? "mi driven" : "km driven")
                 if sum.showFuel { Stat(value: sum.avgL.map { FuelEconomy.number($0, s.fuelEconomyUnit) } ?? "—", label: FuelEconomy.unit(s.fuelEconomyUnit)) }
                 if showElectric { Stat(value: sum.avg.map { EnergyEconomy.number($0, s.distanceUnit) } ?? "—", label: EnergyEconomy.unit(s.distanceUnit)) }
                 Stat(value: "\(sum.list.count)", label: "trips")
@@ -227,7 +227,7 @@ private struct TripRow: View {
             .tap(onOpen)
             TripTagSlot(trip: trip)
             VStack(alignment: .trailing, spacing: 0) {
-                Plain(fmtDistance(trip.distanceKm, model.prefs)).font(.system(size: 17, weight: .semibold)).foregroundColor(c.text)
+                Plain(fmtDistance(trip.distanceKm, model.prefs, decimals: 1)).font(.system(size: 17, weight: .semibold)).foregroundColor(c.text)
                 ForEach(lines, id: \.self) { line in Plain(line).font(LfType.tiny).foregroundColor(c.muted) }
             }
             .tap(onOpen)
@@ -319,7 +319,7 @@ private struct TripDetail: View {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 0) {
                         T("Distance").font(LfType.tiny).foregroundColor(c.muted)
-                        Plain(fmtDistance(km, s)).font(.system(size: 34, weight: .semibold)).foregroundColor(c.text)
+                        Plain(fmtDistance(km, s, decimals: 1)).font(.system(size: 34, weight: .semibold)).foregroundColor(c.text)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 0) {
@@ -483,8 +483,8 @@ private struct HybridStats: View {
                 T("Electric and engine driving").font(LfType.label).foregroundColor(c.text).padding(.bottom, 2)
                 HStack(alignment: .top) {
                     Stat(value: "\((r.evShare * 100).roundToLong) %", label: "electric", size: 22)
-                    Stat(value: numberPart(fmtDistance(r.evKm, s)), label: s.distanceUnit == "mi" ? "mi electric" : "km electric", size: 22)
-                    Stat(value: numberPart(fmtDistance(r.engineKm, s)), label: s.distanceUnit == "mi" ? "mi engine" : "km engine", size: 22)
+                    Stat(value: numberPart(fmtDistance(r.evKm, s, decimals: 1)), label: s.distanceUnit == "mi" ? "mi electric" : "km electric", size: 22)
+                    Stat(value: numberPart(fmtDistance(r.engineKm, s, decimals: 1)), label: s.distanceUnit == "mi" ? "mi engine" : "km engine", size: 22)
                 }
                 HStack(alignment: .top) {
                     // Only trips with a known energy count; over a few km of them the sum says little.
@@ -522,8 +522,8 @@ private struct HybridStats: View {
                 SecondaryButton("Oil was changed today") { model.update { $0.oilChangeMillis = nowMillis() } }
             } else {
                 HStack(alignment: .top) {
-                    Stat(value: fmtDistance(res.engineKm, s), label: "on the engine", size: 22)
-                    Stat(value: fmtDistance(res.totalKm, s), label: "driven in total", size: 22)
+                    Stat(value: fmtDistance(res.engineKm, s, decimals: 1), label: "on the engine", size: 22)
+                    Stat(value: fmtDistance(res.totalKm, s, decimals: 1), label: "driven in total", size: 22)
                 }
                 T(sinceText).font(LfType.tiny).foregroundColor(c.muted)
                 SecondaryButton("Oil changed again today") { model.update { $0.oilChangeMillis = nowMillis() } }
@@ -679,7 +679,7 @@ private struct FuelStatsSheet: View {
     private func monthLines(_ trips: [Trip]) -> [StatLine] {
         let s = model.prefs
         return FuelStats.monthly(trips).prefix(13).enumerated().map { i, m in
-            var bits = [fmtDistance(m.km, s), tr(m.trips == 1 ? "1 trip" : "\(m.trips) trips")]
+            var bits = [fmtDistance(m.km, s, decimals: 1), tr(m.trips == 1 ? "1 trip" : "\(m.trips) trips")]
             if m.seconds > 0 { bits.append(hoursText(m.seconds)) }
             if let l = m.lPer100 { bits.append(FuelEconomy.format(l, s.fuelEconomyUnit)) }
             var value: [String] = []
@@ -697,7 +697,7 @@ private struct FuelStatsSheet: View {
         let s = model.prefs
         return FuelStats.fillUps(trips, tank).prefix(30).enumerated().map { i, f in
             var note = ["\(f.fromPct.roundToLong) % → \(f.toPct.roundToLong) %"]
-            if let km = f.kmSincePrevious { note.append(fmtDistance(km, s)) }
+            if let km = f.kmSincePrevious { note.append(fmtDistance(km, s, decimals: 1)) }
             var value: [String] = []
             if let l = f.liters { value.append("≈ \(l.roundToLong) l") }
             if let cost = money(f.liters) { value.append(cost) }
@@ -709,11 +709,11 @@ private struct FuelStatsSheet: View {
     private func recordLines(_ rec: FuelStats.Records) -> [StatLine] {
         let s = model.prefs
         func day(_ t: Trip?) -> String? { t?.startMillis.map { TimeFmt.format($0, "EEE d MMM yyyy") } }
-        func dayAndKm(_ t: Trip) -> String { [day(t), fmtDistance(t.distanceKm, s)].compactMap { $0 }.joined(separator: " · ") }
+        func dayAndKm(_ t: Trip) -> String { [day(t), fmtDistance(t.distanceKm, s, decimals: 1)].compactMap { $0 }.joined(separator: " · ") }
         var out: [StatLine] = []
-        if let t = rec.longest { out.append(StatLine(id: 0, label: "Longest trip", value: fmtDistance(t.distanceKm, s), note: day(t))) }
+        if let t = rec.longest { out.append(StatLine(id: 0, label: "Longest trip", value: fmtDistance(t.distanceKm, s, decimals: 1), note: day(t))) }
         if let t = rec.longestTime { out.append(StatLine(id: 1, label: "Longest time at the wheel", value: hoursText(t.durationSec ?? 0), note: day(t))) }
-        if let d = rec.bestDayMillis { out.append(StatLine(id: 2, label: "Most in one day", value: fmtDistance(rec.bestDayKm, s), note: TimeFmt.format(d, "EEE d MMM yyyy"))) }
+        if let d = rec.bestDayMillis { out.append(StatLine(id: 2, label: "Most in one day", value: fmtDistance(rec.bestDayKm, s, decimals: 1), note: TimeFmt.format(d, "EEE d MMM yyyy"))) }
         if let t = rec.mostEconomical { out.append(StatLine(id: 3, label: "Most economical trip", value: FuelEconomy.format(t.avgLPer100 ?? 0, s.fuelEconomyUnit), note: dayAndKm(t))) }
         if let t = rec.thirstiest { out.append(StatLine(id: 4, label: "Thirstiest trip", value: FuelEconomy.format(t.avgLPer100 ?? 0, s.fuelEconomyUnit), note: dayAndKm(t))) }
         return out
@@ -1051,7 +1051,7 @@ private struct TagStats: View {
         case "time":
             let h = JSONValue.javaInt(v)
             return v >= 1 ? "\(h) h \(JSONValue.javaInt((v - Double(h)) * 60)) min" : "\(JSONValue.javaInt(v * 60)) min"
-        default: return fmtDistance(v, model.prefs)
+        default: return fmtDistance(v, model.prefs, decimals: 1)
         }
     }
 

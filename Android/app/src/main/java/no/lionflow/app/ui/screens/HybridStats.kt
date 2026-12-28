@@ -45,8 +45,8 @@ fun HybridStats(vm: AppViewModel, trips: List<Trip>, allTrips: List<Trip>, s: Ap
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth()) {
             SplitStat(Modifier.weight(1f), "${Math.round(r.evShare * 100)} %", "electric")
-            SplitStat(Modifier.weight(1f), fmtDistance(r.evKm, s).substringBefore(" "), if (s.distanceUnit == "mi") "mi electric" else "km electric")
-            SplitStat(Modifier.weight(1f), fmtDistance(r.engineKm, s).substringBefore(" "), if (s.distanceUnit == "mi") "mi engine" else "km engine")
+            SplitStat(Modifier.weight(1f), fmtDistance(r.evKm, s, 1).substringBefore(" "), if (s.distanceUnit == "mi") "mi electric" else "km electric")
+            SplitStat(Modifier.weight(1f), fmtDistance(r.engineKm, s, 1).substringBefore(" "), if (s.distanceUnit == "mi") "mi engine" else "km engine")
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth()) {
@@ -79,8 +79,8 @@ fun HybridStats(vm: AppViewModel, trips: List<Trip>, allTrips: List<Trip>, s: Ap
             val oldest = allTrips.mapNotNull { it.startMillis }.minOrNull()
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth()) {
-                SplitStat(Modifier.weight(1f), fmtDistance(res.engineKm, s), "on the engine")
-                SplitStat(Modifier.weight(1f), fmtDistance(res.totalKm, s), "driven in total")
+                SplitStat(Modifier.weight(1f), fmtDistance(res.engineKm, s, 1), "on the engine")
+                SplitStat(Modifier.weight(1f), fmtDistance(res.totalKm, s, 1), "driven in total")
             }
             Text("Since " + fmt.format(java.util.Date(since)) + if (oldest != null && oldest > since + 86_400_000L) ". Peugeot's trip history only goes back to " + fmt.format(java.util.Date(oldest)) + ", so this may be too low." else ".",
                 style = Type.tiny, color = c.muted, modifier = Modifier.padding(top = 8.dp, bottom = 10.dp))

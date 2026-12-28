@@ -130,7 +130,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
         }
         LfCard {
             Row(Modifier.fillMaxWidth()) {
-                Stat(Modifier.weight(1f), fmtDistance(km, s).substringBefore(" "), if (s.distanceUnit == "mi") "mi driven" else "km driven")
+                Stat(Modifier.weight(1f), fmtDistance(km, s, 1).substringBefore(" "), if (s.distanceUnit == "mi") "mi driven" else "km driven")
                 if (showFuel) Stat(Modifier.weight(1f), avgL?.let { FuelEconomy.number(it, s.fuelEconomyUnit) } ?: "—", FuelEconomy.unit(s.fuelEconomyUnit))
                 if (!showFuel || (avg != null && no.lionflow.app.ui.Caps.battery(ui.status))) Stat(Modifier.weight(1f), avg?.let { no.lionflow.app.model.EnergyEconomy.number(it, s.distanceUnit) } ?: "—", no.lionflow.app.model.EnergyEconomy.unit(s.distanceUnit))
                 Stat(Modifier.weight(1f), "${list.size}", "trips")
@@ -219,7 +219,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                         }
                         TripTagSlot(vm, s, t)
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(fmtDistance(t.distanceKm, s), style = Type.label.copy(fontSize = 17.sp), color = c.text)
+                            Text(fmtDistance(t.distanceKm, s, 1), style = Type.label.copy(fontSize = 17.sp), color = c.text)
                             if (!mildHybrid) t.avgKwhPer100?.let { Text((if (t.energyEstimated) "≈ " else "") + no.lionflow.app.model.EnergyEconomy.short(it, s.distanceUnit), style = Type.tiny, color = c.muted) }
                             // Battery used on the trip, in % and kWh.
                             val used = t.kwh?.takeIf { it > 0 } ?: t.avgKwhPer100?.let { it * t.distanceKm / 100 }
@@ -248,7 +248,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                             Text(fmt.format(Date(r.startMillis)), style = Type.label, color = c.text)
                             Text("${((r.endMillis - r.startMillis) / 60_000)} min", style = Type.small, color = c.muted)
                         }
-                        Text(fmtDistance(r.km, s), style = Type.label.copy(fontSize = 17.sp), color = c.text)
+                        Text(fmtDistance(r.km, s, 1), style = Type.label.copy(fontSize = 17.sp), color = c.text)
                     }
                 }
             }
@@ -393,7 +393,7 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(22.dp)).padding(18.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     Text("Distance", style = Type.tiny, color = c.muted)
-                    Text(fmtDistance(km, s), style = Type.display.copy(fontSize = 34.sp, fontWeight = FontWeight.SemiBold), color = c.text)
+                    Text(fmtDistance(km, s, 1), style = Type.display.copy(fontSize = 34.sp, fontWeight = FontWeight.SemiBold), color = c.text)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text("Duration", style = Type.tiny, color = c.muted)

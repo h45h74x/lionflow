@@ -203,7 +203,7 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
                 Column {
                     months.forEachIndexed { i, m ->
                         val bits = listOfNotNull(
-                            fmtDistance(m.km, s), L10n.tr(if (m.trips == 1) "1 trip" else "${m.trips} trips"), hours(m.seconds).takeIf { m.seconds > 0 },
+                            fmtDistance(m.km, s, 1), L10n.tr(if (m.trips == 1) "1 trip" else "${m.trips} trips"), hours(m.seconds).takeIf { m.seconds > 0 },
                             m.lPer100?.let { FuelEconomy.format(it, s.fuelEconomyUnit) },
                         ).joinToString(" · ")
                         val value = listOfNotNull(if (m.liters > 0) "${one(m.liters)} l" else null, money(m.liters.takeIf { it > 0 })).joinToString("  ").ifEmpty { "—" }
@@ -225,7 +225,7 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
                 LfCard(radius = 20.dp, padding = PaddingValues(0.dp)) {
                     Column {
                         fills.forEachIndexed { i, f ->
-                            val note = listOfNotNull("${Math.round(f.fromPct)} % → ${Math.round(f.toPct)} %", f.kmSincePrevious?.let { fmtDistance(it, s) }).joinToString(" · ")
+                            val note = listOfNotNull("${Math.round(f.fromPct)} % → ${Math.round(f.toPct)} %", f.kmSincePrevious?.let { fmtDistance(it, s, 1) }).joinToString(" · ")
                             val value = listOfNotNull(f.liters?.let { "≈ ${Math.round(it)} l" }, money(f.liters)).joinToString("  ").ifEmpty { "+${Math.round(f.toPct - f.fromPct)} %" }
                             if (i > 0) Divider()
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -253,11 +253,11 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
             else LfCard(radius = 20.dp, padding = PaddingValues(0.dp)) {
                 Column {
                     fun whenOf(t: Trip?) = t?.startMillis?.let { dayFmt.format(Date(it)) }
-                    line("Longest trip", fmtDistance(rec.longest.distanceKm, s), whenOf(rec.longest), true)
+                    line("Longest trip", fmtDistance(rec.longest.distanceKm, s, 1), whenOf(rec.longest), true)
                     rec.longestTime?.let { line("Longest time at the wheel", hours(it.durationSec ?: 0.0), whenOf(it), false) }
-                    rec.bestDayMillis?.let { line("Most in one day", fmtDistance(rec.bestDayKm, s), dayFmt.format(Date(it)), false) }
-                    rec.mostEconomical?.let { line("Most economical trip", FuelEconomy.format(it.avgLPer100 ?: 0.0, s.fuelEconomyUnit), listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s)).joinToString(" · "), false) }
-                    rec.thirstiest?.let { line("Thirstiest trip", FuelEconomy.format(it.avgLPer100 ?: 0.0, s.fuelEconomyUnit), listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s)).joinToString(" · "), false) }
+                    rec.bestDayMillis?.let { line("Most in one day", fmtDistance(rec.bestDayKm, s, 1), dayFmt.format(Date(it)), false) }
+                    rec.mostEconomical?.let { line("Most economical trip", FuelEconomy.format(it.avgLPer100 ?: 0.0, s.fuelEconomyUnit), listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s, 1)).joinToString(" · "), false) }
+                    rec.thirstiest?.let { line("Thirstiest trip", FuelEconomy.format(it.avgLPer100 ?: 0.0, s.fuelEconomyUnit), listOfNotNull(whenOf(it), fmtDistance(it.distanceKm, s, 1)).joinToString(" · "), false) }
                 }
             }
             Text("Trips of 10 km or more count for the most economical and the thirstiest. The carmaker keeps about a year of trips.", style = Type.tiny, color = c.muted)

@@ -56,9 +56,12 @@ enum Fmt {
     static func hhmm(_ hour: Int, _ minute: Int) -> String { String(format: "%02d:%02d", hour, minute) }
 }
 
-func fmtDistance(_ km: Double?, _ s: AppSettings) -> String {
+/** `decimals` = 1 for trip distances ("14.5 km"); whole kilometres otherwise. */
+func fmtDistance(_ km: Double?, _ s: AppSettings, decimals: Int = 0) -> String {
     guard let km = km else { return "—" }
-    return s.distanceUnit == "mi" ? Fmt.grouped((km * 0.621371).roundToLong) + " mi" : Fmt.grouped(km.roundToLong) + " km"
+    let v = s.distanceUnit == "mi" ? km * 0.621371 : km
+    let unit = s.distanceUnit == "mi" ? " mi" : " km"
+    return (decimals > 0 ? Fmt.fixed(v, decimals, grouping: true) : Fmt.grouped(v.roundToLong)) + unit
 }
 
 /** A speed in the unit chosen for distances: "80 km/h" or "50 mph". */
