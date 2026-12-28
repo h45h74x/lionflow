@@ -110,6 +110,7 @@ The watch app doesn't update itself. Install a new version the same way when you
 - **EV trip planner** (fully electric cars): type where you are going, and LionFlow draws the route and picks fast-charging stops from your start charge and the lowest charge you accept. Battery use is tuned with your own longest trips. Change how full to charge or how long to stay at each stop, swap chargers, and save addresses. Prices are the operators' usual drop-in prices from a small built-in table (Norway and Germany so far), not live prices
 - **Weather** now and the forecast where you are (MET Norway)
 - **Trips** with CSV export and import, plus your own service history
+- **Recalls:** opens the brand's own recall check for your country, with a button that copies the VIN it asks for
 - **Home-screen widget:** battery %, charging, range, pre-heating and outside temperature
 - **Notifications:** charging complete or stopped, pre-heating finished, car left unlocked, low battery and service due
 - Light, dark or system theme, km or miles, °C or °F

@@ -532,6 +532,32 @@ private fun Stat(modifier: Modifier, value: String, label: String) {
     }
 }
 
+/** The carmaker's own recall check. Its page asks for the VIN, so that can be copied here. */
+@Composable
+private fun RecallCard(vm: AppViewModel, ui: UiState, s: AppSettings) {
+    val c = LocalLf.current
+    val platform = LocalPlatform.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val brand = no.lionflow.app.model.Brands.current
+    LfCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Recalls", style = Type.label, color = c.text, modifier = Modifier.weight(1f))
+            ui.vehicle?.vin?.takeIf { it.isNotBlank() }?.let { vin ->
+                TextButton(onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(vin))
+                    vm.toastText("Copied")
+                }) { Text("Copy VIN", color = c.accentInk, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+        Text(
+            if (no.lionflow.app.model.Recalls.page(brand, s.country) != null) "See on the carmaker's own page whether your car has an open recall. The page asks for the car's VIN."
+            else "Search the web for the carmaker's recall check in your country. It asks for the car's VIN.",
+            style = Type.small, color = c.muted,
+        )
+        SecondaryButton("Check for recalls", Modifier.fillMaxWidth()) { platform.openUrl(no.lionflow.app.model.Recalls.url(brand, s.country)) }
+    }
+}
+
 @Composable
 fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
     val c = LocalLf.current
@@ -561,6 +587,7 @@ fun ServiceScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
         SecondaryButton("Find a workshop", Modifier.fillMaxWidth()) {
             platform.openUrl("https://www.google.com/maps/search/" + no.lionflow.app.model.Brands.current.workshopQuery)
         }
+        RecallCard(vm, ui, s)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LfCard(Modifier.weight(1f), radius = 20.dp, padding = PaddingValues(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

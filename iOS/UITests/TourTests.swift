@@ -310,6 +310,8 @@ final class TourTests: XCTestCase {
         demo("Service")
         if tap("tap to change") { page("service-interval", swipes: 0) }
         demo("Service")
+        see("Check for recalls")
+        demo("Service")
         if tap("Add") { page("service-history", swipes: 0) }
         settings("Car & account")
         if tap("Edit", scrolls: 3) { page("settings-name", swipes: 0) }

@@ -16,6 +16,28 @@ struct ServiceView: View {
     @State private var toDelete: PickedEntry?
     @State private var editing: PickedEntry?
 
+    /** The carmaker's own recall check. Its page asks for the VIN, so that can be copied here. */
+    private func recalls(_ ui: UiState, _ s: AppSettings) -> some View {
+        let brand = Brands.current
+        let vin = ui.vehicle?.vin ?? ""
+        return LfCard {
+            HStack(spacing: 12) {
+                T("Recalls").font(LfType.label).foregroundColor(c.text)
+                Spacer(minLength: 0)
+                if !vin.isEmpty {
+                    T("Copy VIN").font(LfType.label).foregroundColor(c.accentInk).padding(.vertical, 8).tap {
+                        platform.copy(vin)
+                        model.toastText("Copied")
+                    }
+                }
+            }
+            T(Recalls.page(brand, s.country) != nil ? "See on the carmaker's own page whether your car has an open recall. The page asks for the car's VIN."
+                : "Search the web for the carmaker's recall check in your country. It asks for the car's VIN.")
+                .font(LfType.small).foregroundColor(c.muted).fixedSize(horizontal: false, vertical: true)
+            SecondaryButton("Check for recalls") { platform.openUrl(Recalls.url(brand, s.country)) }
+        }
+    }
+
     var body: some View {
         let ui = model.ui
         let st = ui.status
@@ -36,6 +58,7 @@ struct ServiceView: View {
             SecondaryButton("Find a workshop") {
                 platform.openUrl("https://www.google.com/maps/search/" + Brands.current.workshopQuery)
             }
+            recalls(ui, s)
             HStack(alignment: .top, spacing: 12) {
                 LfCard(radius: 20, padding: 14, stretch: true) {
                     HStack(spacing: 6) {
