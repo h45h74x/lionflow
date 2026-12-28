@@ -267,7 +267,7 @@ fun PinPad(showBio: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, on
                     val m = Modifier.weight(1f).height(64.dp).clip(CircleShape)
                     when (k) {
                         "bio" -> Box(m.clickable(enabled = showBio, role = Role.Button, onClick = onBio).semantics { contentDescription = "Use fingerprint" }, contentAlignment = Alignment.Center) {
-                            if (showBio) LfIcon(LfIcons.Fingerprint, c.accentInk, 30.dp)
+                            if (showBio) LfIcon(LfIcons.Fingerprint, c.accentInk, 32.dp)
                         }
                         "del" -> Box(m.clickable(role = Role.Button, onClick = onDelete).semantics { contentDescription = "Delete" }, contentAlignment = Alignment.Center) {
                             LfIcon(LfIcons.Backspace, c.text, 26.dp)
