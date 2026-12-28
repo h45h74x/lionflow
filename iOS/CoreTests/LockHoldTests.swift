@@ -49,6 +49,14 @@ final class LockHoldTests: XCTestCase {
         XCTAssertEqual(LockHold.reportedAt(try status("Locked", doorsAt: nil, reportAt: sent + 40_000)), sent + 40_000)
     }
 
+    func testTheLocksOwnTimeCountsAlsoWhenTheRestIsNewer() throws {
+        // Locked from the app; then a new battery level comes in, still with the locks from before.
+        let text = #"{"updatedAt": "\#(iso(sent + 60_000))", "doorsState": {"createdAt": "\#(iso(sent - 600_000))", "lockedStates": ["Unlocked"]}}"#
+        let st = VehicleStatus.parse(try JSONObject(text), nil)
+        XCTAssertEqual(LockHold.reportedAt(st), sent - 600_000)
+        XCTAssertTrue(LockHold(want: true, since: sent).holds(st, now: sent + 90_000))
+    }
+
     func testDanishIsOfferedAndTranslates() throws {
         XCTAssertTrue(L10n.options.contains { $0.0 == "da" && $0.1 == "Dansk" })
         XCTAssertTrue(L10n.columns.contains("da"))

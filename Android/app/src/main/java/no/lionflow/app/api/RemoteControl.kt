@@ -170,6 +170,10 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
             override fun messageArrived(topic: String?, message: MqttMessage?) {
                 val body = message?.payload?.toString(Charsets.UTF_8) ?: return
                 val data = try { JSONObject(body) } catch (_: Exception) { return }
+                if (topic?.startsWith(EVENTS) == true) {
+                    no.lionflow.app.model.UnlockedAlert.doorReport(data)?.let { doorReport = it }
+                    return
+                }
                 val id = data.optString("correlation_id")
                 val code = data.str("return_code") ?: data.str("process_code") ?: return
                 val svc = services[id] ?: if (id in wakeIds) "/VehCharge/state (wake)" else "?"
@@ -511,6 +515,31 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         }
     }
 
+    /** What the car last said about its own locks, while [listenForDoors] was on. */
+    @Volatile var doorReport: no.lionflow.app.model.DoorReport? = null
+        private set
+
+    /**
+     * Also listens to what the car sends by itself when it wakes, for its locks. Only for the "Car left unlocked"
+     * check, until the next [disconnect]: commands don't depend on it, and it is fine if the server says no.
+     */
+    suspend fun listenForDoors(vin: String) {
+        if (!isSetUp) return
+        try {
+            lock.withLock {
+                ensureToken(force = false)
+                val c = connect()
+                // Never wait long for the server's yes or no here.
+                withContext(Dispatchers.IO) {
+                    c.timeToWait = 15_000
+                    try { c.subscribe(EVENTS + vin, 0) } finally { c.timeToWait = -1 }
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { }
+    }
+
     private fun noteWakeAnswer(code: String) {
         if (code == "0" || code == "1" || code == "903") { wakePauseMs = 0; wakePauseUntil = 0; return }
         if (code == "300" || code == "502" || code == "500") {
@@ -620,6 +649,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         const val K_UNSUPPORTED = "unsupported_commands"
         const val K_LOG = "command_log"
         private const val LOG_LINES = 80
+        /** What a car sends by itself, followed by its VIN. */
+        private const val EVENTS = "psa/RemoteServices/events/MPHRTServices/"
         /** The wake-up command, as kept in [unsupported]. */
         const val WAKE = "/VehCharge/state"
         /** The car's own charge limit (daily or 100 % for a trip); not every car takes it. */

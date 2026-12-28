@@ -21,8 +21,12 @@ data class LockHold(val want: Boolean, val since: Long, val until: Long = since 
         /** A report this long after the command can't be one from before it, even with the clocks a little apart. */
         const val SETTLE_MS = 15_000L
 
+        /** The locks' own time in the report ("createdAt" on the cars seen so far), or null when the car leaves it out. */
+        fun doorsAt(st: VehicleStatus): Long? = st.raw.optJSONObject("doorsState")?.let { d ->
+            VehicleStatus.parseIso(d.optString("updatedAt")) ?: VehicleStatus.parseIso(d.optString("createdAt"))
+        }
+
         /** When the car reported its locks: the doors' own time, else the time of the whole report. */
-        fun reportedAt(st: VehicleStatus): Long? =
-            VehicleStatus.parseIso(st.raw.optJSONObject("doorsState")?.optString("updatedAt")) ?: st.updatedAtMillis
+        fun reportedAt(st: VehicleStatus): Long? = doorsAt(st) ?: st.updatedAtMillis
     }
 }

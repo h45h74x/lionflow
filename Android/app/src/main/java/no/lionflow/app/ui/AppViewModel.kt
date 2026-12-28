@@ -142,6 +142,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sb.append("Energy ${st.energyType} · battery ${st.batteryPct?.toInt()} % · capacity ${st.capacityKwh} kWh · residual ${st.residualKwh}\n")
             sb.append("Charging ${st.chargingStatus} · ${st.chargeType} · plugged ${st.plugged} · preheat ${st.preconditioningOn} · ignition ${st.ignition}\n")
             sb.append("Car reported ${st.updatedAtMillis?.let { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it)) }}\n")
+            sb.append("Locked ${st.locked} · locks reported ${no.lionflow.app.model.LockHold.doorsAt(st)?.let { java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(it)) } ?: "without a time"}\n")
             sb.append("GPS signal ${st.signalQuality}\n")
         }
         sb.append("Remote control set up: $remoteReady\n")

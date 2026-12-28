@@ -44,7 +44,7 @@ final class CarNotifier {
         var unlockedReport: Int64 = 0
         if unlockedSince > 0 {
             let kept = keep ? (prev?.unlockedReport ?? 0) : 0
-            unlockedReport = kept > 0 ? kept : (st.updatedAtMillis ?? now)
+            unlockedReport = kept > 0 ? kept : (LockHold.reportedAt(st) ?? now)
         }
         var warned = unlockedSince > 0 && keep && (prev?.unlockedNotified ?? false)
         let lowNow = st.energyType != "Fuel" && (st.batteryPct ?? 100) < 20
@@ -63,9 +63,10 @@ final class CarNotifier {
                 post("lf.preheat", "Pre-heating finished", tr("Your car should be warm and ready."))
             }
             // The cloud keeps the car's last report, so an "unlocked" from before you locked can linger: only warn
-            // when a report from 10+ minutes after the first one still says unlocked.
+            // when the car reported its locks again 10+ minutes after the first time and still says unlocked. The time
+            // of the whole report doesn't count: it moves on with every new battery level (see Android's UnlockedAlert).
             if s.notifyUnlocked && unlockedSince > 0 && !warned && now - unlockedSince > 10 * 60_000
-                && (st.updatedAtMillis ?? 0) - unlockedReport >= 10 * 60_000 {
+                && (LockHold.reportedAt(st) ?? 0) - unlockedReport >= 10 * 60_000 {
                 warned = true
                 post("lf.unlocked", "Car left unlocked", tr("Your car has been parked unlocked for a while."))
             }

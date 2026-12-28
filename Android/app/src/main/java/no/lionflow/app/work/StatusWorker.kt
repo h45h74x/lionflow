@@ -14,6 +14,8 @@ import androidx.work.WorkerParameters
 import no.lionflow.app.LionFlowApp
 import no.lionflow.app.MainActivity
 import no.lionflow.app.R
+import no.lionflow.app.model.UnlockedAlert
+import no.lionflow.app.model.VehicleStatus
 import org.json.JSONObject
 
 /**
@@ -120,33 +122,24 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             val odo = st.odometerKm ?: -1.0
             val prevOdo = prev.optDouble("odo", -1.0)
             val drove = odo >= 0 && prevOdo >= 0 && kotlin.math.abs(odo - prevOdo) > 0.05
-            fun parkedUnlocked(x: no.lionflow.app.model.VehicleStatus) = x.locked == false && x.ignition == "Stop" && !x.moving
-            val keep = !drove && prev.optLong("unlockedSince", 0L) > 0
-            var unlockedSince = if (parkedUnlocked(st)) (if (keep) prev.optLong("unlockedSince") else now) else 0L
-            // When the car first reported "unlocked" while parked (the report's own time, not this check's).
-            var unlockedReport = if (unlockedSince > 0) (if (keep) prev.optLong("unlockedReport", 0L) else 0L).takeIf { it > 0 } ?: (st.updatedAtMillis ?: now) else 0L
-            var asked = unlockedSince > 0 && keep && prev.optBoolean("unlockedAsked")
-            var warned = unlockedSince > 0 && keep && prev.optBoolean("unlockedNotified")
-            // The cloud keeps the car's last report, and locking as you walk away is often only reported when the car
-            // wakes again. So an "unlocked" from before you locked can linger for hours. Only warn when a report from
-            // 10+ minutes after the first one still says unlocked. When the car has gone quiet, ask it once (not while
-            // its 12 V battery is low).
-            fun confirmed(x: no.lionflow.app.model.VehicleStatus) = (x.updatedAtMillis ?: 0L) - unlockedReport >= 10 * 60_000L
-            if (s.notifyUnlocked && unlockedSince > 0 && !warned && now - unlockedSince > 10 * 60_000 && !confirmed(st) && !asked && app.remote.isSetUp) {
-                asked = true
-                try {
-                    if (Waker.wake(app, spare12V = true)) {
-                        st = app.api.readStatus(vehicle)
-                        app.remote.addLog("car left unlocked? asked the car: ${if (st.locked == true) "locked" else if (st.locked == false) "unlocked" else "no answer"}")
+            // "Car left unlocked": only what the car says about its locks counts, not how new the rest of the report is
+            // (see UnlockedAlert). Before warning, the car itself is asked once, unless its 12 V battery is low.
+            var unlocked = UnlockedAlert(prev.optLong("unlockedSince", 0L), prev.optLong("unlockedReport", 0L),
+                prev.optBoolean("unlockedAsked"), prev.optBoolean("unlockedNotified")).next(st, now, drove)
+            if (s.notifyUnlocked && unlocked.due(now)) {
+                val canAsk = app.remote.isSetUp && app.remote.supports(no.lionflow.app.api.RemoteControl.WAKE)
+                var answer = UnlockedAlert.Answer.NONE
+                if (canAsk && !unlocked.asked) {
+                    val r = askAboutLocks(app, vehicle)
+                    if (r != null) { st = r.first; answer = r.second; unlocked = unlocked.copy(asked = true) }
+                }
+                when {
+                    answer == UnlockedAlert.Answer.LOCKED -> unlocked = unlocked.lockedAfterAll(st, now)
+                    answer == UnlockedAlert.Answer.UNLOCKED || unlocked.confirmed(st, strict = canAsk) -> {
+                        unlocked = unlocked.copy(warned = true)
+                        notify(4, "Car left unlocked", "Your car has been parked unlocked for a while.")
                     }
-                } catch (_: Exception) {
-                } finally { app.remote.disconnect() }
-                if (!parkedUnlocked(st)) { unlockedSince = 0L; unlockedReport = 0L; asked = false }
-                else if ((st.updatedAtMillis ?: 0L) > unlockedReport) unlockedReport = minOf(unlockedReport, (st.updatedAtMillis ?: 0L) - 10 * 60_000L)
-            }
-            if (s.notifyUnlocked && unlockedSince > 0 && !warned && now - unlockedSince > 10 * 60_000 && confirmed(st)) {
-                warned = true
-                notify(4, "Car left unlocked", "Your car has been parked unlocked for a while.")
+                }
             }
 
             val lowNow = st.energyType != "Fuel" && (st.batteryPct ?: 100.0) < 20.0
@@ -160,11 +153,11 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             app.settings.notifySnapshot = JSONObject()
                 .put("charging", st.chargingStatus ?: "")
                 .put("precond", st.preconditioningOn)
-                .put("unlockedSince", unlockedSince)
-                .put("unlockedReport", unlockedReport)
-                .put("unlockedAsked", asked)
+                .put("unlockedSince", unlocked.since)
+                .put("unlockedReport", unlocked.report)
+                .put("unlockedAsked", unlocked.asked)
                 .put("odo", odo)
-                .put("unlockedNotified", unlockedSince > 0 && warned)
+                .put("unlockedNotified", unlocked.warned)
                 .put("low", lowNow)
                 .put("service", serviceSoon)
                 .toString()
@@ -172,6 +165,28 @@ class StatusWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         } catch (e: Exception) {
             Result.retry()
         }
+    }
+
+    /**
+     * Wakes the car and waits for what it says about its locks: its answer takes from a few seconds to about a minute
+     * to reach the server. Null when the car couldn't be asked, so it is tried again at the next check.
+     */
+    private suspend fun askAboutLocks(app: LionFlowApp, vehicle: no.lionflow.app.api.Vehicle): Pair<VehicleStatus, UnlockedAlert.Answer>? {
+        try {
+            app.remote.listenForDoors(vehicle.vin)
+            val asked = System.currentTimeMillis()
+            if (!Waker.wake(app, spare12V = true)) return null
+            var last: Pair<VehicleStatus, UnlockedAlert.Answer>? = null
+            for (wait in listOf(4_000L, 10_000L, 20_000L, 40_000L)) {
+                kotlinx.coroutines.delay(wait)
+                val st = try { app.api.readStatus(vehicle) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { continue }
+                val answer = UnlockedAlert.answer(st, app.remote.doorReport?.takeIf { it.vin == vehicle.vin }, asked)
+                last = st to answer
+                if (answer != UnlockedAlert.Answer.NONE) break
+            }
+            app.remote.addLog("car left unlocked? asked the car: ${last?.second?.name?.lowercase() ?: "no status"}")
+            return last
+        } finally { app.remote.disconnect() }
     }
 
     private fun notify(id: Int, title: String, text: String) {

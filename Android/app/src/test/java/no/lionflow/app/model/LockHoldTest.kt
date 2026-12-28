@@ -49,4 +49,12 @@ class LockHoldTest {
         assertFalse(h.holds(status("Locked", doorsAt = null, reportAt = sent + 40_000), sent + 90_000))
         assertEquals(sent + 40_000, LockHold.reportedAt(status("Locked", doorsAt = null, reportAt = sent + 40_000)))
     }
+
+    @Test fun theLocksOwnTimeCountsAlsoWhenTheRestIsNewer() {
+        // Locked from the app; then a new battery level comes in, still with the locks from before.
+        val st = VehicleStatus.parse(JSONObject().put("updatedAt", iso(sent + 60_000)).put("doorsState",
+            JSONObject().put("createdAt", iso(sent - 600_000)).put("lockedStates", JSONArray().put("Unlocked"))), null)
+        assertEquals(sent - 600_000, LockHold.reportedAt(st))
+        assertTrue(LockHold(want = true, since = sent).holds(st, sent + 90_000))
+    }
 }

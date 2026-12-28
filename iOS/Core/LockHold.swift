@@ -28,8 +28,12 @@ struct LockHold: Equatable {
         return reported <= since + Self.settleMs
     }
 
-    /** When the car reported its locks: the doors' own time, else the time of the whole report. */
-    static func reportedAt(_ st: VehicleStatus) -> Int64? {
-        VehicleStatus.parseIso(st.raw.optJSONObject("doorsState")?.optString("updatedAt")) ?? st.updatedAtMillis
+    /** The locks' own time in the report ("createdAt" on the cars seen so far), or nil when the car leaves it out. */
+    static func doorsAt(_ st: VehicleStatus) -> Int64? {
+        guard let d = st.raw.optJSONObject("doorsState") else { return nil }
+        return VehicleStatus.parseIso(d.optString("updatedAt")) ?? VehicleStatus.parseIso(d.optString("createdAt"))
     }
+
+    /** When the car reported its locks: the doors' own time, else the time of the whole report. */
+    static func reportedAt(_ st: VehicleStatus) -> Int64? { doorsAt(st) ?? st.updatedAtMillis }
 }
