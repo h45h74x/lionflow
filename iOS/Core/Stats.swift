@@ -148,7 +148,12 @@ enum FuelStats {
     /// wins. Nil when the car has driven too little to tell, or nothing fits.
     static func litersPerUnit(_ totalRaw: Double?, _ odometerKm: Double?) -> Double? {
         guard let total = totalRaw, total > 0, let km = odometerKm, km >= 300 else { return nil }
-        return [0.01, 0.001, 1.0, 0.1, 0.004].first { let v = total * $0 / km * 100; return v >= 3.0 && v <= 12.0 }
+        return scaleFor(total / km * 100)
+    }
+
+    /// Litres per unit for an average of `rawPer100` units per 100 km: the first that makes it 3–12 l/100 km.
+    static func scaleFor(_ rawPer100: Double) -> Double? {
+        [0.01, 0.001, 1.0, 0.1, 0.004].first { let v = rawPer100 * $0; return v >= 3.0 && v <= 12.0 }
     }
 
     /** Litres burned since the car was new, from its own counter. */

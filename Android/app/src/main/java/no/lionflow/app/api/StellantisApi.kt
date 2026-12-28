@@ -443,7 +443,8 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
 
     fun parseTrips(vehicle: Vehicle, trips: List<JSONObject>): List<Trip> {
         val mildHybrid = isMildHybrid(vehicle)
-        return trips.map { Trip.parse(it, mildHybrid) }
+        val fuelScale = Trip.fuelScale(trips)
+        return trips.map { Trip.parse(it, mildHybrid, fuelScale) }
     }
 
     suspend fun status(v: Vehicle): JSONObject {

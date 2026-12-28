@@ -303,7 +303,8 @@ final class StellantisApi: @unchecked Sendable {
 
     func parseTrips(_ vehicle: Vehicle, _ trips: [JSONObject]) -> [Trip] {
         let mild = isMildHybrid(vehicle)
-        return trips.map { Trip.parse($0, mildHybrid: mild) }
+        let fuelScale = Trip.fuelScale(trips)
+        return trips.map { Trip.parse($0, mildHybrid: mild, fuelScale: fuelScale) }
     }
 
     func status(_ v: Vehicle) async throws -> JSONObject {

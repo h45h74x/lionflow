@@ -98,8 +98,11 @@ object FuelStats {
      */
     fun litersPerUnit(totalRaw: Double?, odometerKm: Double?): Double? {
         if (totalRaw == null || totalRaw <= 0 || odometerKm == null || odometerKm < 300) return null
-        return listOf(0.01, 0.001, 1.0, 0.1, 0.004).firstOrNull { totalRaw * it / odometerKm * 100 in 3.0..12.0 }
+        return scaleFor(totalRaw / odometerKm * 100)
     }
+
+    /** Litres per unit for an average of [rawPer100] units per 100 km: the first that makes it 3–12 l/100 km. */
+    fun scaleFor(rawPer100: Double): Double? = listOf(0.01, 0.001, 1.0, 0.1, 0.004).firstOrNull { rawPer100 * it in 3.0..12.0 }
 
     /** Litres burned since the car was new, from its own counter. */
     fun lifetimeLiters(st: VehicleStatus?): Double? {

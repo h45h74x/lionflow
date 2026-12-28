@@ -249,21 +249,44 @@ data class Trip(
             return tank?.num("level")?.takeIf { it in 0.0..100.0 }
         }
 
-        /** Peugeot doesn't document fuel units; pick the scale that gives a sane l/100 km (2–30). */
-        private fun litersOf(raw: Double?, km: Double): Double? {
+        private fun fuelOf(t: JSONObject): JSONObject? =
+            t.optJSONArray("energyConsumptions")?.objects()?.firstOrNull { it.optString("type") == "Fuel" }
+
+        /**
+         * Litres per unit of the trips' fuel figures, worked out once for the whole car. The unit isn't documented and
+         * differs between models, and guessing it trip by trip can read the trips of one car in different units. All
+         * trips together are read the same way as the car's lifetime fuel counter ([FuelStats.litersPerUnit]). Null with less
+         * than 30 km of trips.
+         */
+        fun fuelScale(trips: List<JSONObject>): Double? {
+            var raw = 0.0; var km = 0.0
+            for (t in trips) {
+                val d = t.num("distance") ?: continue
+                val c = fuelOf(t)?.num("consumption") ?: continue
+                if (d < 1 || c <= 0) continue
+                raw += c; km += d
+            }
+            return if (km < 30) null else FuelStats.scaleFor(raw / km * 100)
+        }
+
+        /** Without [scale] (too few trips to know the car's unit), the scale that gives a sane l/100 km (2–30). */
+        private fun litersOf(raw: Double?, km: Double, scale: Double?): Double? {
             if (raw == null || raw <= 0 || km < 0.5) return null
+            if (scale != null) return (raw * scale).takeIf { it / km * 100 <= 100 }
             return listOf(1.0, 0.01, 0.001).map { raw * it }.firstOrNull { it / km * 100 in 2.0..30.0 }
         }
-        private fun per100Of(raw: Double?): Double? {
+        private fun per100Of(raw: Double?, scale: Double?): Double? {
             if (raw == null || raw <= 0) return null
+            if (scale != null) return (raw * scale).takeIf { it <= 100 }
             return listOf(1.0, 0.1, 0.01, 0.001).map { raw * it }.firstOrNull { it in 2.0..30.0 }
         }
 
-        fun parse(t: JSONObject, mildHybrid: Boolean = false): Trip {
+        /** [fuelScale]: litres per unit of the car's fuel figures, from [Trip.fuelScale] over all its trips. */
+        fun parse(t: JSONObject, mildHybrid: Boolean = false, fuelScale: Double? = null): Trip {
             val electric = t.optJSONArray("energyConsumptions")?.objects()?.firstOrNull { !mildHybrid && it.optString("type") == "Electric" }
-            val fuel = t.optJSONArray("energyConsumptions")?.objects()?.firstOrNull { it.optString("type") == "Fuel" }
+            val fuel = fuelOf(t)
             val km = t.num("distance") ?: 0.0
-            val liters = litersOf(fuel?.num("consumption"), km)
+            val liters = litersOf(fuel?.num("consumption"), km, fuelScale)
             return Trip(
                 id = t.optString("id"),
                 startMillis = VehicleStatus.parseIso(t.str("startedAt") ?: t.str("createdAt")),
@@ -277,7 +300,7 @@ data class Trip(
                     ?: t.optJSONObject("kinetic")?.num("avgSpeed")?.let { v -> if (km > 0) v else null },
                 liters = liters,
                 // Work it out from fuel used and distance; the car's own average comes in different units (some trips were km/l).
-                avgLPer100 = liters?.let { it / km * 100 } ?: per100Of(fuel?.num("avgConsumption")),
+                avgLPer100 = liters?.let { it / km * 100 } ?: per100Of(fuel?.num("avgConsumption"), fuelScale),
                 fuelStartPct = fuelLevel(t, "startEnergies"),
                 fuelEndPct = fuelLevel(t, "endEnergies"),
                 batteryStartPct = if (mildHybrid) null else batteryLevel(t, "startEnergies"),

@@ -340,23 +340,45 @@ struct Trip: Equatable {
         return level
     }
 
-    /** Peugeot doesn't document fuel units; pick the scale that gives a sane l/100 km (2–30). */
-    private static func litersOf(_ raw: Double?, _ km: Double) -> Double? {
+    private static func fuelOf(_ t: JSONObject) -> JSONObject? {
+        t.optJSONArray("energyConsumptions")?.objects().first { $0.optString("type") == "Fuel" }
+    }
+
+    /**
+     * Litres per unit of the trips' fuel figures, worked out once for the whole car. The unit isn't documented and
+     * differs between models, and guessing it trip by trip can read the trips of one car in different units. All
+     * trips together are read the same way as the car's lifetime fuel counter (`FuelStats.litersPerUnit`). Nil with less
+     * than 30 km of trips.
+     */
+    static func fuelScale(_ trips: [JSONObject]) -> Double? {
+        var raw = 0.0, km = 0.0
+        for t in trips {
+            guard let d = t.num("distance"), let c = fuelOf(t)?.num("consumption"), d >= 1, c > 0 else { continue }
+            raw += c; km += d
+        }
+        return km < 30 ? nil : FuelStats.scaleFor(raw / km * 100)
+    }
+
+    /** Without `scale` (too few trips to know the car's unit), the scale that gives a sane l/100 km (2–30). */
+    private static func litersOf(_ raw: Double?, _ km: Double, _ scale: Double?) -> Double? {
         guard let raw = raw, raw > 0, km >= 0.5 else { return nil }
+        if let scale = scale { let v = raw * scale; return v / km * 100 <= 100 ? v : nil }
         return [1.0, 0.01, 0.001].map { raw * $0 }.first { let v = $0 / km * 100; return v >= 2.0 && v <= 30.0 }
     }
 
-    private static func per100Of(_ raw: Double?) -> Double? {
+    private static func per100Of(_ raw: Double?, _ scale: Double?) -> Double? {
         guard let raw = raw, raw > 0 else { return nil }
+        if let scale = scale { let v = raw * scale; return v <= 100 ? v : nil }
         return [1.0, 0.1, 0.01, 0.001].map { raw * $0 }.first { $0 >= 2.0 && $0 <= 30.0 }
     }
 
-    static func parse(_ t: JSONObject, mildHybrid: Bool = false) -> Trip {
+    /** `fuelScale`: litres per unit of the car's fuel figures, from `Trip.fuelScale` over all its trips. */
+    static func parse(_ t: JSONObject, mildHybrid: Bool = false, fuelScale: Double? = nil) -> Trip {
         let consumptions = t.optJSONArray("energyConsumptions")?.objects()
         let electric = consumptions?.first { !mildHybrid && $0.optString("type") == "Electric" }
-        let fuel = consumptions?.first { $0.optString("type") == "Fuel" }
+        let fuel = fuelOf(t)
         let km = t.num("distance") ?? 0.0
-        let liters = litersOf(fuel?.num("consumption"), km)
+        let liters = litersOf(fuel?.num("consumption"), km, fuelScale)
         // Work the speed out from distance and time: the car's own "avgSpeed" is in m/s on some models and km/h on others.
         var speed: Double? = nil
         if let d = t.num("duration"), d >= 60, km > 0 {
@@ -375,7 +397,7 @@ struct Trip: Equatable {
             avgSpeedKmh: speed,
             liters: liters,
             // Work it out from fuel used and distance; the car's own average comes in different units (some trips were km/l).
-            avgLPer100: liters.map { $0 / km * 100 } ?? per100Of(fuel?.num("avgConsumption")),
+            avgLPer100: liters.map { $0 / km * 100 } ?? per100Of(fuel?.num("avgConsumption"), fuelScale),
             fuelStartPct: fuelLevel(t, "startEnergies"),
             fuelEndPct: fuelLevel(t, "endEnergies"),
             batteryStartPct: mildHybrid ? nil : batteryLevel(t, "startEnergies"),
