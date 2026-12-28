@@ -29,12 +29,21 @@ class Way(val x: FloatArray, val y: FloatArray)
 class RoadNet(size: Double) {
     /** For each piece: from and to (x, y), the height at both ends, how much it leans to the left there (per metre), and half the width. */
     private var v = FloatArray(4096 * 9); var n = 0; private set
+    /** For each piece, which road it is a part of; for each road, how it is driven ([Road.one]), how far from the middle, and whether it is a small one or one with several lanes the same way. */
+    private var part = IntArray(4096); private var roads = 0; private var one = ByteArray(512); private var lane = FloatArray(512); private var small = BooleanArray(512); private var wide = BooleanArray(512)
     private val cell = 40.0; private val side = (size / cell).toInt() + 3
     private val boxes = arrayOfNulls<IntArray>(side * side); private val fill = IntArray(side * side)
     private fun box(a: Double) = (a / cell).toInt().coerceIn(-1, side - 2) + 1
 
+    /** The pieces added from here on are one road. */
+    fun road(one: Int, lane: Double, small: Boolean, wide: Boolean) {
+        if (roads == this.one.size) { this.one = this.one.copyOf(roads * 2); this.lane = this.lane.copyOf(roads * 2); this.small = this.small.copyOf(roads * 2); this.wide = this.wide.copyOf(roads * 2) }
+        this.one[roads] = one.toByte(); this.lane[roads] = lane.toFloat(); this.small[roads] = small; this.wide[roads] = wide; roads++
+    }
+
     fun add(ax: Double, ay: Double, bx: Double, by: Double, za: Double, zb: Double, la: Double, lb: Double, half: Double) {
-        if ((n + 1) * 9 > v.size) v = v.copyOf(v.size * 2)
+        if ((n + 1) * 9 > v.size) { v = v.copyOf(v.size * 2); part = part.copyOf(part.size * 2) }
+        part[n] = roads - 1
         val o = n * 9; v[o] = ax.toFloat(); v[o + 1] = ay.toFloat(); v[o + 2] = bx.toFloat(); v[o + 3] = by.toFloat(); v[o + 4] = za.toFloat(); v[o + 5] = zb.toFloat(); v[o + 6] = la.toFloat(); v[o + 7] = lb.toFloat(); v[o + 8] = half.toFloat()
         for (j in box(min(-ay, -by) - half)..box(max(-ay, -by) + half)) for (i in box(min(ax, bx) - half)..box(max(ax, bx) + half)) {
             val k = j * side + i; val b = boxes[k] ?: IntArray(8).also { boxes[k] = it }
@@ -61,6 +70,44 @@ class RoadNet(size: Double) {
             val c = d * 0.12 + (if (near == null) 0.0 else abs(z - near))
             if (c < cost) { cost = c; best = doubleArrayOf(z, lean * nx, lean * ny) }
         }
+        return best
+    }
+
+    /** The way piece [q] runs [f] (0–1) along it: at its ends as the mean with the piece beside it, so it turns evenly in a bend. */
+    private fun way(q: Int, f: Double): DoubleArray {
+        fun one(k: Int): DoubleArray { val o = k * 9; val x = (v[o + 2] - v[o]).toDouble(); val y = (v[o + 3] - v[o + 1]).toDouble(); val l = hypot(x, y).coerceAtLeast(1e-6); return doubleArrayOf(x / l, y / l) }
+        val a = one(q); val k = if (f < 0.5) q - 1 else q + 1
+        if (k !in 0 until n || part[k] != part[q]) return a
+        val b = one(k); val w = abs(f - 0.5); if (a[0] * b[0] + a[1] * b[1] < 0.2) return a
+        val x = a[0] * (1 - w) + b[0] * w; val y = a[1] * (1 - w) + b[1] * w; val l = hypot(x, y); return doubleArrayOf(x / l, y / l)
+    }
+
+    /** Piece [q] seen from a place: x, y on it, the way it runs there, metres to it, and metres past the end of its road. */
+    private fun from(q: Int, x: Double, y: Double): DoubleArray? {
+        val o = q * 9; val vx = (v[o + 2] - v[o]).toDouble(); val vy = (v[o + 3] - v[o + 1]).toDouble(); val l2 = vx * vx + vy * vy; if (l2 < 1e-6) return null
+        val g = ((x - v[o]) * vx + (y - v[o + 1]) * vy) / l2; val f = g.coerceIn(0.0, 1.0); val px = v[o] + vx * f; val py = v[o + 1] + vy * f; val w = way(q, f)
+        val past = if (g < 0 && (q == 0 || part[q - 1] != part[q])) -g * sqrt(l2) else if (g > 1 && (q == n - 1 || part[q + 1] != part[q])) (g - 1) * sqrt(l2) else 0.0
+        return doubleArrayOf(px, py, w[0], w[1], hypot(x - px, y - py), past)
+    }
+
+    /** What is found of a road: its number here, and what [from] says. */
+    class Found(val road: Int, val at: DoubleArray, val one: Int, val lane: Double, val small: Boolean, val wide: Boolean)
+    private fun found(q: Int, a: DoubleArray) = Found(part[q], a, one[part[q]].toInt(), lane[part[q]].toDouble(), small[part[q]], wide[part[q]])
+
+    /** Every road within [r] metres (at most one square's width), each where it is closest. */
+    fun near(x: Double, y: Double, r: Double, out: (Found) -> Unit) {
+        val best = HashMap<Int, Pair<Int, DoubleArray>>()
+        for (j in box(-y - r)..box(-y + r)) for (i in box(x - r)..box(x + r)) { val k = j * side + i; val b = boxes[k] ?: continue
+            for (c in 0 until fill[k]) { val q = b[c]; val a = from(q, x, y) ?: continue; if (a[4] <= r && a[4] < (best[part[q]]?.second?.get(4) ?: 1e9)) best[part[q]] = q to a } }
+        for ((q, a) in best.values) out(found(q, a))
+    }
+
+    /** The road with this number where it is closest; where it comes by twice (a hairpin), where it runs the way ([hx], [hy]). */
+    fun on(road: Int, x: Double, y: Double, hx: Double, hy: Double): Found? {
+        var best: Found? = null; var cost = 1e9; val r = 45.0
+        for (j in box(-y - r)..box(-y + r)) for (i in box(x - r)..box(x + r)) { val k = j * side + i; val b = boxes[k] ?: continue
+            for (c in 0 until fill[k]) { val q = b[c]; if (part[q] != road) continue; val a = from(q, x, y) ?: continue
+                val e = a[4] + (if (hx == 0.0 && hy == 0.0) 0.0 else (1 - abs(a[2] * hx + a[3] * hy)) * 14); if (e < cost) { cost = e; best = found(q, a) } } }
         return best
     }
 }
@@ -152,7 +199,11 @@ class TileData(val z: Int, val x: Int, val y: Int, val size: Double, val cells: 
  * grey blocks, without colours, windows and pitched roofs.
  */
 class TileBuild(private val src: Source, private val dem: Dem, private val satellite: Boolean, private val dots: Int = 1024, private val bake: DoubleArray? = null, private val plain: Boolean = false) {
-    private class Kind(val wide: Double, val rank: Int, val style: Int, val marks: Int, val lanes: Int)
+    private class Kind(val wide: Double, val rank: Int, val style: Int, val marks: Int, val lanes: Int, /** 1: only driven the way it is drawn, −1: only the other way. */ val one: Int = 0) {
+        /** From the middle to where one drives: the lane at the side, on roads wide enough for two. */
+        val lane get() = if (marks == 2 || marks == 3) (wide / 2 - 0.5) / 2 else if (one != 0 || wide < 4.5) 0.0 else wide / 4
+        fun driven(o: Int) = Kind(wide, rank, style, marks, lanes, o)
+    }
 
     companion object {
         const val NEAR = 14; const val FAR = 11
@@ -358,7 +409,7 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
         fun key(x: Int, y: Int) = (x.toLong() shl 32) xor (y.toLong() and 0xffffffffL)
         for (f in l.features) {
             if (f.type != Mvt.LINE) continue
-            val k = kind(l, f) ?: continue
+            val k = kind(l, f)?.driven((l.num(f, "oneway") ?: 0.0).let { if (it > 0) 1 else if (it < 0) -1 else 0 }) ?: continue
             val br = l.text(f, "brunnel")
             for (p in f.parts) {
                 val n = p.size / 2; if (n < 2) continue
@@ -454,6 +505,7 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
         // The bit that goes on into the next tile keeps the slope it had.
         if (!l.bridge && n > 3) for (e in listOf(zl, zr)) { if (l.cutA) { val q = along[2] - along[1]; e[0] = e[1] - (if (q > 0.5) (e[2] - e[1]) / q else 0.0) * more }; if (l.cutB) { val q = along[n - 2] - along[n - 3]; e[n - 1] = e[n - 2] + (if (q > 0.5) (e[n - 2] - e[n - 3]) / q else 0.0) * more } }
         for (i in 0 until n) z[i] = (zl[i] + zr[i]) / 2
+        if (l.k.rank >= 3 && l.k.style != 3) t.net.road(l.k.one, l.k.lane, l.k.rank == 3, l.k.one != 0 && l.k.marks == 3)
         if (l.k.rank >= 3 && l.k.style != 3) for (i in 0 until n - 1) t.net.add(xs[i], ys[i], xs[i + 1], ys[i + 1], z[i], z[i + 1], (zl[i] - zr[i]) / (2 * half), (zl[i + 1] - zr[i + 1]) / (2 * half), half)
         // Posts along the bigger roads, and a rail where the ground falls away beside them.
         if (l.k.rank >= 7 && !l.bridge) {

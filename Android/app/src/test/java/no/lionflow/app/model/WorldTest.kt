@@ -3,11 +3,13 @@ package no.lionflow.app.model
 import no.lionflow.app.world.Dem
 import no.lionflow.app.world.Earcut
 import no.lionflow.app.world.Gl
+import no.lionflow.app.world.Lanes
 import no.lionflow.app.world.Merc
 import no.lionflow.app.world.Mvt
 import no.lionflow.app.world.Source
 import no.lionflow.app.world.TileBuild
 import no.lionflow.app.world.World
+import no.lionflow.app.world.leftHand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -15,6 +17,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.min
 
 /**
  * The 3D world without a graphics chip: that the map data is read right, that roads and houses come out of it, and
@@ -128,6 +131,45 @@ class WorldTest {
 
     @Test fun glidesAlongTheRoute() { for (l in 0..World.MOST) drive(l, true) }
     @Test fun glidesWithoutARoute() = drive(1, false)
+
+    /** Metres to the right of the middle of the main road, driving east along it with a position that is [wrong] metres too far north. */
+    private fun beside(wrong: Double, left: Boolean, onRoute: Boolean): Double {
+        val y0 = (ty + 2000.0 / 4096) / 16_384; val x0 = (tx + 0.1) / 16_384; val span = Merc.span(y0); val m = DoubleArray(400) { it * 10.0 }
+        val w = World(nothing, source, null, { }, hasten = true); w.level = 1; w.size(1280, 720, 0f, 0f, 1280f, 720f); w.clock = 1_750_000_000_000L
+        w.look = World.Look(true, false, true, 0xC8F560, 0xffffff, "suv", left = left)
+        if (onRoute) w.route = World.Line(DoubleArray(400) { Merc.lat(y0) }, DoubleArray(400) { Merc.lon(x0 + m[it] / span) }, m)
+        fun pose(t: Double) { val a = 50 + 15 * t; w.moved(World.Pose(Merc.lat(y0 - wrong / span), Merc.lon(x0 + a / span), 90.0, 15.0, if (onRoute) a else null, t, 5.0)) }
+        pose(0.0)
+        for (i in 0 until 400) { w.frame(0.001 * (i + 1)); if (w.ready && !w.waiting) break; Thread.sleep(15) }
+        for (i in 1..240) { val t = i / 30.0; if (i % 30 == 0) pose(t); w.frame(t) }
+        return ((w.place()[1] - y0) * span).also { w.close() }
+    }
+
+    /** The position is some metres wrong; the car still drives on the road, on the side one drives on there. */
+    @Test fun keepsToTheRightSideOfTheRoad() {
+        for (onRoute in listOf(false, true)) for (wrong in listOf(-9.0, 0.0, 9.0)) {
+            assertEquals("on the right, $onRoute $wrong", 1.9, beside(wrong, false, onRoute), 0.35); assertEquals("on the left, $onRoute $wrong", -1.9, beside(wrong, true, onRoute), 0.35)
+        }
+        // Far from any road (a car park that isn't on the map) it stays where it is.
+        assertEquals(-70.0, beside(70.0, false, false), 3.0)
+    }
+
+    @Test fun knowsWhereOneDrivesOnTheLeft() {
+        for ((n, p) in mapOf("London" to (51.5 to -0.12), "Dover" to (51.13 to 1.31), "Folkestone" to (51.09 to 1.13), "Eastbourne" to (50.77 to 0.29), "Penzance" to (50.12 to -5.54), "Dublin" to (53.35 to -6.26), "Inverness" to (57.48 to -4.22), "Jersey" to (49.19 to -2.1), "Valletta" to (35.9 to 14.51)))
+            assertTrue(n, leftHand(p.first, p.second, "NO"))
+        for ((n, p) in mapOf("Calais" to (50.95 to 1.85), "Boulogne" to (50.73 to 1.61), "Dieppe" to (49.92 to 1.08), "Cherbourg" to (49.64 to -1.62), "Brest" to (48.39 to -4.49), "Bergen" to (60.39 to 5.32), "Oslo" to (59.91 to 10.75), "Madrid" to (40.42 to -3.7), "Reykjavik" to (64.15 to -21.94)))
+            assertTrue(n, !leftHand(p.first, p.second, "GB"))
+        assertTrue(leftHand(-33.87, 151.2, "AU")); assertTrue(leftHand(35.17, 33.36, "CY")); assertTrue(!leftHand(40.7, -74.0, "US"))
+    }
+
+    /** On a road with several lanes the same way: the slow one, until the car moves over. */
+    @Test fun seesTheCarMoveOverToTheNextLane() {
+        val l = Lanes(); var t = 0.0; val r = java.util.Random(2)
+        fun go(sec: Int, from: Double, to: Double) { for (i in 0 until sec) { t += 1.0; l.fix(3.5 + from + (to - from) * min(1.0, i / 3.0) + r.nextGaussian() * 0.4, 28.0, 4.0, t) } }
+        go(40, 1.8, 1.8); assertTrue("in the slow lane, though the position is 3.5 m wrong", !l.out)
+        go(14, 1.8, -1.8); assertTrue("overtakes", l.out)
+        go(14, -1.8, 1.8); assertTrue("and is back", !l.out)
+    }
 
     /** Houses as plain blocks: there are as many, with less to draw. */
     @Test fun buildsPlainHouses() {

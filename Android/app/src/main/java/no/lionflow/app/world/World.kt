@@ -36,7 +36,7 @@ interface Art {
  * Everything here runs on the thread that draws, except [build], which working threads do.
  */
 class World(private val gl: Gl, source: Source, private val art: Art?, private val log: (String) -> Unit, private val hasten: Boolean = false, workers: Int = 2) {
-    class Look(val dark: Boolean, val satellite: Boolean, /** Yellow lines between the directions, as in Norway. */ val yellow: Boolean, val accent: Int, /** The car: its colour, and one of [Models.KINDS]. */ val paint: Int, val kind: String, /** Houses as grey blocks. */ val plain: Boolean = false)
+    class Look(val dark: Boolean, val satellite: Boolean, /** Yellow lines between the directions, as in Norway. */ val yellow: Boolean, val accent: Int, /** The car: its colour, and one of [Models.KINDS]. */ val paint: Int, val kind: String, /** Houses as grey blocks. */ val plain: Boolean = false, /** One drives on the left here. */ val left: Boolean = false)
     /** The route: places and the metres along it. */
     class Line(lat: DoubleArray, lon: DoubleArray, val m: DoubleArray) {
         /** The same places on the flat map (0–1). */
@@ -53,16 +53,16 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         fun way(a: Double, b: Double): Double? { val p = soft(a); val q = soft(b); val dx = q[0] - p[0]; val dy = p[1] - q[1]; return if (hypot(dx, dy) < 1e-8) null else atan2(dx, dy) }
     }
     class Stop(val lat: Double, val lon: Double, val kind: Int)
-    /** Where the car is. [along]: metres along the route, when it is on it. [at]: seconds, on the same clock as [frame]. */
-    class Pose(val lat: Double, val lon: Double, val heading: Double?, val speed: Double, val along: Double?, val at: Double)
-    companion object { private val SIDES = doubleArrayOf(1.0, -1.0); const val WAY = 0; const val CHARGER = 1; const val GOAL = 2; private const val FOV = 48.0; private const val SPRING = 1.7
+    /** Where the car is. [along]: metres along the route, when it is on it. [at]: seconds, on the same clock as [frame]. [wrong]: how many metres wrong it may be. */
+    class Pose(val lat: Double, val lon: Double, val heading: Double?, val speed: Double, val along: Double?, val at: Double, val wrong: Double = 8.0)
+    companion object { private val SIDES = doubleArrayOf(1.0, -1.0); const val WAY = 0; const val CHARGER = 1; const val GOAL = 2; private const val FOV = 48.0; private const val SPRING = 1.7; private const val HOLD = 3.5; private const val PULL = 22.0
         /** How much is drawn: 3 everything, 2 a little less, 1 for older phones, 0 for the weakest. */
         const val MOST = 3 }
 
     // ---------------- what to show; set from outside, between two pictures ----------------
 
     var look = Look(true, false, false, 0xC8F560, 0xE9EDF0, "suv"); set(v) { if (v.satellite != field.satellite || v.plain != field.plain) drop(); if (v.dark != field.dark) { forgetNames(); pick = -1.0 }; if (v.paint != field.paint || v.kind != field.kind) { carShape?.free(); carShape = null }; field = v; shadowAt = null }
-    var route: Line? = null; set(v) { if (v !== field) { field = v; ribbon?.free(); ribbon = null; ribbonFrom = -1e9; arrowFor = -1.0; simAlong = null; under = null; holes = emptyList(); warmed = -1e9; pick = -1.0 } }
+    var route: Line? = null; set(v) { if (v !== field) { field = v; ribbon?.free(); ribbon = null; ribbonFrom = -1e9; lanes = null; arrowFor = -1.0; simAlong = null; under = null; holes = emptyList(); warmed = -1e9; pick = -1.0 } }
     var stops: List<Stop> = emptyList()
     /** The next turn, in metres along the route; null when there is none to show. */
     var turnAt: Double? = null
@@ -365,6 +365,24 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
             lands[Key(TileBuild.NEAR, floor(mx * n).toInt(), floor(my * n).toInt())]?.let { t -> t.net.at((mx * n - t.x) * t.size, -(my * n - t.y) * t.size, prev)?.let { return it } }
             return land(px, py)?.let { doubleArrayOf(it, 0.0, 0.0) }
         }
+        private fun found(k: Key, t: TileData, f: RoadNet.Found): Road {
+            val n = (1 shl TileBuild.NEAR) * t.size; val a = f.at
+            return Road((k.x.toLong() shl 40) or (k.y.toLong() shl 20) or f.road.toLong(), t.x.toDouble() / (1 shl TileBuild.NEAR) + a[0] / n, t.y.toDouble() / (1 shl TileBuild.NEAR) - a[1] / n, a[2], a[3], a[4], f.one, f.lane, f.wide, f.small, a[5])
+        }
+        /** The roads within [r] metres of a place on the flat map. */
+        fun roads(mx: Double, my: Double, r: Double): List<Road> {
+            val out = ArrayList<Road>(); val n = 1 shl TileBuild.NEAR; val e = r / metres
+            for (j in floor((my - e) * n).toInt()..floor((my + e) * n).toInt()) for (i in floor((mx - e) * n).toInt()..floor((mx + e) * n).toInt()) {
+                val k = Key(TileBuild.NEAR, i, j); val t = lands[k] ?: continue
+                t.net.near((mx * n - i) * t.size, -(my * n - j) * t.size, r) { out += found(k, t, it) }
+            }
+            return out
+        }
+        /** The road [id] where it is closest to a place. */
+        fun on(id: Long, mx: Double, my: Double, head: Double?): Road? {
+            val n = 1 shl TileBuild.NEAR; val k = Key(TileBuild.NEAR, (id shr 40).toInt(), (id shr 20 and 0xfffff).toInt()); val t = lands[k] ?: return null
+            return t.net.on((id and 0xfffff).toInt(), (mx * n - k.x) * t.size, -(my * n - k.y) * t.size, head?.let { sin(it) } ?: 0.0, head?.let { cos(it) } ?: 0.0)?.let { found(k, t, it) }
+        }
         companion object { val ZOOMS = intArrayOf(TileBuild.NEAR, TileBuild.FAR) }
     }
     private val here = Lay(emptyMap(), 0.0, 0.0, Merc.ROUND)
@@ -390,6 +408,51 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
     private fun spot(r: Line, m: Double) = r.soft(m)
     private fun way(r: Line, a: Double, b: Double) = r.way(a, b)
 
+    /** Where the position says the car is, moved on softly; and how far from there it is drawn, to be on the road (metres east and north). */
+    private var rawX = 0.0; private var rawY = 0.0
+    private var fixE = 0.0; private var fixN = 0.0; private var fixVe = 0.0; private var fixVn = 0.0
+    private val street = Street({ x, y, r -> here.roads(x, y, r) }, { id, x, y, head -> here.on(id, x, y, head) })
+    /** Along the route: how far to the right of the middle of the road one drives, as laid (metres along, metres). */
+    private var lanes: Pair<DoubleArray, DoubleArray>? = null; private var side = 0.0
+    private var several: BooleanArray? = null; private val lane = Lanes()
+    private fun laneAt(m: Double): Double {
+        val (a, o) = lanes ?: return 0.0; val i = a.binarySearch(m).let { if (it >= 0) it else -it - 2 }; if (i < 0) return o[0]; if (i >= a.size - 1) return o.last()
+        return o[i] + (o[i + 1] - o[i]) * ((m - a[i]) / (a[i + 1] - a[i]).coerceAtLeast(1e-6))
+    }
+
+    /** Whether there are several lanes the same way [m] metres along the route. */
+    private fun many(m: Double): Boolean { val a = lanes?.first ?: return false; val i = a.binarySearch(m).let { if (it >= 0) it else -it - 2 }; return several?.getOrNull(i.coerceAtLeast(0)) == true }
+    /** Tells [lane] how far to the side of the middle of the road the new position is. [c]: the middle there, and the way the road runs. */
+    private fun overtakes(p: Pose, c: DoubleArray) {
+        val e = (Merc.x(p.lon) - c[0]) * metres; val n = -(Merc.y(p.lat) - c[1]) * metres; val right = e * cos(c[2]) - n * sin(c[2])
+        lane.fix(if (look.left) -right else right, p.speed, p.wrong, p.at)
+    }
+    private fun overtakes(p: Pose, head: Double?) {
+        val r = street.place(Merc.x(p.lon), Merc.y(p.lat), head)?.takeIf { it.wide } ?: return; val s = r.way(head ?: return)
+        overtakes(p, doubleArrayOf(r.x, r.y, atan2(r.dx * s, r.dy * s)))
+    }
+
+    /** Puts the car on the road the position is nearest to, in its own lane. Gives the way the road runs there. */
+    private fun keepToRoad(head: Double?, dt: Double): Double? {
+        val h = head ?: carHead.takeIf { aimed }
+        val r = street.place(rawX, rawY, h); var e = 0.0; var n = 0.0; var way: Double? = null
+        if (r != null) {
+            val s = r.way(h ?: 0.0); val dx = r.dx * s; val dy = r.dy * s; val lane = (if (look.left) -r.lane else r.lane) * (if (r.wide && this.lane.out) -1 else 1)
+            // Only sideways: how far it has come along the road is as the position says.
+            e = (r.x - rawX) * metres; n = -(r.y - rawY) * metres; val on = e * dx + n * dy; e += dy * lane - dx * on; n += -dx * lane - dy * on
+            way = atan2(dx, dy).takeIf { h == null || abs(wrap(it - h)) < 1.1 }
+        }
+        if (!aimed) { fixE = e; fixN = n; fixVe = 0.0; fixVn = 0.0 }
+        var left = dt
+        while (left > 1e-6) {
+            val t = min(left, 0.04); left -= t
+            // Softly, also when it turns out to be another road: no more than so much of a pull to the side.
+            var ae = HOLD * HOLD * (e - fixE) - 2 * HOLD * fixVe; var an = HOLD * HOLD * (n - fixN) - 2 * HOLD * fixVn; val a = hypot(ae, an); if (a > PULL) { ae *= PULL / a; an *= PULL / a }
+            fixVe += ae * t; fixVn += an * t; fixE += fixVe * t; fixN += fixVn * t
+        }
+        return way
+    }
+
     private fun drive(now: Double, dt: Double) {
         val p = pose ?: return; val r = route
         val age = (now - p.at).coerceAtLeast(0.0)
@@ -400,7 +463,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
             val old = simAlong ?: to
             // A new position is never quite where the car was drawn: the difference is let out softly, like a spring, so
             // neither the place nor the speed jumps.
-            if (p.at != seenAt) { seenAt = p.at; offA = old + p.speed * dt - to; offV = simV - p.speed; if (abs(offA) > 150 || simAlong == null) { offA = 0.0; offV = 0.0 } }
+            if (p.at != seenAt) { if (many(p.along)) overtakes(p, r.soft(p.along).let { c -> doubleArrayOf(c[0], c[1], way(r, p.along - 9, p.along + 9) ?: 0.0) }); seenAt = p.at; offA = old + p.speed * dt - to; offV = simV - p.speed; if (abs(offA) > 150 || simAlong == null) { offA = 0.0; offV = 0.0 } }
             offV += (-SPRING * SPRING * offA - 2 * SPRING * offV) * dt; offA += offV * dt
             var s = (to + offA).coerceIn(0.0, r.end)
             // Not backwards for a small mistake.
@@ -409,15 +472,20 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
             brake += ((if (v < simV - 0.03) 1.0 else 0.0) - brake) * min(1.0, dt * 3); simV += (v - simV) * min(1.0, dt * 12); simAlong = s
             val q = spot(r, s); carX = q[0]; carY = q[1]
             head = way(r, s - 3, s + 3) ?: head
+            // In its own lane, not on the middle of the road.
+            side += (laneAt(s) * (if (lane.out && many(s)) -1 else 1) - side) * (if (aimed) 1 - exp(-dt * 2.0) else 1.0)
+            (way(r, s - 7, s + 7) ?: head)?.let { h -> carX += cos(h) * side / metres; carY += sin(h) * side / metres }
+            rawX = carX; rawY = carY; fixE = 0.0; fixN = 0.0; fixVe = 0.0; fixVn = 0.0; street.forget()
             val look = 9 + simV * 1.25; aim = way(r, s - 2, s + look) ?: head
         } else {
             simAlong = null; simV += (p.speed - simV) * min(1.0, dt * 3)
             var x = Merc.x(p.lon); var y = Merc.y(p.lat); val moves = head != null && p.speed > 1.0
             val vx = if (moves) sin(head!!) * p.speed / metres else 0.0; val vy = if (moves) -cos(head!!) * p.speed / metres else 0.0; val on = min(age, 2.0)
             x += vx * on; y += vy * on
-            if (p.at != seenAt) { seenAt = p.at; if (!aimed || hypot(x - carX, y - carY) * metres > 200) { offX = 0.0; offY = 0.0; offVx = 0.0; offVy = 0.0 } else { offX = carX + vx * dt - x; offY = carY + vy * dt - y; offVx = lastVx - vx; offVy = lastVy - vy } }
+            if (p.at != seenAt) { seenAt = p.at; street.fix(Merc.x(p.lon), Merc.y(p.lat), head.takeIf { p.speed > 1.5 }, p.speed, p.wrong, p.at, metres); overtakes(p, head); if (!aimed || hypot(x - rawX, y - rawY) * metres > 200) { offX = 0.0; offY = 0.0; offVx = 0.0; offVy = 0.0 } else { offX = rawX + vx * dt - x; offY = rawY + vy * dt - y; offVx = lastVx - vx; offVy = lastVy - vy } }
             offVx += (-SPRING * SPRING * offX - 2 * SPRING * offVx) * dt; offVy += (-SPRING * SPRING * offY - 2 * SPRING * offVy) * dt; offX += offVx * dt; offY += offVy * dt
-            carX = x + offX; carY = y + offY; lastVx = vx + offVx; lastVy = vy + offVy
+            rawX = x + offX; rawY = y + offY; keepToRoad(head, dt)?.let { head = it; aim = it }
+            carX = rawX + fixE / metres; carY = rawY - fixN / metres; side = 0.0; lastVx = vx + offVx; lastVy = vy + offVy
         }
         metres = Merc.span(carY); here.x = carX; here.y = carY; here.metres = metres
         if (head == null) head = carHead
@@ -708,7 +776,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
     private var under: Pair<Double, Double>? = null
     private var holes: List<Pair<Double, Double>> = emptyList()
 
-    private class Laid(val shape: ByteBuffer, val idx: ByteBuffer, val holes: List<Pair<Double, Double>>, val route: Line, val x: Double, val y: Double)
+    private class Laid(val shape: ByteBuffer, val idx: ByteBuffer, val holes: List<Pair<Double, Double>>, val route: Line, val x: Double, val y: Double, val lanes: Pair<DoubleArray, DoubleArray>, val several: BooleanArray)
     @Volatile private var laid: Laid? = null
     @Volatile private var laying = false
 
@@ -717,19 +785,19 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         laid?.let { l ->
             laid = null
             if (l.route === route) {
-                ribbon?.free(); ribbonX = l.x; ribbonY = l.y; holes = l.holes; tunnels = l.route to l.holes; arrowFor = -1.0
+                ribbon?.free(); ribbonX = l.x; ribbonY = l.y; holes = l.holes; lanes = l.lanes; several = l.several; tunnels = l.route to l.holes; arrowFor = -1.0
                 ribbon = Shape(gl, l.shape, l.idx, 32, listOf(Attr(0, 3, Gl.FLOAT, false, 0), Attr(1, 2, Gl.FLOAT, false, 12), Attr(2, 3, Gl.FLOAT, false, 20)), true)
             }
         }
         val r = route; val from = simAlong
         if (r == null || r.m.size < 2 || from == null || laying) return
         if (abs(from - ribbonFrom) < 200 && (ribbonChanges == changes || ribbon != null && now - ribbonAt < 0.7 && !hasten)) return
-        ribbonFrom = from; ribbonChanges = changes; ribbonAt = now; laying = true
+        ribbonFrom = from; ribbonChanges = changes; ribbonAt = now; laying = true; val left = look.left
         val lay = Lay(lands, carX, carY, metres); val reach = if (lite) 3000.0 else 6000.0
-        try { router.execute { try { laid = lay(r, from, lay, reach) } catch (e: Throwable) { log("route: ${e.javaClass.simpleName} ${e.message}") } finally { laying = false } } } catch (_: Exception) { laying = false }
+        try { router.execute { try { laid = lay(r, from, lay, reach, left) } catch (e: Throwable) { log("route: ${e.javaClass.simpleName} ${e.message}") } finally { laying = false } } } catch (_: Exception) { laying = false }
     }
 
-    private fun lay(r: Line, from: Double, on: Lay, reach: Double): Laid? {
+    private fun lay(r: Line, from: Double, on: Lay, reach: Double, left: Boolean): Laid? {
         val metres = on.metres
         val end = min(r.end, from + reach); var m = max(0.0, from - 160)
         val x = ArrayList<Double>(); val y = ArrayList<Double>(); val z = ArrayList<DoubleArray>(); val at = ArrayList<Double>()
@@ -766,13 +834,22 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
             val b = k - 1; val open = b == n - 1
             if (at[b] - at[a] > 25) found += at[a] to (if (open) Double.MAX_VALUE else at[b]) else for (j in a..b) dark[j] = false
         }
+        // In the lane one drives in: as each road along the way has it, going over softly from one to the next.
+        val own = DoubleArray(n); var last = Double.NaN; val several = BooleanArray(n)
+        for (j in 0 until n) {
+            val a = max(0, j - 1); val b = min(n - 1, j + 1); val h = atan2(x[b] - x[a], y[b] - y[a])
+            if (!dark[j]) on.roads(on.x + x[j] / metres, on.y - y[j] / metres, 7.0).filter { it.off(h) < 0.6 }.minByOrNull { it.d + it.off(h) * 4 }?.let { last = if (left) -it.lane else it.lane; several[j] = it.wide }
+            own[j] = last
+        }
+        val first = own.firstOrNull { !it.isNaN() } ?: 0.0; for (j in 0 until n) if (own[j].isNaN()) own[j] = first else break
+        val lane = DoubleArray(n) { j -> var s = 0.0; var w = 0.0; var i = j; while (i >= 0 && at[j] - at[i] < 16) { val k = 1 - (at[j] - at[i]) / 16; s += own[i] * k; w += k; i-- }; i = j + 1; while (i < n && at[i] - at[j] < 16) { val k = 1 - (at[i] - at[j]) / 16; s += own[i] * k; w += k; i++ }; s / w }
         val v = Verts(n * 2 * 8); val ix = Idx(n * 6)
         for (j in 0 until n) {
             val a = max(0, j - 1); val b = min(n - 1, j + 1); val q = hypot(x[b] - x[a], y[b] - y[a]).coerceAtLeast(1e-6); val nx = -(y[b] - y[a]) / q; val ny = (x[b] - x[a]) / q
-            for (side in SIDES) v.f(x[j]).f(y[j]).f(z[j][0] + (z[j][1] * nx + z[j][2] * ny) * side * 3.0).f(nx * side).f(ny * side).f(side).f(at[j]).f(if (dark[j]) 1f else 0f)
+            for (side in SIDES) v.f(x[j] - nx * lane[j]).f(y[j] - ny * lane[j]).f(z[j][0] + (z[j][1] * nx + z[j][2] * ny) * (side * 3.0 - lane[j])).f(nx * side).f(ny * side).f(side).f(at[j]).f(if (dark[j]) 1f else 0f)
             if (j > 0) { val o = j * 2; ix.tri(o - 2, o - 1, o); ix.tri(o, o - 1, o + 1) }
         }
-        return Laid(v.buffer(), numbers(ix.a, ix.n), found, r, on.x, on.y)
+        return Laid(v.buffer(), numbers(ix.a, ix.n), found, r, on.x, on.y, at.toDoubleArray() to lane, several)
     }
 
     private fun col(c: Int, k: Double): FloatArray { fun l(s: Int): Double { return (((c shr s) and 255) / 255.0).pow(2.2) * k }; return floatArrayOf(l(16).toFloat(), l(8).toFloat(), l(0).toFloat()) }
@@ -801,6 +878,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
                 val m = a + (b - a) * i / (n - 1); var x = 0.0; var y = 0.0
                 // Rounded, so it reads as one arrow.
                 val q = r.soft(m, 8 * k); x = (q[0] - carX) * metres; y = -(q[1] - carY) * metres
+                r.way(m - 7, m + 7)?.let { h -> val o = laneAt(m); x += cos(h) * o; y -= sin(h) * o }
                 px[i] = x; py[i] = y; val g = road(x, y, prev)?.get(0) ?: carZ; prev = g; pz[i] = g
             }
             // Level across its length, over the highest part of the road under it.
@@ -901,7 +979,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
     /** Something is still on its way. */
     val waiting: Boolean get() = asked.values.any { it < 0 } || laying || laid != null || coming != null || made.isNotEmpty() || shots.isNotEmpty() || look.satellite && tiles.values.any { it.photoAt == Double.MAX_VALUE && !it.photo }
     /** The car stands still and nothing new has come: the same picture will do for a while. */
-    val still: Boolean get() = simV < 0.3 && abs(wrap(camHead - carHead)) < 0.02 && (deep <= 0.0 || deep >= 1.0)
+    val still: Boolean get() = simV < 0.3 && hypot(fixVe, fixVn) < 0.03 && abs(wrap(camHead - carHead)) < 0.02 && (deep <= 0.0 || deep >= 1.0)
 
     fun close() {
         if (closed) return

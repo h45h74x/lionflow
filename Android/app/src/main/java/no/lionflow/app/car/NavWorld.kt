@@ -39,6 +39,7 @@ import no.lionflow.app.world.Art
 import no.lionflow.app.world.Gl
 import no.lionflow.app.world.Source
 import no.lionflow.app.world.World
+import no.lionflow.app.world.leftHand
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
@@ -79,7 +80,7 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
     private fun tried(n: Int) = app.settings.setRaw(TRIES, "${BuildConfig.VERSION_CODE}:$n")
 
     private var shownRoute: NavRoute? = null; private var shownLine: World.Line? = null
-    private var fed = 0; private var yellow = false
+    private var fed = 0; private var yellow = false; private var left = false
     private var shownLook = ""
 
     /** Tells the world where the car is and what lies ahead. Cheap: called with every picture. */
@@ -87,12 +88,12 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
         val st = stage ?: return
         here ?: return
         // Yellow lines between the directions, as the roads have there. (The country may not be known at first.)
-        if (fed++ % 100 == 0) yellow = (Where.country(ctx) ?: java.util.Locale.getDefault().country) in setOf("NO", "US", "CA")
+        if (fed++ % 100 == 0) (Where.country(ctx) ?: java.util.Locale.getDefault().country).let { yellow = it in setOf("NO", "US", "CA"); left = leftHand(here.lat, here.lon, it) }
         val set = app.settings.value
-        val key = "$yellow:${pal.dark}:$satellite:${pal.accent}:${pal.accentInk}:${set.mapCar}:${set.mapCarPaint}:${set.mapPlain}"
+        val key = "$yellow:$left:${pal.dark}:$satellite:${pal.accent}:${pal.accentInk}:${set.mapCar}:${set.mapCarPaint}:${set.mapPlain}"
         if (key != shownLook) {
             shownLook = key
-            val look = World.Look(pal.dark, satellite, yellow, (if (pal.dark) pal.accent else LIGHT_ROUTE.takeIf { pal.accentInk == Palette.LIGHT.accentInk } ?: pal.accent) and 0xffffff, paint(set.mapCarPaint), set.mapCar, set.mapPlain)
+            val look = World.Look(pal.dark, satellite, yellow, (if (pal.dark) pal.accent else LIGHT_ROUTE.takeIf { pal.accentInk == Palette.LIGHT.accentInk } ?: pal.accent) and 0xffffff, paint(set.mapCarPaint), set.mapCar, set.mapPlain, left)
             st.tell { it.look = look }
         }
         val r = s?.route
@@ -100,7 +101,7 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
         if (r != null) st.tunnels?.let { (l, list) -> if (l === shownLine) Navigator.tunnels(r, list) }
         val p = s?.progress
         val on = r != null && p != null && p.offM < 40.0
-        val pose = World.Pose(here.lat, here.lon, here.bearing, if (here.waits) 0.0 else here.speed ?: 0.0, if (on) p!!.along else null, here.at / 1000.0)
+        val pose = World.Pose(here.lat, here.lon, here.bearing, if (here.waits) 0.0 else here.speed ?: 0.0, if (on) p!!.along else null, here.at / 1000.0, here.accuracy)
         val stops = if (r == null) emptyList() else s.points.mapIndexed { i, q -> World.Stop(q.lat, q.lon, if (i == s.points.size - 1) World.GOAL else if (q.charging) World.CHARGER else World.WAY) }
         val turn = s?.step?.takeIf { on && !it.turn.arrives }?.m
         st.set(Now(pose, stops, turn, closer, flat, w, h, RectF(free)))
