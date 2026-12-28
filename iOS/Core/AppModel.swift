@@ -124,6 +124,8 @@ final class AppServices {
 final class AppModel: ObservableObject {
     let services: AppServices
     private var api: StellantisApi { services.api }
+    /** The fuel counter unit (ml) worked out from the trips, for the fuel settings. */
+    var autoFuelUnitMl: Double? { api.autoFuelUnitMl }
     private var remote: RemoteControl { services.remote }
     var settings: SettingsStore { services.settings }
 
@@ -1806,7 +1808,7 @@ final class AppModel: ObservableObject {
                 // With "Keep trip history" on, trips saved earlier are added to what the server still has.
                 let raw = self.prefs.keepTrips ? TripHistory.merge(self.services.filesDir, v.vin, res.trips) : res.trips
                 if raw.count > res.trips.count { self.remote.addLog("trips: \(raw.count - res.trips.count) more from the history saved on this phone") }
-                let parsed = self.api.parseTrips(vehicle, raw)
+                let parsed = self.api.parseTrips(vehicle, raw, fuelUnitMl: self.prefs.fuelUnitMl)
                 let fuel = AppModel.fuelFigures(raw)
                 if !fuel.isEmpty { self.remote.addLog("trips: fuel figures from the car, newest first: " + fuel) }
                 let battery = self.ui.status.flatMap { $0.energyType == "Fuel" ? nil : ChargePower.usableKwh($0) }
@@ -1829,7 +1831,7 @@ final class AppModel: ObservableObject {
             } catch {
                 self.ui.tripsLoading = false
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
-                let saved = self.prefs.keepTrips ? self.api.parseTrips(v, TripHistory.merge(self.services.filesDir, v.vin, [])) : []
+                let saved = self.prefs.keepTrips ? self.api.parseTrips(v, TripHistory.merge(self.services.filesDir, v.vin, []), fuelUnitMl: self.prefs.fuelUnitMl) : []
                 self.ui.trips = AppModel.newestFirst(self.withCarTrips(AppModel.distinct(saved + self.loadImportedTrips())))
                 self.toast("Couldn't load trips — \(Http.describe(error))")
             }

@@ -579,17 +579,32 @@ struct FuelPriceEditor: View {
     let onClose: () -> Void
     @State private var price = ""
     @State private var tank = ""
+    @State private var unit = ""
     @State private var loaded = false
+
+    /** 3.33 → "3.33", 4.0 → "4". */
+    private func ml(_ v: Double) -> String {
+        var s = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), v)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
 
     private func save() {
         var p = 0.0
         if let v = JSONValue.javaParseDouble(price), v > 0, v < 100_000 { p = v }
         var t = 0.0
         if let v = JSONValue.javaParseDouble(tank), v >= 10, v <= 200 { t = v }
+        var u = 0.0
+        if let v = JSONValue.javaParseDouble(unit), v >= 0.1, v <= 1000 { u = v }
+        let changed = u != model.prefs.fuelUnitMl
         model.update {
             $0.fuelPrice = p
             $0.tankLiters = t
+            $0.fuelUnitMl = u
         }
+        // The trips are read again in the new unit.
+        if changed { model.loadTrips() }
         onClose()
     }
 
@@ -610,6 +625,14 @@ struct FuelPriceEditor: View {
                         let clean = String(v.filter { $0.isNumber }.prefix(3))
                         if clean != v { tank = clean }
                     }
+                T("Advanced: how many ml one unit of the car's fuel counter is. Leave it empty and LionFlow works it out. Change it only if trip figures don't match the car's own display.")
+                    .font(LfType.small).foregroundColor(c.muted)
+                LfField(label: "Fuel counter unit (ml)", text: $unit, keyboard: .decimalPad,
+                        placeholder: model.autoFuelUnitMl.map { "Automatic: \(ml($0)) ml" } ?? "Automatic")
+                    .onChange(of: unit) { v in
+                        let clean = String(v.replacingOccurrences(of: ",", with: ".").filter { $0.isNumber || $0 == "." }.prefix(6))
+                        if clean != v { unit = clean }
+                    }
                 HStack {
                     Spacer()
                     T("Cancel").font(LfType.label).foregroundColor(c.muted).padding(12).tap(onClose)
@@ -625,6 +648,7 @@ struct FuelPriceEditor: View {
             let s = model.prefs
             price = s.fuelPrice > 0 ? Fmt.fixed(s.fuelPrice, 2) : ""
             tank = s.tankLiters > 0 ? whole(s.tankLiters) : ""
+            unit = s.fuelUnitMl > 0 ? ml(s.fuelUnitMl) : ""
         }
     }
 }
@@ -671,8 +695,8 @@ private struct FuelStatsSheet: View {
 
     private func sinceNew(_ st: VehicleStatus?) -> [StatLine] {
         var out = [StatLine(id: 0, label: "Odometer", value: fmtDistance(st?.odometerKm, model.prefs))]
-        if let avg = FuelStats.lifetimeLPer100(st) { out.append(StatLine(id: 1, label: "Average since new", value: "≈ " + FuelEconomy.format(avg, model.prefs.fuelEconomyUnit))) }
-        if let l = FuelStats.lifetimeLiters(st) { out.append(StatLine(id: 2, label: "Fuel since new", value: "≈ \(l.roundToLong) l", note: money(l))) }
+        if let avg = FuelStats.lifetimeLPer100(st, unitMl: model.prefs.fuelUnitMl) { out.append(StatLine(id: 1, label: "Average since new", value: "≈ " + FuelEconomy.format(avg, model.prefs.fuelEconomyUnit))) }
+        if let l = FuelStats.lifetimeLiters(st, unitMl: model.prefs.fuelUnitMl) { out.append(StatLine(id: 2, label: "Fuel since new", value: "≈ \(l.roundToLong) l", note: money(l))) }
         return out
     }
 
@@ -748,10 +772,10 @@ private struct FuelStatsSheet: View {
                         T("Loading trips…").font(LfType.small).foregroundColor(c.muted)
                     }
                 }
-                if st?.odometerKm != nil || FuelStats.lifetimeLiters(st) != nil {
+                if st?.odometerKm != nil || FuelStats.lifetimeLiters(st, unitMl: model.prefs.fuelUnitMl) != nil {
                     title("Since new")
                     StatLines(lines: sinceNew(st))
-                    if FuelStats.lifetimeLiters(st) == nil {
+                    if FuelStats.lifetimeLiters(st, unitMl: model.prefs.fuelUnitMl) == nil {
                         T("The car doesn't share its fuel counter, so there is no average since new.").font(LfType.tiny).foregroundColor(c.muted)
                     }
                 }

@@ -105,6 +105,7 @@ private fun FuelPriceDialog(vm: AppViewModel, s: AppSettings, currency: String, 
     val c = LocalLf.current
     var price by remember { mutableStateOf(if (s.fuelPrice > 0) String.format(Locale.US, "%.2f", s.fuelPrice) else "") }
     var tank by remember { mutableStateOf(if (s.tankLiters > 0) s.tankLiters.toInt().toString() else "") }
+    var unit by remember { mutableStateOf(if (s.fuelUnitMl > 0) String.format(Locale.US, "%.3f", s.fuelUnitMl).trimEnd('0').trimEnd('.') else "") }
     val colors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = c.text, unfocusedTextColor = c.text, focusedBorderColor = c.accentInk, unfocusedBorderColor = c.line2,
         focusedLabelColor = c.accentInk, unfocusedLabelColor = c.muted, cursorColor = c.accentInk,
@@ -121,13 +122,21 @@ private fun FuelPriceDialog(vm: AppViewModel, s: AppSettings, currency: String, 
                 Text("Tank size in litres. Leave it empty and LionFlow works it out from the fuel gauge.", style = Type.small, color = c.muted)
                 OutlinedTextField(tank, { tank = it.filter { ch -> ch.isDigit() }.take(3) }, singleLine = true,
                     label = { Text("Tank size (l)") }, colors = colors, keyboardOptions = numbers)
+                Text("Advanced: how many ml one unit of the car's fuel counter is. Leave it empty and LionFlow works it out. Change it only if trip figures don't match the car's own display.", style = Type.small, color = c.muted)
+                val auto = vm.autoFuelUnitMl?.let { String.format(Locale.US, "%.3f", it).trimEnd('0').trimEnd('.') }
+                OutlinedTextField(unit, { unit = it.replace(',', '.').filter { ch -> ch.isDigit() || ch == '.' }.take(6) }, singleLine = true,
+                    label = { Text("Fuel counter unit (ml)") }, colors = colors, keyboardOptions = numbers,
+                    placeholder = { Text(if (auto != null) "Automatic: $auto ml" else "Automatic", color = c.muted) })
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val p = price.toDoubleOrNull()?.takeIf { it > 0 && it < 100_000 } ?: 0.0
                 val t = tank.toDoubleOrNull()?.takeIf { it in 10.0..200.0 } ?: 0.0
-                vm.settings.update { it.copy(fuelPrice = p, tankLiters = t) }
+                val u = unit.toDoubleOrNull()?.takeIf { it in 0.1..1000.0 } ?: 0.0
+                vm.settings.update { it.copy(fuelPrice = p, tankLiters = t, fuelUnitMl = u) }
+                // The trips are read again in the new unit.
+                if (u != s.fuelUnitMl) vm.loadTrips()
                 onClose()
             }) { Text("Save", color = c.accentInk) }
         },
@@ -183,8 +192,8 @@ private fun FuelStatsSheet(vm: AppViewModel, ui: UiState, s: AppSettings, onDism
             if (ui.tripsLoading) Row(verticalAlignment = Alignment.CenterVertically) { Busy(); Text("  Loading trips…", style = Type.small, color = c.muted) }
 
             // Since new, from the car's own fuel counter and odometer
-            val lifeL = FuelStats.lifetimeLiters(st)
-            val lifeAvg = FuelStats.lifetimeLPer100(st)
+            val lifeL = FuelStats.lifetimeLiters(st, s.fuelUnitMl)
+            val lifeAvg = FuelStats.lifetimeLPer100(st, s.fuelUnitMl)
             if (st?.odometerKm != null || lifeL != null) {
                 Text("Since new", style = Type.label, color = c.text, modifier = Modifier.padding(top = 4.dp))
                 LfCard(radius = 20.dp, padding = PaddingValues(0.dp)) {

@@ -156,15 +156,16 @@ enum FuelStats {
         [0.01, 0.001, 1.0, 0.1, 0.004].first { let v = rawPer100 * $0; return v >= 3.0 && v <= 12.0 }
     }
 
-    /** Litres burned since the car was new, from its own counter. */
-    static func lifetimeLiters(_ st: VehicleStatus?) -> Double? {
-        guard let scale = litersPerUnit(st?.fuelTotalRaw, st?.odometerKm), let total = st?.fuelTotalRaw else { return nil }
+    /** Litres burned since the car was new, from its own counter. `unitMl`: the unit set in the fuel settings (0 = worked out). */
+    static func lifetimeLiters(_ st: VehicleStatus?, unitMl: Double = 0) -> Double? {
+        guard let total = st?.fuelTotalRaw, total > 0 else { return nil }
+        guard let scale = unitMl > 0 ? unitMl / 1000 : litersPerUnit(total, st?.odometerKm) else { return nil }
         return total * scale
     }
 
     /** Average since new (l/100 km), from the car's fuel counter and odometer. */
-    static func lifetimeLPer100(_ st: VehicleStatus?) -> Double? {
-        guard let liters = lifetimeLiters(st), let km = st?.odometerKm else { return nil }
+    static func lifetimeLPer100(_ st: VehicleStatus?, unitMl: Double = 0) -> Double? {
+        guard let liters = lifetimeLiters(st, unitMl: unitMl), let km = st?.odometerKm else { return nil }
         return liters / km * 100
     }
 }

@@ -301,9 +301,15 @@ final class StellantisApi: @unchecked Sendable {
         return JSONObject().put("energies", energies)
     }
 
-    func parseTrips(_ vehicle: Vehicle, _ trips: [JSONObject]) -> [Trip] {
+    /** The fuel unit LionFlow worked out from the last trips it read (ml), shown in the fuel settings. */
+    var autoFuelUnitMl: Double?
+
+    /** `fuelUnitMl`: the unit of the car's fuel figures set in the fuel settings; 0 = worked out from the trips. */
+    func parseTrips(_ vehicle: Vehicle, _ trips: [JSONObject], fuelUnitMl: Double = 0) -> [Trip] {
         let mild = isMildHybrid(vehicle)
-        let fuelScale = Trip.fuelScale(trips)
+        let auto = Trip.fuelScale(trips)
+        if let auto = auto { autoFuelUnitMl = auto * 1000 }
+        let fuelScale = fuelUnitMl > 0 ? fuelUnitMl / 1000 : auto
         return trips.map { Trip.parse($0, mildHybrid: mild, fuelScale: fuelScale) }
     }
 

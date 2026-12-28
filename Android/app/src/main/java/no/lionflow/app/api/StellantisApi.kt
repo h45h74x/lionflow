@@ -441,9 +441,15 @@ class StellantisApi(private val ctx: Context, private val secure: SecureStore, p
         if (thermal || m == "hybrid") put(JSONObject().put("type", "Fuel"))
     })
 
-    fun parseTrips(vehicle: Vehicle, trips: List<JSONObject>): List<Trip> {
+    /** The fuel unit LionFlow worked out from the last trips it read (ml), shown in the fuel settings. */
+    @Volatile var autoFuelUnitMl: Double? = null
+
+    /** [fuelUnitMl]: the unit of the car's fuel figures set in the fuel settings; 0 = worked out from the trips. */
+    fun parseTrips(vehicle: Vehicle, trips: List<JSONObject>, fuelUnitMl: Double = 0.0): List<Trip> {
         val mildHybrid = isMildHybrid(vehicle)
-        val fuelScale = Trip.fuelScale(trips)
+        val auto = Trip.fuelScale(trips)
+        if (auto != null) autoFuelUnitMl = auto * 1000
+        val fuelScale = if (fuelUnitMl > 0) fuelUnitMl / 1000 else auto
         return trips.map { Trip.parse(it, mildHybrid, fuelScale) }
     }
 

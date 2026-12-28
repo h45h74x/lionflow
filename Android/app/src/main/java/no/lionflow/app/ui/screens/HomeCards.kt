@@ -268,8 +268,8 @@ private fun plainRows(st: VehicleStatus, s: AppSettings): List<Pair<String, List
         "Charging" to (if (fuelOnly) null else tr(when { st.isCharging -> "Charging"; st.chargingStatus == "Finished" -> "Charging complete"; st.plugged -> "Plugged in"; else -> "Not plugged in" })),
         "Fuel" to (st.fuelPct ?: st.batteryPct.takeIf { fuelOnly })?.let { "${it.roundToInt()} %" },
         "Fuel range" to (st.fuelRangeKm ?: st.rangeKm.takeIf { fuelOnly })?.let { fmtDistance(it, s) },
-        "Average since new" to FuelStats.lifetimeLPer100(st)?.let { "≈ " + FuelEconomy.format(it, s.fuelEconomyUnit) },
-        "Fuel since new" to FuelStats.lifetimeLiters(st)?.let { "≈ ${it.roundToInt()} l" },
+        "Average since new" to FuelStats.lifetimeLPer100(st, s.fuelUnitMl)?.let { "≈ " + FuelEconomy.format(it, s.fuelEconomyUnit) },
+        "Fuel since new" to FuelStats.lifetimeLiters(st, s.fuelUnitMl)?.let { "≈ ${it.roundToInt()} l" },
         "12 V battery" to battery12(st),
     ))
     val speed = st.raw.optJSONObject("kinetic")?.let { k -> if (k.has("speed") && !k.isNull("speed")) k.optDouble("speed") else null }?.takeIf { !it.isNaN() }

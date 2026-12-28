@@ -657,6 +657,8 @@ struct LfField: View {
     @Binding var text: String
     var keyboard: UIKeyboardType = .default
     var secure = false
+    /** Shown in the empty field (translated). */
+    var placeholder: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -665,7 +667,7 @@ struct LfField: View {
                 if secure {
                     SecureField("", text: $text)
                 } else {
-                    TextField("", text: $text)
+                    TextField(placeholder.map { tr($0) } ?? "", text: $text)
                 }
             }
             .keyboardType(keyboard)

@@ -115,6 +115,7 @@ data class AppSettings(
     val bannerFog: Boolean = true,
     val fuelPrice: Double = 0.0,        // price per litre, in the currency used for charging costs; 0 = not set
     val tankLiters: Double = 0.0,       // tank size for fill-up litres; 0 = worked out from the fuel gauge
+    val fuelUnitMl: Double = 0.0,       // ml per unit of the car's fuel figures (trips and lifetime counter); 0 = worked out
 )
 
 /**
@@ -221,6 +222,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         bannerFog = p.getBoolean("bannerFog", true),
         fuelPrice = p.getFloat("fuelPrice", 0f).toDouble(),
         tankLiters = p.getFloat("tankLiters", 0f).toDouble(),
+        fuelUnitMl = p.getFloat("fuelUnitMl", 0f).toDouble(),
     )
 
     fun mildHybridOverride(vin: String): Boolean? =
@@ -321,6 +323,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putBoolean("bannerFog", s.bannerFog)
             .putFloat("fuelPrice", s.fuelPrice.toFloat())
             .putFloat("tankLiters", s.tankLiters.toFloat())
+            .putFloat("fuelUnitMl", s.fuelUnitMl.toFloat())
             .apply()
         no.lionflow.app.model.Brands.current = no.lionflow.app.model.Brand.of(s.brand)
         _state.value = s

@@ -88,6 +88,7 @@ struct AppSettings: Equatable {
     var bannerFog = true
     var fuelPrice = 0.0               // price per litre, in the currency used for charging costs; 0 = not set
     var tankLiters = 0.0              // tank size for fill-up litres; 0 = worked out from the fuel gauge
+    var fuelUnitMl = 0.0              // ml per unit of the car's fuel figures (trips and lifetime counter); 0 = worked out
 
     // Each setting once, by the name it is saved under.
     private static let strings: [(String, WritableKeyPath<AppSettings, String>)] = [
@@ -110,7 +111,7 @@ struct AppSettings: Equatable {
         ("plugInAt", \.plugInAt), ("plugInBelowPct", \.plugInBelowPct),
     ]
     private static let doubles: [(String, WritableKeyPath<AppSettings, Double>)] = [
-        ("batteryKwh", \.batteryKwh), ("fuelPrice", \.fuelPrice), ("tankLiters", \.tankLiters),
+        ("batteryKwh", \.batteryKwh), ("fuelPrice", \.fuelPrice), ("tankLiters", \.tankLiters), ("fuelUnitMl", \.fuelUnitMl),
     ]
 
     init() {}

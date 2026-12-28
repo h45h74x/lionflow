@@ -293,7 +293,7 @@ object CarHub {
         scope.launch {
             try {
                 val v = app.api.currentVehicle() ?: return@launch
-                val all = app.api.parseTrips(v, app.api.allTrips(v, System.currentTimeMillis() - 30 * 86_400_000L).trips)
+                val all = app.api.parseTrips(v, app.api.allTrips(v, System.currentTimeMillis() - 30 * 86_400_000L).trips, app.settings.value.fuelUnitMl)
                 _trips.value = all.distinctBy { it.id }.sortedByDescending { it.startMillis ?: 0L }
             } catch (e: Exception) {
                 tripsLoadedAt = 0L

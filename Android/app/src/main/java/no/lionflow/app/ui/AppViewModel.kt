@@ -97,6 +97,8 @@ data class UiState(
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val lf = app as LionFlowApp
     private val api = lf.api
+    /** The fuel counter unit (ml) worked out from the trips, for the fuel settings. */
+    val autoFuelUnitMl: Double? get() = api.autoFuelUnitMl
     private val remote = lf.remote
     /** Commands the car or its subscription doesn't take, as found out: their buttons are hidden. */
     val unsupportedCommands get() = remote.unsupported
@@ -1535,7 +1537,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // With "Keep trip history" on, trips saved earlier are added to what the server still has.
                 val raw = if (settings.value.keepTrips) no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, res.trips) else res.trips
                 if (raw.size > res.trips.size) remote.addLog("trips: ${raw.size - res.trips.size} more from the history saved on this phone")
-                val parsed = api.parseTrips(vehicle, raw)
+                val parsed = api.parseTrips(vehicle, raw, settings.value.fuelUnitMl)
                 val fuel = fuelFigures(raw)
                 if (fuel.isNotEmpty()) remote.addLog("trips: fuel figures from the car, newest first: $fuel")
                 val battery = _ui.value.status?.takeIf { it.energyType != "Fuel" }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
@@ -1559,7 +1561,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 autoTagNow()
             } catch (e: Exception) {
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
-                val saved = if (settings.value.keepTrips) try { api.parseTrips(v, no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, emptyList())) } catch (_: Exception) { emptyList() } else emptyList()
+                val saved = if (settings.value.keepTrips) try { api.parseTrips(v, no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, emptyList()), settings.value.fuelUnitMl) } catch (_: Exception) { emptyList() } else emptyList()
                 _ui.update { it.copy(tripsLoading = false, trips = withCarTrips((saved + loadImportedTrips()).distinctBy { t -> t.id }).sortedByDescending { t -> t.startMillis ?: 0L }) }
                 toast("Couldn't load trips — ${no.lionflow.app.api.Http.describe(e)}")
             }
