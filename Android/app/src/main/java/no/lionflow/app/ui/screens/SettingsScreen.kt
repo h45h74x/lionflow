@@ -324,6 +324,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                             listOf(0 to "Never", 1 to "Every hour", 3 to "Every 3 hours", 6 to "Every 6 hours", 12 to "Every 12 hours", 24 to "Once a day"), s.bgWakeHours) { v ->
                             set { it.copy(bgWakeHours = v) }; no.lionflow.app.work.Waker.schedule(appCtx)
                         }
+                        if (s.bgWakeHours > 0) ToggleRow("Only while plugged in", "The car is only woken while it is plugged in, for example to keep an eye on charging. At other times it is left asleep.", s.bgWakePluggedOnly) { v -> set { it.copy(bgWakePluggedOnly = v) } }
                     }
 
                     if (showCarData) CarDataSheet(vm, ui, s) { showCarData = false }

@@ -43,6 +43,7 @@ struct AppSettings: Equatable {
     var smartTemp = 0
     var smartPlugged = false
     var bgWakeHours = 0
+    var bgWakePluggedOnly = false     // Android: the background wake-up only while the car is plugged in (kept for backups)
     var autoUpdate = true
     var chargerSource = "osm"         // osm (free, no key) | nobil (needs key)
     var language = "system"
@@ -100,7 +101,7 @@ struct AppSettings: Equatable {
     private static let bools: [(String, WritableKeyPath<AppSettings, Bool>)] = [
         ("auto", \.autoRefresh), ("autoTagTrips", \.autoTagTrips), ("keepTrips", \.keepTrips), ("autoTagRoute", \.autoTagRoute), ("appLock", \.appLock), ("menuLeft", \.menuLeft), ("menuFloating", \.menuFloating), ("bio", \.bioUnlock), ("remoteConfirm", \.remoteConfirm),
         ("remoteBio", \.remoteBioOnly), ("siri", \.allowIntentsWithoutConfirm), ("remember", \.rememberMe), ("nDone", \.notifyChargeDone), ("nStop", \.notifyChargeStopped), ("nHeat", \.notifyPreheat),
-        ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("nPlugIn", \.notifyPlugIn), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged),
+        ("nLock", \.notifyUnlocked), ("nLow", \.notifyLowBattery), ("nService", \.notifyService), ("nPlugIn", \.notifyPlugIn), ("wakeOnOpen", \.wakeOnOpen), ("smartPlugged", \.smartPlugged), ("bgWakePluggedOnly", \.bgWakePluggedOnly),
         ("autoUpdate", \.autoUpdate), ("carActions", \.carActions), ("carVideo", \.carVideo), ("carVideoSync", \.carVideoSync), ("carPlain", \.carPlain),
         ("chargeLimitOn", \.chargeLimitOn), ("chargeForce", \.chargeForce), ("chargeWindowOn", \.chargeWindowOn), ("chargeWindow2On", \.chargeWindow2On), ("chargeRightAway", \.chargeRightAway), ("routeTracking", \.routeTracking),
         ("bannerDriving", \.bannerDriving), ("bannerPrivacy", \.bannerPrivacy), ("bannerFog", \.bannerFog),

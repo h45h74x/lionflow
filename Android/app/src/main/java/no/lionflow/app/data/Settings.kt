@@ -54,6 +54,7 @@ data class AppSettings(
     val smartPlugged: Boolean = false,
     /** Wake the car from the background every N hours. 0 = never (default). */
     val bgWakeHours: Int = 0,
+    val bgWakePluggedOnly: Boolean = false, // the background wake-up only while the car is plugged in
     val autoUpdate: Boolean = true,
     val chargerSource: String = "osm", // osm (free, no key) | nobil (needs key)
     val language: String = "system",
@@ -172,6 +173,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         smartWarm = p.getInt("smartWarm", if (p.getString("smartMode", "") == "above") p.getInt("smartTemp", 25) else 25),
         smartPlugged = p.getBoolean("smartPlugged", false),
         bgWakeHours = p.getInt("bgWakeHours", 0),
+        bgWakePluggedOnly = p.getBoolean("bgWakePluggedOnly", false),
         autoUpdate = p.getBoolean("autoUpdate", true),
         chargerSource = p.getString("chargerSource", "osm") ?: "osm",
         carActions = p.getBoolean("carActions", true),
@@ -273,6 +275,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putInt("smartWarm", s.smartWarm)
             .putBoolean("smartPlugged", s.smartPlugged)
             .putInt("bgWakeHours", s.bgWakeHours)
+            .putBoolean("bgWakePluggedOnly", s.bgWakePluggedOnly)
             .putBoolean("autoUpdate", s.autoUpdate)
             .putString("chargerSource", s.chargerSource)
             .putBoolean("carActions", s.carActions)

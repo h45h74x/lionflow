@@ -79,6 +79,19 @@ class WakeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             try { app.api.cachedVehicle()?.let { car -> no.lionflow.app.widget.WidgetData.save(app, no.lionflow.app.model.ChargePower.record(app.api.readStatus(car))) } } catch (_: Exception) { }
             return Result.success()
         }
+        // "Only while plugged in": a plain read (it doesn't wake the car) says whether the car is plugged in.
+        if (s.bgWakePluggedOnly) {
+            val car = app.api.cachedVehicle() ?: return Result.success()
+            val st = try { no.lionflow.app.model.ChargePower.record(app.api.readStatus(car)) } catch (e: Exception) {
+                app.remote.addLog("background wake-up skipped: couldn't read whether the car is plugged in (${no.lionflow.app.api.Http.describe(e)})")
+                return Result.success()
+            }
+            no.lionflow.app.widget.WidgetData.save(app, st)
+            if (!st.plugged) {
+                app.remote.addLog("background wake-up skipped: the car isn't plugged in")
+                return Result.success()
+            }
+        }
         Waker.headsUp(app, "Waking your car to update LionFlow")
         return try {
             Waker.wakeAndRefresh(app, "background wake-up (every ${s.bgWakeHours} h)")
