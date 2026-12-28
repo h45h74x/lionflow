@@ -56,7 +56,10 @@ object CarHub {
     val here = MutableStateFlow<android.location.Location?>(null)
 
     private var speed = 0f; private var speedAt = 0L
-    fun carSpeed(v: Float) { speed = v; speedAt = android.os.SystemClock.elapsedRealtime() }
+    fun carSpeed(v: Float) { speed = v; speedAt = android.os.SystemClock.elapsedRealtime(); power.carSpeed(v.toDouble(), speedAt) }
+
+    /** How hard the car works now, for the gauge on the driver's display. */
+    val power = no.lionflow.app.model.DrivePower()
     /** The speed the car itself tells, in m/s, when it does. */
     fun carSpeed(): Double? = if (speedAt > 0 && android.os.SystemClock.elapsedRealtime() - speedAt < 5_000) speed.toDouble() else null
 

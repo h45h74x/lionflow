@@ -301,6 +301,23 @@ class CarPreviewTest {
 
     // ---------------- the pictures ----------------
 
+    /** The gauges on the driver's display: where there is room for one dial, and for two. */
+    @Test fun driversDisplay() {
+        fun shot(name: String, w: Int, h: Int, area: RectF, m: no.lionflow.app.car.ui.ClusterModel) {
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp); c.drawColor(0xFF000000.toInt())
+            no.lionflow.app.car.ui.ClusterPaint.draw(c, Kit(Palette.DARK, Stage(w, h, 160, null, null, 0, 0), icons), area, m)
+            FileOutputStream(File(out, "cluster-$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        fun model(place: Float?, kw: String?, pct: Double = 76.0, charging: Boolean = false, regen: Boolean = true) =
+            no.lionflow.app.car.ui.ClusterModel(place, kw, "264", "km", "Din kjøring", pct, charging, "19:00", "19:07 · 2 km", regen)
+        val one = RectF(0f, 0f, 640f, 500f); val two = RectF(0f, 0f, 1200f, 460f)
+        shot("charge", 640, 500, one, model(-0.55f, "38")); shot("eco", 640, 500, one, model(0.45f, "14"))
+        shot("power-low", 640, 500, one, model(1.5f, "92", 14.0)); shot("unknown", 640, 500, one, model(null, null))
+        shot("wide-charge", 1200, 460, two, model(-0.35f, "24")); shot("wide-power", 1200, 460, two, model(1.35f, "78"))
+        shot("wide-petrol", 1200, 460, two, model(0.3f, "9", 55.0, regen = false)); shot("tall", 300, 500, RectF(0f, 0f, 300f, 500f), model(0.2f, "6"))
+    }
+
     @Test fun pictures() {
         for (s in scenes) {
             val hits = shot("home-${s.name}", s, Palette.DARK, 4) { c, k, h -> HomePaint.draw(c, k, home(true), null, h) }

@@ -66,6 +66,7 @@ class ParkGuard(private val ctx: CarContext) {
             gpsSpeed = if (l.hasSpeed()) l.speed else null
             gpsGood = l.hasSpeed() && l.accuracy < 25f && (!l.hasSpeedAccuracy() || l.speedAccuracyMetersPerSecond < 2f)
             if (l.accuracy < 100f) { _fix.value = l; CarHub.here.value = l }
+            CarHub.power.gps(gpsSpeed?.toDouble()?.takeIf { gpsGood }, if (l.hasAltitude() && l.accuracy < 25f) l.altitude else null, android.os.SystemClock.elapsedRealtime())
             val still = l.hasSpeed() && l.speed < 1f && l.accuracy < 50f
             if (still) { if (gpsStillSince == 0L) gpsStillSince = now } else gpsStillSince = 0L
             update()
@@ -91,10 +92,16 @@ class ParkGuard(private val ctx: CarContext) {
     }
     private var asked = false
 
+    companion object {
+        /** How many are listening now: the driver's display only listens itself when LionFlow isn't on the car's other screen. */
+        var running = 0
+            private set
+    }
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (started) return
-        started = true
+        started = true; running++
         val hw = try { ctx.getCarService(CarHardwareManager::class.java).carInfo } catch (_: Exception) { null }
         try { hw?.addSpeedListener(ContextCompat.getMainExecutor(ctx), speedListener) } catch (_: Exception) { }
         try { hw?.addEnergyLevelListener(ContextCompat.getMainExecutor(ctx), energyListener) } catch (_: Exception) { }
@@ -109,10 +116,10 @@ class ParkGuard(private val ctx: CarContext) {
 
     fun stop() {
         if (!started) return
-        started = false
+        started = false; running--
         try { ctx.getCarService(CarHardwareManager::class.java).carInfo.removeSpeedListener(speedListener) } catch (_: Exception) { }
         try { ctx.getCarService(CarHardwareManager::class.java).carInfo.removeEnergyLevelListener(energyListener) } catch (_: Exception) { }
-        CarHub.live.value = CarHub.Live(null, null)
+        if (running == 0) CarHub.live.value = CarHub.Live(null, null)
         try { ctx.getSystemService(LocationManager::class.java).removeUpdates(gps) } catch (_: Exception) { }
     }
 

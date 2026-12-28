@@ -121,6 +121,37 @@ class CarRealScreensTest {
         FileOutputStream(File(out, "real-$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** The gauges behind the steering wheel: pulling away, driving and slowing down, with the needle following. */
+    @Test fun theGaugesOnTheDriversDisplay() {
+        val app = RuntimeEnvironment.getApplication() as CarApp
+        app.settings.update { it.copy(clusterBattery = true) }
+        val ctx = TestCarContext.createCarContext(app)
+        val screen = ClusterScreen(ctx)
+        CarTestKit.onShow(ctx)
+        ctx.getCarService(ScreenManager::class.java).push(screen); idle()
+        screen.onGetTemplate()
+        CarHub.show(status("parked"), trips()); idle()
+        val area = Rect(690, 80, 1230, 560)
+        ctx.getCarService(TestAppManager::class.java).surfaceCallback!!.apply { onSurfaceAvailable(SurfaceContainer(null, w, h, 160)); onVisibleAreaChanged(area) }
+        val now = { android.os.SystemClock.elapsedRealtime() }
+        fun drive(sec: Double, name: String, v: (Double) -> Double) {
+            for (i in 0..(sec * 10).toInt()) {
+                CarHub.power.carSpeed(v(i / 10.0), now())
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            }
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            screen.paint(Canvas(bmp), w, h, 160)
+            FileOutputStream(File(out, "real-cluster-$name.png")).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        drive(6.0, "eco") { 60 / 3.6 }
+        assertTrue("steady driving is eco: ${screen.shown}", screen.shown in 0.02..0.6)
+        drive(3.0, "power") { 60 / 3.6 + 2.2 * it }
+        assertTrue("speeding up is power: ${screen.shown}", screen.shown > 1.0)
+        drive(3.0, "charge") { 23.2 - 1.6 * it }
+        assertTrue("slowing down charges: ${screen.shown}", screen.shown < -0.2)
+        assertEquals(emptyList<String>(), app.remote.log.filter { it.contains("driver display: drawing") || it.contains("Exception") })
+    }
+
     @Test fun throughTheRealScreens() {
         val app = RuntimeEnvironment.getApplication() as CarApp
         fun faults() = app.remote.log.filter { it.contains("Android Auto:") && !it.contains("map picture") }
