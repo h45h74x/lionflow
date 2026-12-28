@@ -481,7 +481,7 @@ private fun TripEditDialog(trip: no.lionflow.app.model.Trip, s: AppSettings, onC
         android.app.DatePickerDialog(ctx, { _, y, m, d ->
             android.app.TimePickerDialog(ctx, { _, h, min ->
                 set(Calendar.getInstance().apply { set(y, m, d, h, min, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis)
-            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(ctx)).show()
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), no.lionflow.app.ui.l10n.TimeFmt.use24).show()
         }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
     }
     fun num(t: String) = t.trim().replace(',', '.').toDoubleOrNull()

@@ -245,7 +245,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             if (miles) "mph" else "km/h", if (miles) 80f else 130f,
         )
         // The time (some cars show no clock while Android Auto is on screen), above the speed. Redrawn every second.
-        val clock = if ("clock" in hidden) null else android.text.format.DateFormat.getTimeFormat(carContext).format(java.util.Date())
+        val clock = if ("clock" in hidden) null else java.text.SimpleDateFormat(no.lionflow.app.ui.l10n.TimeFmt.pattern("HH:mm"), no.lionflow.app.ui.l10n.L10n.locale).format(java.util.Date())
         return HomeModel(s.carName, status, tone, st?.let { gauge(it, s) }, tr("Getting the car's status…"), arranged, speed, photo(hidden), clock)
     }
 
