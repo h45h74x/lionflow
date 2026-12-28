@@ -13,7 +13,7 @@ import android.speech.tts.UtteranceProgressListener
  * The voice that gives the directions, with the phone's own speech. It uses the navigation sound channel, so
  * Android Auto plays it over the car's speakers and turns the music down while it speaks.
  */
-internal class NavVoice(ctx: Context, lang: String, private val log: (String) -> Unit) {
+internal class NavVoice(ctx: Context, /** The language asked for. */ val wanted: String, /** Spoken when the phone has no voice for [wanted]. */ private val other: String, private val log: (String) -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private val audio = ctx.applicationContext.getSystemService(AudioManager::class.java)
     private val how = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -24,8 +24,8 @@ internal class NavVoice(ctx: Context, lang: String, private val log: (String) ->
     private var waiting: String? = null
     private var number = 0
 
-    /** The language it speaks: the app's, or English when the phone has no voice for that. */
-    var lang: String = lang
+    /** The language it speaks: the one asked for, else [other], else English. */
+    var lang: String = wanted
         private set
 
     init {
@@ -39,11 +39,9 @@ internal class NavVoice(ctx: Context, lang: String, private val log: (String) ->
         if (closed) return
         if (status != TextToSpeech.SUCCESS) { log("voice: the phone has no speech engine ($status)"); return }
         try {
-            if (t.setLanguage(NavWords.of(lang).locale) < TextToSpeech.LANG_AVAILABLE) {
-                log("voice: no voice for $lang on this phone, English is used")
-                lang = "en"
-                t.setLanguage(NavWords.of("en").locale)
-            }
+            lang = listOf(wanted, other).firstOrNull { t.setLanguage(NavWords.of(it).locale) >= TextToSpeech.LANG_AVAILABLE }
+                ?: "en".also { t.setLanguage(NavWords.of(it).locale) }
+            if (lang != wanted) log("voice: no voice for $wanted on this phone, $lang is used")
             t.setAudioAttributes(how)
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}

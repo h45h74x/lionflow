@@ -55,6 +55,14 @@ internal object Drive {
         show(ctx, ui)
     }
 
+    /** Shows the map as the car drives, without a destination. */
+    fun look(ctx: CarContext, ui: CarUi) {
+        val screens = ctx.getCarService(ScreenManager::class.java)
+        // The position is first followed from now on, when it wasn't allowed before.
+        if (!RouteService.hasLocation(ctx)) { screens.push(LocationAskScreen(ctx) { ui.guard.stop(); ui.guard.start(); look(ctx, ui) }); return }
+        screens.push(NavScreen(ctx, ui, live = true))
+    }
+
     /** Brings the navigation to the front. */
     fun show(ctx: CarContext, ui: CarUi) {
         val screens = ctx.getCarService(ScreenManager::class.java)
@@ -67,8 +75,10 @@ internal object Drive {
 /**
  * Turn-by-turn navigation: the map over the whole screen, with Android Auto's own cards for the next turn, the lanes
  * and the time of arrival. The map shows how fast the car goes and the battery expected at the next stop.
+ *
+ * With [live] it also shows when there is nowhere to go: the same map as the car drives, with the speed and the battery.
  */
-internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
+internal class NavScreen(ctx: CarContext, ui: CarUi, private val live: Boolean = false) : DrawnScreen(ctx, ui) {
     private val map = NavMap(ctx, lifecycleScope, { what, e -> ui.log(what, e) }, { redraw() }, NavWorld(ctx, { what, e -> ui.log(what, e) }) { redraw() })
         .also { it.tilt = CarHub.app(ctx).settings.raw(NavMap.FLAT) != "1" }
     private var seen = ""
@@ -80,6 +90,7 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                 launch {
                     Navigator.state.collect { s ->
                         // Ended somewhere else (another app navigates now, or by voice): nothing left to show here.
+                        if (s == null && live) { map.overview = false; if (seen.isNotEmpty()) { seen = ""; invalidate() }; redraw(); return@collect }
                         if (s == null) { if (screenManager.stackSize > 1 && screenManager.top === this@NavScreen) goBack(); return@collect }
                         // Android Auto's cards are only sent again when what they say has changed.
                         val now = face(s)
@@ -97,7 +108,7 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
                             if (now != over) { over = now; redraw() }
                         } else {
                             // Until it is ready, the flat map: drawn often while the car moves, so it glides.
-                            delay(if ((Navigator.pos.value?.speed ?: 0.0) > 1.0) 50L else 300L); redraw()
+                            delay(if ((here()?.speed ?: 0.0) > 1.0) 50L else 300L); redraw()
                         }
                     }
                 }
@@ -113,12 +124,12 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     }
 
     /** Where the car is: as the navigation knows it, else from the phone's GPS. */
-    private fun here(): Navigator.Pos? = Navigator.pos.value ?: ui.guard.fix.value?.let { l ->
-        Navigator.Pos(l.latitude, l.longitude, if (l.hasSpeed()) l.speed.toDouble() else null, if (l.hasBearing()) l.bearing.toDouble() else null, l.accuracy.toDouble(), l.elapsedRealtimeNanos / 1_000_000L)
+    private fun here(): Navigator.Pos? = Navigator.pos.value?.takeIf { Navigator.state.value != null } ?: ui.guard.fix.value?.let { l ->
+        Navigator.Pos(l.latitude, l.longitude, if (l.hasSpeed()) l.speed.toDouble() else null, if (l.hasBearing() && l.speed > 1.5f) l.bearing.toDouble() else null, l.accuracy.toDouble(), l.elapsedRealtimeNanos / 1_000_000L)
     }
 
-    private fun speed(): Float? = (if (Navigator.state.value?.testDrive == true) Navigator.pos.value?.speed?.toFloat() else ui.guard.speed.value) ?: Navigator.pos.value?.speed?.toFloat()
-    private fun overlay(): String { val b = battery(); return "${speed()?.let { (it * (if (NavLink.miles(carContext)) 2.23694f else 3.6f)).roundToInt() }}:${b?.first?.name}:${b?.second?.roundToInt()}:${CarTheme.refresh(carContext).dark}:${CarMap.satellite(carContext)}" }
+    private fun speed(): Float? = (if (Navigator.state.value?.testDrive == true) Navigator.pos.value?.speed?.toFloat() else ui.guard.speed.value) ?: here()?.speed?.toFloat()
+    private fun overlay(): String { val b = battery(); return "${speed()?.let { (it * (if (NavLink.miles(carContext)) 2.23694f else 3.6f)).roundToInt() }}:${b?.first?.name}:${b?.second?.roundToInt()}:${level()}:${CarTheme.refresh(carContext).dark}:${CarMap.satellite(carContext)}" }
 
     override fun under(c: Context): View? = map.world?.view(c)
     override fun shown() { map.tilt = CarHub.app(carContext).settings.raw(NavMap.FLAT) != "1"; map.on = true; Navigator.onScreen = true }
@@ -128,7 +139,11 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
 
     override fun buttons(): List<Btn> {
         val s = Navigator.state.value
-        val end = Btn(R.drawable.ic_car_close) { Navigator.stop(); goBack() }
+        if (s == null && live) return listOf(
+            Btn(R.drawable.ic_car_search) { screenManager.push(TripSearchScreen(carContext, ui)) },
+            Btn(R.drawable.ic_car_tune) { screenManager.push(NavLookScreen(carContext)) },
+        )
+        val end = Btn(R.drawable.ic_car_close) { Navigator.stop(); if (!live) goBack() }
         if (s?.phase == Navigator.Phase.FAILED) return listOf(Btn(R.drawable.ic_car_refresh) { Navigator.retry() }, end)
         if (s?.phase == Navigator.Phase.ARRIVED) return listOf(end)
         val voice = Navigator.voiceOn(carContext)
@@ -143,14 +158,15 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     }
 
     override fun mapButtons(): List<Btn> {
-        if (Navigator.state.value?.route == null) return emptyList()
+        val whole = Navigator.state.value?.route != null
+        if (!whole && !(live && Navigator.state.value == null)) return emptyList()
         // While the whole way shows, only the way back to following the car.
         if (map.overview) return listOf(Btn(R.drawable.ic_car_center) { follow() })
-        return listOf(
+        return listOfNotNull(
             Btn(R.drawable.ic_car_plus) { if (map.closer < 3) map.closer++; redraw() },
             Btn(R.drawable.ic_car_minus) { if (map.closer > -9) map.closer--; redraw() },
             Btn(if (map.tilt) R.drawable.ic_car_2d else R.drawable.ic_car_3d) { map.tilt = !map.tilt; CarHub.app(carContext).settings.setRaw(NavMap.FLAT, if (map.tilt) "" else "1"); invalidate(); redraw() },
-            Btn(R.drawable.ic_car_route) { overview() },
+            Btn(R.drawable.ic_car_route) { overview() }.takeIf { whole },
         )
     }
 
@@ -158,6 +174,16 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     fun follow() { map.overview = false; map.closer = 0; invalidate(); redraw() }
 
     private fun battery() = Navigator.batteryAhead()
+
+    /** With nowhere to go: the battery (or the fuel) and the range now. */
+    private fun level(): Pair<Double, String>? {
+        if (!live || Navigator.state.value != null) return null
+        val st = CarHub.status.value ?: return null; val now = CarHub.live.value
+        val fuel = st.energyType == "Fuel"
+        val pct = (if (fuel) st.fuelPct ?: st.batteryPct else now.pct ?: st.batteryPct) ?: return null
+        val range = if (fuel) st.fuelRangeKm ?: st.rangeKm else now.rangeKm ?: st.rangeKm
+        return pct to "${pct.roundToInt()} %" + (range?.let { " · " + fmtDistance(it, CarHub.app(carContext).settings.value) } ?: "")
+    }
 
     override fun cards(t: NavigationTemplate.Builder) {
         val s = Navigator.state.value ?: return
@@ -194,7 +220,7 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         val free = RectF(k.st.header.left, k.st.header.top + 1f * u, k.st.header.right, k.st.body.bottom + 3f * u)
         val s = Navigator.state.value
         map.draw(c, k, full, free, s, here(), true)
-        if (s == null || map.overview) return
+        if (map.overview || s == null && !live) return
 
         // At the bottom left of the free part: the speed, and beside it the battery at the next stop.
         val set = CarHub.app(carContext).settings.value
@@ -214,10 +240,10 @@ internal class NavScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
             c.drawText(label, box.left + 1.9f * u, k.mid(t, box.centerY()), t)
             y -= 7.4f * u
         }
-        battery()?.let { (at, pct) ->
-            chip("≈ ${pct.coerceIn(0.0, 100.0).roundToInt()} % · ${at.name}", if (pct < 10) pal.red else if (pct < 20) pal.orange else Kit.alpha(pal.card, 0.94f), if (pct < 20) 0xFF10140A.toInt() else pal.text)
-        }
-        if (s.testDrive) chip(tr("Test drive"), pal.accent, pal.onAccent)
+        fun charge(pct: Double, text: String) = chip(text, if (pct < 10) pal.red else if (pct < 20) pal.orange else Kit.alpha(pal.card, 0.94f), if (pct < 20) 0xFF10140A.toInt() else pal.text)
+        battery()?.let { (at, pct) -> charge(pct, "≈ ${pct.coerceIn(0.0, 100.0).roundToInt()} % · ${at.name}") }
+        level()?.let { (pct, text) -> charge(pct, text) }
+        if (s?.testDrive == true) chip(tr("Test drive"), pal.accent, pal.onAccent)
     }
 
     private fun min(a: Float, b: Float) = kotlin.math.min(a, b)

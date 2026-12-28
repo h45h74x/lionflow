@@ -209,6 +209,31 @@ class CarNavigationTest {
         session.moveToState(Lifecycle.State.DESTROYED); idle()
     }
 
+    @Test fun theLiveMapNeedsNoDestination() {
+        open(Intent(Intent.ACTION_MAIN))
+        gps(0.0, 0.0, 0f)
+        (top as DrawnScreen).let { s -> picture("start"); val h = s.tappable.first { it.key == "live" }; s.onTap(h.rect.centerX(), h.rect.centerY()); idle() }
+        assertTrue("the live map shows, was $top", top is NavScreen)
+        gps(0.0, 100.0)
+        var t = top.onGetTemplate() as NavigationTemplate
+        assertNull("no directions", t.navigationInfo); assertNull(t.destinationTravelEstimate)
+        assertEquals("back, search and how it looks", 3, t.actionStrip!!.actions.size)
+        assertEquals("closer, further out and 3D", 3, t.mapActionStrip!!.actions.size)
+        assertNull(Navigator.state.value); assertEquals("nothing is navigated", 0, car.navigationStartedCount)
+        picture("live")
+        // Somewhere to go is asked for: the same screen guides there, and goes on as the live map when that is ended.
+        Navigator.start(ctx, listOf(NavPoint("Oslo S", dest.first, dest.second))); gps(0.0, 120.0)
+        until("a route") { Navigator.state.value?.phase == Navigator.Phase.DRIVING }
+        t = top.onGetTemplate() as NavigationTemplate; assertNotNull(t.navigationInfo)
+        tap(t.actionStrip!!.actions.last())
+        assertNull(Navigator.state.value); assertTrue(top is NavScreen)
+        t = top.onGetTemplate() as NavigationTemplate; assertNull(t.navigationInfo)
+        tap(t.actionStrip!!.actions.first()); assertTrue(top is HomeScreen)
+        Navigator.dropUnfinished(app)
+        assertEquals(emptyList<String>(), faults())
+        session.moveToState(Lifecycle.State.DESTROYED); idle()
+    }
+
     @Test fun testDriveGoesAllTheWay() {
         open(Intent(CarContext.ACTION_NAVIGATE, geo()))
         // Asked for a test drive, as Android Auto's checks do.

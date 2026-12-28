@@ -331,6 +331,7 @@ internal class OverviewScreen(ctx: CarContext, private val ui: CarUi) : LiveScre
             }
         }
         tile(2, if (st.energyType == "Fuel") "Navigate" else "Plan a trip", if (st.energyType == "Fuel") "Search for a place" else "Battery % on arrival", R.drawable.ic_car_search, lion) { screenManager.push(TripSearchScreen(carContext, ui)) }
+        if (!Navigator.active) tile(3, "Live map", "Without a destination", R.drawable.ic_car_navigate, lion) { Drive.look(carContext, ui) }
         if (no.lionflow.app.plan.SavedRoutes.fromPlay(carContext)) {
             val saved = no.lionflow.app.plan.SavedRoutes.all(carContext)
             if (saved.isNotEmpty()) tile(3, "Saved routes", if (saved.size == 1) saved[0].name else "${saved.size} routes", R.drawable.ic_car_route, lion) {

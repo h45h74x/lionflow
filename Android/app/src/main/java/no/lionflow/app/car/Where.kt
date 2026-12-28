@@ -47,7 +47,7 @@ object Where {
 
     fun inNorway(ctx: Context) = country(ctx) == "NO"
 
-    /** The language to listen in where the car is (see [Spoken]). */
-    fun speechLanguage(ctx: Context): String =
-        Spoken.language(country(ctx), listOf(no.lionflow.app.ui.l10n.L10n.lang, Locale.getDefault().language))
+    /** The language to listen in: the one chosen in Settings, else the one of the country the car is in (see [Spoken]). */
+    fun speechLanguage(ctx: Context): String = no.lionflow.app.nav.NavWords.TAGS[CarHub.app(ctx).settings.value.voiceLanguage]
+        ?: Spoken.language(country(ctx), listOf(no.lionflow.app.ui.l10n.L10n.lang, Locale.getDefault().language))
 }

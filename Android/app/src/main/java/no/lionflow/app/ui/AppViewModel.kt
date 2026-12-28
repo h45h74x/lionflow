@@ -136,7 +136,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sb = StringBuilder()
         sb.append("LionFlow ${no.lionflow.app.BuildConfig.VERSION_NAME} (${if (play) "Google Play" else "GitHub"})\n")
         sb.append("Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}\n")
-        sb.append("Language ${no.lionflow.app.ui.l10n.L10n.lang} · ${java.util.TimeZone.getDefault().id}\n")
+        sb.append("Language ${no.lionflow.app.ui.l10n.L10n.lang}${settings.value.voiceLanguage.let { if (it.isEmpty()) "" else ", spoken $it" }} · ${java.util.TimeZone.getDefault().id}\n")
         if (v != null) sb.append("Car: ${v.brand} · ${v.motorization} · model code ${v.vin.take(8)}\n")
         if (st != null) {
             sb.append("Energy ${st.energyType} · battery ${st.batteryPct?.toInt()} % · capacity ${st.capacityKwh} kWh · residual ${st.residualKwh}\n")

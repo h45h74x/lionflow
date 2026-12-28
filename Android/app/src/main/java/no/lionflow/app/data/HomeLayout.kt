@@ -41,6 +41,7 @@ object HomeLayout {
 
     val CAR = listOf(
         Item("plan", "Plan a trip", needs = "battery"),
+        Item("live", "Live map", "Without a destination"),
         Item("chargers", "Chargers and fuel stations"),
         Item("saved", "Saved routes"),
         Item("trips", "Previous trips"),

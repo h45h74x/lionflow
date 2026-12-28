@@ -179,6 +179,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
     override fun tapped(key: String) {
         when (key) {
             "nav" -> Drive.show(carContext, ui)
+            "live" -> Drive.look(carContext, ui)
             "plan" -> screenManager.push(TripSearchScreen(carContext, ui))
             "chargers" -> screenManager.push(ChargerListScreen(carContext, ui))
             "saved" -> screenManager.push(SavedListScreen(carContext, ui))
@@ -222,6 +223,7 @@ internal class HomeScreen(ctx: CarContext, ui: CarUi) : DrawnScreen(ctx, ui) {
         // Planning is about the battery: a car that only burns fuel is guided to the place at once.
         if ("plan" !in hidden) tiles += if (fuelOnly) HomeModel.Tile("plan", tr("Navigate"), tr("Search for a place"), R.drawable.ic_car_search)
             else HomeModel.Tile("plan", tr("Plan a trip"), tr("Battery % on arrival"), R.drawable.ic_car_search)
+        if ("live" !in hidden && !no.lionflow.app.nav.Navigator.active) tiles += HomeModel.Tile("live", tr("Live map"), tr("Without a destination"), R.drawable.ic_car_navigate)
         if ("chargers" !in hidden) tiles += HomeModel.Tile("chargers", tr(if (fuelOnly) "Fuel stations" else if (st?.energyType == "Hybrid") "Chargers & fuel" else "Chargers"), tr("Nearest first"),
             if (fuelOnly) R.drawable.ic_car_fuel else R.drawable.ic_car_charger)
         val saved = if (SavedRoutes.fromPlay(carContext) && "saved" !in hidden) SavedRoutes.all(carContext) else emptyList()

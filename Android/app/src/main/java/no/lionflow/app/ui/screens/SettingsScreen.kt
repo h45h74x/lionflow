@@ -71,6 +71,7 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var editNobil by remember { mutableStateOf(false) }
     var editBattery by remember { mutableStateOf(false) }
     var pickLanguage by remember { mutableStateOf(false) }
+    var pickVoice by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     var confirmClearTrips by remember { mutableStateOf(false) }
@@ -208,33 +209,16 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     }
 
                     GroupCard {
-                        LinkRow("Language", no.lionflow.app.ui.l10n.L10n.OPTIONS.firstOrNull { it.first == s.language }?.second ?: "System default", LfIcons.Globe, last = true) { pickLanguage = true }
+                        val names = no.lionflow.app.ui.l10n.L10n.OPTIONS
+                        LinkRow("Language", names.firstOrNull { it.first == s.language }?.second ?: "System default", LfIcons.Globe) { pickLanguage = true }
+                        LinkRow("Spoken language", names.firstOrNull { it.first == s.voiceLanguage }?.second ?: "Automatic", LfIcons.Globe, last = true) { pickVoice = true }
                     }
-                    if (pickLanguage) {
-                        AlertDialog(
-                            onDismissRequest = { pickLanguage = false }, containerColor = c.card,
-                            title = { Text("Language", color = c.text) },
-                            text = {
-                                // Scrolls: on a phone the list is taller than the dialog, and the last languages were cut off.
-                                Column(Modifier.verticalScroll(rememberScrollState())) {
-                                    no.lionflow.app.ui.l10n.L10n.OPTIONS.forEach { (code, name) ->
-                                        Row(Modifier.fillMaxWidth().clickable {
-                                            set { it.copy(language = code) }
-                                            no.lionflow.app.ui.l10n.L10n.setPreference(code)
-                                            pickLanguage = false
-                                        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            // Native names are shown as-is so you can always find your language.
-                                            androidx.compose.material3.Text(if (code == "system") no.lionflow.app.ui.l10n.L10n.tr("System default") else name,
-                                                style = Type.body.copy(fontWeight = if (code == s.language) FontWeight.SemiBold else FontWeight.Normal),
-                                                color = if (code == s.language) c.accentInk else c.text, modifier = Modifier.weight(1f))
-                                            if (code == s.language) Text("✓", color = c.accentInk)
-                                        }
-                                    }
-                                }
-                            },
-                            confirmButton = { TextButton(onClick = { pickLanguage = false }) { Text("Close", color = c.muted) } },
-                        )
+                    if (pickLanguage) LanguageDialog("Language", null, no.lionflow.app.ui.l10n.L10n.OPTIONS.map { (code, name) -> code to if (code == "system") no.lionflow.app.ui.l10n.L10n.tr("System default") else name }, s.language, { pickLanguage = false }) { code ->
+                        set { it.copy(language = code) }
+                        no.lionflow.app.ui.l10n.L10n.setPreference(code)
                     }
+                    if (pickVoice) LanguageDialog("Spoken language", "For the voice in the navigation and for voice search in Android Auto. Automatic: the voice speaks the app's language, and the search listens in the language of the country you are in.",
+                        listOf("" to no.lionflow.app.ui.l10n.L10n.tr("Automatic")) + no.lionflow.app.ui.l10n.L10n.OPTIONS.filter { it.first != "system" }, s.voiceLanguage, { pickVoice = false }) { code -> set { it.copy(voiceLanguage = code) } }
                 }
                 "home" -> {
                     GroupCard {
@@ -607,6 +591,30 @@ private fun SegRow(title: String, options: List<Pair<String, String>>, selected:
         Text(title, style = Type.label, color = c.text, maxLines = 1, modifier = Modifier.align(Alignment.CenterVertically).padding(end = 12.dp))
         Segmented(options, selected, onSelect = onSelect)
     }
+}
+
+/** One of the languages to pick. Their own names are shown as they are, so you can always find yours. */
+@Composable
+private fun LanguageDialog(title: String, about: String?, all: List<Pair<String, String>>, now: String, close: () -> Unit, pick: (String) -> Unit) {
+    val c = LocalLf.current
+    AlertDialog(
+        onDismissRequest = close, containerColor = c.card,
+        title = { Text(title, color = c.text) },
+        text = {
+            // Scrolls: on a phone the list is taller than the dialog, and the last languages were cut off.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (about != null) Text(about, style = Type.small, color = c.muted, modifier = Modifier.padding(bottom = 8.dp))
+                all.forEach { (code, name) ->
+                    Row(Modifier.fillMaxWidth().clickable { pick(code); close() }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Text(name, style = Type.body.copy(fontWeight = if (code == now) FontWeight.SemiBold else FontWeight.Normal),
+                            color = if (code == now) c.accentInk else c.text, modifier = Modifier.weight(1f))
+                        if (code == now) Text("✓", color = c.accentInk)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close", color = c.muted) } },
+    )
 }
 
 @Composable

@@ -57,6 +57,8 @@ data class AppSettings(
     val autoUpdate: Boolean = true,
     val chargerSource: String = "osm", // osm (free, no key) | nobil (needs key)
     val language: String = "system",
+    /** The language of the voice in the navigation and of the voice search in the car; "" = automatic. */
+    val voiceLanguage: String = "",
     /** How charging speed is shown in the status line: "kw" (kW), "range" (km/h or mph) or "pct" (% per hour). */
     val chargeSpeed: String = "kw",
     val timeFormat: String = "system",   // system | 24 | 12  // system | en | fr | de | es | nb
@@ -173,6 +175,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         chargerSource = p.getString("chargerSource", "osm") ?: "osm",
         carActions = p.getBoolean("carActions", true),
         language = p.getString("language", "system") ?: "system",
+        voiceLanguage = p.getString("voiceLanguage", "") ?: "",
         chargeSpeed = p.getString("chargeSpeed", "kw") ?: "kw",
         timeFormat = p.getString("timeFormat", "system") ?: "system",
         carVideo = p.getBoolean("carVideo", true),
@@ -272,6 +275,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putString("chargerSource", s.chargerSource)
             .putBoolean("carActions", s.carActions)
             .putString("language", s.language)
+            .putString("voiceLanguage", s.voiceLanguage)
             .putString("chargeSpeed", s.chargeSpeed)
             .putString("timeFormat", s.timeFormat)
             .putBoolean("carVideo", s.carVideo)

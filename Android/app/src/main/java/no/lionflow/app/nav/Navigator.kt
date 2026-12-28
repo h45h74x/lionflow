@@ -143,7 +143,8 @@ object Navigator {
         tracker = null; speech = null; plan = along; tries = 0; lastTry = 0L
         remember(points)
         _state.value = State(Phase.LOCATING, points, testDrive = testDrive)
-        if (voice == null) voice = NavVoice(a, L10n.lang) { a.remote.addLog("Navigation $it") }
+        val speaks = a.settings.value.voiceLanguage.ifBlank { L10n.lang }
+        if (voice?.wanted != speaks) { voice?.close(); voice = NavVoice(a, speaks, L10n.lang) { a.remote.addLog("Navigation $it") } }
         listen()
         if (!before) listener?.started()
         push(_state.value)
