@@ -9,11 +9,13 @@ final class FakeServer: URLProtocol {
 
     static func answer(_ needle: String, _ body: String, code: Int = 200) {
         lock.lock()
+        table.removeAll { $0.needle == needle }
         table.append((needle, code, body))
         lock.unlock()
     }
 
     static func reset() {
+        releaseAll()
         lock.lock()
         table = []
         seen = []
@@ -26,6 +28,55 @@ final class FakeServer: URLProtocol {
         return seen
     }
 
+    private static var holds: [(needle: String, left: Int)] = []
+    private static var held: [(needle: String, deliver: () -> Void)] = []
+
+    /// Replies to the next `first` requests whose URL has `needle` wait for `release`; other requests go through.
+    static func hold(_ needle: String, first: Int = .max) {
+        lock.lock()
+        holds.append((needle, first))
+        lock.unlock()
+    }
+
+    /// How many requests for `needle` the server has received and not yet answered.
+    static func waiting(_ needle: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return held.filter { $0.needle == needle }.count
+    }
+
+    /// Stops holding `needle` and sends the replies that waited, each as it was when the request came in.
+    static func release(_ needle: String) {
+        lock.lock()
+        holds.removeAll { $0.needle == needle }
+        let ready = held.filter { $0.needle == needle }
+        held.removeAll { $0.needle == needle }
+        lock.unlock()
+        ready.forEach { $0.deliver() }
+    }
+
+    private static func releaseAll() {
+        lock.lock()
+        let needles = holds.map { $0.needle } + held.map { $0.needle }
+        lock.unlock()
+        needles.forEach { release($0) }
+    }
+
+    /// Keeps `reply` for `release` when `url` is held. False: answer now.
+    private static func park(_ url: URL, _ reply: @escaping () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let i = holds.firstIndex(where: { $0.left > 0 && url.absoluteString.contains($0.needle) }) else { return false }
+        holds[i].left -= 1
+        // The client must be called on the thread that started the load.
+        let loop = CFRunLoopGetCurrent()
+        held.append((holds[i].needle, {
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, reply)
+            CFRunLoopWakeUp(loop)
+        }))
+        return true
+    }
+
     static func session() -> URLSession {
         let c = URLSessionConfiguration.ephemeral
         c.protocolClasses = [FakeServer.self]
@@ -34,7 +85,8 @@ final class FakeServer: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    private var stopped = false
+    override func stopLoading() { stopped = true }
 
     override func startLoading() {
         guard let url = request.url else { return }
@@ -43,9 +95,13 @@ final class FakeServer: URLProtocol {
         let hit = Self.table.first { url.absoluteString.contains($0.needle) }
         Self.lock.unlock()
         let response = HTTPURLResponse(url: url, statusCode: hit?.code ?? 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data((hit?.body ?? "{}").utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let reply = {
+            if self.stopped { return }
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data((hit?.body ?? "{}").utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        if !Self.park(url, reply) { reply() }
     }
 }
 

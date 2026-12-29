@@ -5,6 +5,7 @@ import XCTest
 /// and no network: the weather, chargers and addresses are stand-ins.
 final class AppModelTests: XCTestCase {
     private var suite = ""
+    private var realSession: URLSession?
     private var dir = URL(fileURLWithPath: NSTemporaryDirectory())
 
     override func setUp() {
@@ -32,6 +33,7 @@ final class AppModelTests: XCTestCase {
             Program(slot: 3, days: [], hour: 0, minute: 0, enabled: false),
             Program(slot: 4, days: [], hour: 0, minute: 0, enabled: false),
         ])
+        if let real = realSession { Http.session = real; realSession = nil; FakeServer.reset() }
         ChargeLog.exitDemo()
         ChargeLog.onChange = nil
         ChargeLog.addressLookup = nil
@@ -70,6 +72,192 @@ final class AppModelTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("Timed out waiting for: \(what)")
+    }
+
+    // MARK: Switching cars
+
+    private let carA = Vehicle(id: "id-a", vin: "VR3TESTCAR000000A", motorization: "Thermal", brand: "Opel", pictureUrl: nil, maintenanceHref: nil)
+    private let carB = Vehicle(id: "id-b", vin: "VR3TESTCAR000000B", motorization: "Thermal", brand: "Opel", pictureUrl: nil, maintenanceHref: nil)
+    private let statusA = "/vehicles/id-a/status", statusB = "/vehicles/id-b/status"
+    private let tripsA = "/vehicles/id-a/trips", tripsB = "/vehicles/id-b/trips"
+
+    private func answerStatus(_ path: String, km: Int, code: Int = 200) {
+        FakeServer.answer(path, "{\"odometer\": {\"mileage\": \(km)}, \"energies\": [{\"type\": \"Fuel\", \"level\": 50}], \"lastPosition\": {\"geometry\": {\"coordinates\": [1, 2]}}}", code: code)
+    }
+
+    private func answerTrips(_ path: String, _ id: String, code: Int = 200) {
+        FakeServer.answer(path, "{\"_embedded\": {\"trips\": [{\"id\": \"\(id)\", \"startedAt\": \"2026-01-01T10:00:00Z\", \"distance\": 5}]}}", code: code)
+    }
+
+    /// Time for replies that were let go to reach the screen, before checking that they changed nothing.
+    private func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
+
+    /// Signed in with two cars, the first one's status and trips on screen. The security code keeps the app from
+    /// reading on its own.
+    @MainActor private func onCarA() async -> AppModel {
+        FakeServer.reset()
+        realSession = Http.session
+        Http.session = FakeServer.session()
+        answerStatus(statusA, km: 111)
+        answerStatus(statusB, km: 222)
+        answerTrips(tripsA, "trip-a")
+        answerTrips(tripsB, "trip-b")
+        let s = makeServices()
+        s.secure.put(StellantisApi.kRefresh, "refresh-token")
+        s.secure.put(StellantisApi.kAccess, "access-token")
+        s.secure.put(StellantisApi.kExpires, String(nowMillis() + 3_600_000))
+        s.secure.put(StellantisApi.kVehicles, JSONArray([carA, carB].map { $0.toJson() }).toString())
+        s.secure.put(RemoteControl.kPin, "1234")
+        let m = makeModel(s)
+        m.refresh()
+        let kept = dir.appendingPathComponent("files/last_status_\(carA.vin).json").path
+        await until("car A") {
+            m.ui.status?.odometerKm == 111 && m.ui.trips.map { $0.id } == ["trip-a"] && !m.ui.tripsLoading
+                && FileManager.default.fileExists(atPath: kept)
+        }
+        return m
+    }
+
+    @MainActor func testTheOtherCarsTripsLeaveTheScreenAtOnce() async {
+        let m = await onCarA()
+        m.selectVehicle(carB)
+        XCTAssertTrue(m.ui.trips.isEmpty)
+        await until("B's trips") { m.ui.trips.map { $0.id } == ["trip-b"] }
+    }
+
+    @MainActor func testTheNewCarDoesNotInheritNoTripsFound() async {
+        let m = await onCarA()
+        FakeServer.answer(tripsA, "{}", code: 404)
+        m.loadTrips()
+        await until("no trips found for A") { m.tripsNone }
+        m.selectVehicle(carB)
+        XCTAssertFalse(m.tripsNone)
+    }
+
+    @MainActor func testTripsStillLoadingForTheOtherCarAreNotShown() async {
+        let m = await onCarA()
+        FakeServer.hold(tripsA)
+        m.loadTrips()
+        await until("A's trips asked") { FakeServer.waiting(tripsA) > 0 }
+        FakeServer.hold(tripsB)
+        m.selectVehicle(carB)
+        await until("B's trips asked") { FakeServer.waiting(tripsB) > 0 }
+        FakeServer.release(tripsA)
+        await settle()
+        XCTAssertTrue(m.ui.trips.isEmpty)
+        XCTAssertTrue(m.ui.tripsLoading, "B's trips are still being read")
+        FakeServer.release(tripsB)
+        await until("B's trips") { m.ui.trips.map { $0.id } == ["trip-b"] && !m.ui.tripsLoading }
+    }
+
+    @MainActor func testAFailureForTheOtherCarsTripsSaysNothing() async {
+        let m = await onCarA()
+        answerTrips(tripsA, "trip-a", code: 500)
+        FakeServer.hold(tripsA)
+        m.loadTrips()
+        await until("A's trips asked") { FakeServer.waiting(tripsA) > 0 }
+        m.selectVehicle(carB)
+        await until("B's trips") { m.ui.trips.map { $0.id } == ["trip-b"] }
+        FakeServer.release(tripsA)
+        await settle()
+        XCTAssertNil(m.ui.message)
+        XCTAssertEqual(m.ui.trips.map { $0.id }, ["trip-b"])
+    }
+
+    @MainActor func testLoadingEndsWhenReloadingTheCarsDropsTheOneBeingRead() async {
+        let m = await onCarA()
+        answerTrips(tripsA, "late")
+        FakeServer.hold(tripsA)
+        m.loadTrips()
+        await until("A's trips asked") { FakeServer.waiting(tripsA) > 0 }
+        FakeServer.answer("/user/vehicles?", "{\"_embedded\": {\"vehicles\": [{\"id\": \"id-b\", \"vin\": \"\(carB.vin)\", \"motorization\": \"Thermal\", \"brand\": \"Opel\"}]}}")
+        m.reloadVehicles()
+        await until("car B") { m.ui.vehicle?.vin == carB.vin }
+        FakeServer.release(tripsA)
+        await until("loading ends") { !m.ui.tripsLoading }
+        XCTAssertFalse(m.ui.trips.contains { $0.id == "late" })
+    }
+
+    @MainActor func testTheNewCarIsReadWhileTheOtherCarsRefreshRuns() async {
+        let m = await onCarA()
+        FakeServer.hold(statusA)
+        m.refresh()
+        await until("A's status asked") { FakeServer.waiting(statusA) > 0 }
+        m.selectVehicle(carB)
+        await until("B's status") { m.ui.status?.odometerKm == 222 }
+        FakeServer.release(statusA)
+        await settle()
+        XCTAssertEqual(m.ui.status?.odometerKm, 222)
+    }
+
+    /// The other car's refresh ends while the new car's still runs: it must not end that one or report its own error.
+    @MainActor func testTheOtherCarsFailedRefreshLeavesTheNewOneAlone() async {
+        let m = await onCarA()
+        answerStatus(statusA, km: 111, code: 500)
+        FakeServer.hold(statusA)
+        m.refresh()
+        await until("A's status asked") { FakeServer.waiting(statusA) > 0 }
+        FakeServer.hold(statusB)
+        m.selectVehicle(carB)
+        await until("B's status asked") { FakeServer.waiting(statusB) > 0 }
+        FakeServer.release(statusA)
+        await settle()
+        XCTAssertNil(m.ui.message)
+        XCTAssertTrue(m.ui.refreshing, "B is still being read")
+        FakeServer.release(statusB)
+        await until("B's status") { m.ui.status?.odometerKm == 222 }
+    }
+
+    /// "No car" for the first car makes the app show its last data: not on the new car's screen.
+    @MainActor func testTheOtherCarsLastStatusIsNotShownForTheNewCar() async {
+        let m = await onCarA()
+        FakeServer.answer(statusA, "{}", code: 404)
+        FakeServer.hold(statusA)
+        m.refresh()
+        await until("A's status asked") { FakeServer.waiting(statusA) > 0 }
+        m.selectVehicle(carB)
+        await until("B's status") { m.ui.status?.odometerKm == 222 }
+        FakeServer.release(statusA)
+        await settle()
+        XCTAssertEqual(m.ui.status?.odometerKm, 222)
+        XCTAssertFalse(m.ui.carUnreachable)
+    }
+
+    @MainActor func testAnExpiredSignInSeenByTheOtherCarsRefreshIsLeftToTheNewOne() async {
+        let m = await onCarA()
+        answerStatus(statusA, km: 111, code: 401)
+        FakeServer.answer("grant_type=refresh_token", "{\"error\": \"invalid_grant\", \"error_description\": \"invalid_grant\"}", code: 400)
+        FakeServer.hold(statusA)
+        m.refresh()
+        await until("A's status asked") { FakeServer.waiting(statusA) > 0 }
+        m.selectVehicle(carB)
+        await until("B's status") { m.ui.status?.odometerKm == 222 }
+        FakeServer.release(statusA)
+        await until("the sign-in renewal") { FakeServer.asked.contains { $0.contains("grant_type=refresh_token") } }
+        await settle()
+        XCTAssertEqual(m.ui.phase, .locked)
+        XCTAssertEqual(m.ui.vehicle?.vin, carB.vin)
+    }
+
+    /// Back to the first car while its first reads still hang: the newer answers stay.
+    @MainActor func testOlderReadsOfTheSameCarChangeNothing() async {
+        let m = await onCarA()
+        FakeServer.hold(statusA, first: 1)
+        FakeServer.hold(tripsA, first: 1)
+        m.refresh()
+        m.loadTrips()
+        await until("A's reads asked") { FakeServer.waiting(statusA) > 0 && FakeServer.waiting(tripsA) > 0 }
+        m.selectVehicle(carB)
+        await until("B's status") { m.ui.status?.odometerKm == 222 }
+        answerStatus(statusA, km: 333)
+        answerTrips(tripsA, "trip-new")
+        m.selectVehicle(carA)
+        await until("A again") { m.ui.status?.odometerKm == 333 && m.ui.trips.map { $0.id } == ["trip-new"] }
+        FakeServer.release(statusA)
+        FakeServer.release(tripsA)
+        await settle()
+        XCTAssertEqual(m.ui.status?.odometerKm, 333)
+        XCTAssertEqual(m.ui.trips.map { $0.id }, ["trip-new"])
     }
 
     @MainActor func testStartsSignedOutAndDemoComesAndGoes() async {

@@ -374,6 +374,10 @@ final class AppModel: ObservableObject {
         ui.carUnreachable = false
         ui.alerts = []
         ui.photoPath = photo(v.vin)
+        ui.trips = []
+        ui.tripsLoading = false
+        ui.refreshing = false
+        tripsNone = false
         refresh()
     }
 
@@ -1119,9 +1123,13 @@ final class AppModel: ObservableObject {
         Task { await self.readCar() }
     }
 
+    private var refreshRun = 0 // the newest read; an older one changes nothing
+
     private func readCar() async {
+        refreshRun += 1
+        let run = refreshRun
         let profile = api.profile
-        defer { if ui.refreshing && api.profile == profile { ui.refreshing = false } }
+        defer { if run == refreshRun && ui.refreshing && api.profile == profile { ui.refreshing = false } }
         do {
             var cached = ui.vehicle
             if cached == nil { cached = try await api.currentVehicle() }
@@ -1136,7 +1144,7 @@ final class AppModel: ObservableObject {
                 if !e.noData { throw e }
                 // The carmaker sometimes loses track of a car for a while and answers "no car". For a car that has had
                 // live status, keep showing the last data and try again by itself.
-                if keepLastStatus(v, profile) { return }
+                if run != refreshRun || keepLastStatus(v, profile) { return }
                 missing = true
                 remote.addLog("status: the server has no live status for this car (\(e.code))")
                 // No live status for this car: carry on with just what we know (trips, service) so the app is still usable.
@@ -1150,7 +1158,7 @@ final class AppModel: ObservableObject {
             }
             // Reloading the cars can finish while the status request is on its way.
             let selected = ui.vehicle ?? v
-            if profile != api.profile || selected.vin != v.vin { return }
+            if run != refreshRun || profile != api.profile || selected.vin != v.vin { return }
             let st = withTripFuel(applyHolds(ChargePower.record(api.parseStatus(selected, raw, maint))), ui.trips)
             let now = nowMillis()
             settings.lastRefresh = now
@@ -1175,13 +1183,13 @@ final class AppModel: ObservableObject {
             chargeWindowIfNeeded(st)
         } catch is CancellationError {
         } catch let e as AuthExpiredException {
-            if profile != api.profile { return }
+            if run != refreshRun || profile != api.profile { return }
             ui.refreshing = false
             remote.addLog("signed out by Peugeot: \(e.detail)")
             if inBackground { return }
             sessionExpired()
         } catch {
-            if profile != api.profile { return }
+            if run != refreshRun || profile != api.profile { return }
             ui.refreshing = false
             let msg = Http.describe(error)
             remote.addLog("refresh failed: \(msg)")
@@ -1791,6 +1799,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private var tripsLoad = 0 // the newest load; an older one shows nothing
+
+    /// A load that a newer one replaced, or whose car is no longer selected: it shows nothing.
+    private func isOldLoad(_ load: Int, _ vin: String) -> Bool { load != tripsLoad || ui.vehicle?.vin != vin }
+
+    /// However the newest load ends, nothing is loading any more.
+    private func endTripLoad(_ load: Int) { if load == tripsLoad { ui.tripsLoading = false } }
+
     func loadTrips(_ daysAsked: Int = 30) {
         let days = min(max(daysAsked, tripsDays), 1100)
         tripsDays = days
@@ -1801,12 +1817,16 @@ final class AppModel: ObservableObject {
         }
         guard let v = ui.vehicle else { return }
         ui.tripsLoading = true
+        tripsLoad += 1
+        let load = tripsLoad
         Task {
+            defer { self.endTripLoad(load) }
             do {
                 let res = try await self.api.allTrips(v, nowMillis() - Int64(days) * 86_400_000)
                 let vehicle = self.ui.vehicle.flatMap { $0.vin == v.vin ? $0 : nil } ?? v
                 // With "Keep trip history" on, trips saved earlier are added to what the server still has.
                 let raw = self.prefs.keepTrips ? TripHistory.merge(self.services.filesDir, v.vin, res.trips) : res.trips
+                if self.isOldLoad(load, v.vin) { return }
                 if raw.count > res.trips.count { self.remote.addLog("trips: \(raw.count - res.trips.count) more from the history saved on this phone") }
                 let parsed = self.api.parseTrips(vehicle, raw, fuelUnitMl: self.prefs.fuelUnitMl)
                 let fuel = AppModel.fuelFigures(raw)
@@ -1829,6 +1849,7 @@ final class AppModel: ObservableObject {
                 if let st = self.ui.status { self.ui.status = self.withTripFuel(st, merged) }
                 self.autoTagNow()
             } catch {
+                if self.isOldLoad(load, v.vin) { return }
                 self.ui.tripsLoading = false
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
                 let saved = self.prefs.keepTrips ? self.api.parseTrips(v, TripHistory.merge(self.services.filesDir, v.vin, []), fuelUnitMl: self.prefs.fuelUnitMl) : []
