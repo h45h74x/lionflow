@@ -424,6 +424,10 @@ struct SettingsView: View {
             LfDivider()
             SegRow(title: "Fuel economy", options: [("l100", "L/100 km"), ("mpg", "MPG")], selected: s.fuelEconomyUnit) { v in model.update { $0.fuelEconomyUnit = v } }
             LfDivider()
+            if s.distanceUnit != "mi" {
+                SegRow(title: "Electric consumption", options: [("per100", "kWh/100 km"), ("perkwh", "km/kWh")], selected: s.energyEconomyUnit) { v in model.update { $0.energyEconomyUnit = v } }
+                LfDivider()
+            }
             SegRow(title: "Charging speed", options: [("kw", "kW"), ("range", s.distanceUnit == "mi" ? "mph" : "km/h"), ("pct", "%/h")], selected: s.chargeSpeed) { v in model.update { $0.chargeSpeed = v } }
             LfDivider()
             SegRow(title: "Temperature", options: [("c", "°C"), ("f", "°F")], selected: s.tempUnit) { v in model.update { $0.tempUnit = v } }

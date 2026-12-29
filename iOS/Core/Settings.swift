@@ -5,6 +5,7 @@ struct AppSettings: Equatable {
     var accent = "lime"               // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     var distanceUnit = "km"           // km | mi
     var fuelEconomyUnit = "l100"     // l100 | mpg (imperial gallons)
+    var energyEconomyUnit = "per100" // per100 (kWh/100 km) | perkwh (km/kWh); with miles it is always mi/kWh
     var tempUnit = "c"                // c | f
     var autoRefresh = true
     /** Tag trips like ones the user tagged before (same distance and speed). */
@@ -93,7 +94,7 @@ struct AppSettings: Equatable {
 
     // Each setting once, by the name it is saved under.
     private static let strings: [(String, WritableKeyPath<AppSettings, String>)] = [
-        ("theme", \.theme), ("accent", \.accent), ("dist", \.distanceUnit), ("fuelEconomyUnit", \.fuelEconomyUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
+        ("theme", \.theme), ("accent", \.accent), ("dist", \.distanceUnit), ("fuelEconomyUnit", \.fuelEconomyUnit), ("energyEconomyUnit", \.energyEconomyUnit), ("temp", \.tempUnit), ("country", \.country), ("brand", \.brand), ("nobil", \.nobilKey),
         ("carName", \.carName), ("smartMode", \.smartMode), ("chargerSource", \.chargerSource), ("language", \.language), ("timeFormat", \.timeFormat), ("chargeSpeed", \.chargeSpeed),
         ("routeBtAddr", \.routeBtAddr), ("routeBtName", \.routeBtName), ("homeOrder", \.homeOrder), ("homeHidden", \.homeHidden),
         ("watchHidden", \.watchHidden), ("carHidden", \.carHidden), ("watchOrder", \.watchOrder),
@@ -292,4 +293,9 @@ final class SettingsStore {
         p.set(true, forKey: "installed")
         return true
     }
+}
+
+extension AppSettings {
+    /// How electric consumption is shown: "km" (kWh/100 km), "kmkwh" (km/kWh) or "mi" (mi/kWh). See `EnergyEconomy`.
+    var energyUnit: String { EnergyEconomy.mode(distanceUnit, energyEconomyUnit) }
 }

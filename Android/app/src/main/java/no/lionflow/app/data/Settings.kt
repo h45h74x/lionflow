@@ -12,6 +12,7 @@ data class AppSettings(
     val accent: String = "lime",         // the accent colour: lime, an older named one, or "hue:N" from the slider (see AccentColor)
     val distanceUnit: String = "km",     // km | mi
     val fuelEconomyUnit: String = "l100", // l100 | mpg (imperial gallons)
+    val energyEconomyUnit: String = "per100", // per100 (kWh/100 km) | perkwh (km/kWh); with miles it is always mi/kWh
     val tempUnit: String = "c",          // c | f
     val autoRefresh: Boolean = true,
     /** Tag trips like ones the user tagged before (same distance and speed). */
@@ -117,7 +118,10 @@ data class AppSettings(
     val fuelPrice: Double = 0.0,        // price per litre, in the currency used for charging costs; 0 = not set
     val tankLiters: Double = 0.0,       // tank size for fill-up litres; 0 = worked out from the fuel gauge
     val fuelUnitMl: Double = 0.0,       // ml per unit of the car's fuel figures (trips and lifetime counter); 0 = worked out
-)
+) {
+    /** How electric consumption is shown: "km" (kWh/100 km), "kmkwh" (km/kWh) or "mi" (mi/kWh). See [no.lionflow.app.model.EnergyEconomy]. */
+    val energyUnit: String get() = no.lionflow.app.model.EnergyEconomy.mode(distanceUnit, energyEconomyUnit)
+}
 
 /**
  * The country the phone is in (from the SIM card, the mobile network, then the language setting): the country picked
@@ -142,6 +146,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
         accent = p.getString("accent", "lime") ?: "lime",
         distanceUnit = p.getString("dist", "km") ?: "km",
         fuelEconomyUnit = p.getString("fuelEconomyUnit", "l100") ?: "l100",
+        energyEconomyUnit = p.getString("energyEconomyUnit", "per100") ?: "per100",
         tempUnit = p.getString("temp", "c") ?: "c",
         autoRefresh = p.getBoolean("auto", true),
         autoTagTrips = p.getBoolean("autoTagTrips", false),
@@ -245,6 +250,7 @@ class SettingsStore internal constructor(private val p: SharedPreferences, priva
             .putString("accent", s.accent)
             .putString("dist", s.distanceUnit)
             .putString("fuelEconomyUnit", s.fuelEconomyUnit)
+            .putString("energyEconomyUnit", s.energyEconomyUnit)
             .putString("temp", s.tempUnit)
             .putBoolean("auto", s.autoRefresh)
             .putBoolean("autoTagTrips", s.autoTagTrips)

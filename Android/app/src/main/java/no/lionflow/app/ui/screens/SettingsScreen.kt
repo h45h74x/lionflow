@@ -237,6 +237,10 @@ fun SettingsScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                         Divider()
                         SegRow("Fuel economy", listOf("l100" to "L/100 km", "mpg" to "MPG"), s.fuelEconomyUnit) { v -> set { it.copy(fuelEconomyUnit = v) } }
                         Divider()
+                        if (s.distanceUnit != "mi") {
+                            SegRow("Electric consumption", listOf("per100" to "kWh/100 km", "perkwh" to "km/kWh"), s.energyEconomyUnit) { v -> set { it.copy(energyEconomyUnit = v) } }
+                            Divider()
+                        }
                         SegRow("Charging speed", listOf("kw" to "kW", "range" to if (s.distanceUnit == "mi") "mph" else "km/h", "pct" to "%/h"), s.chargeSpeed) { v -> set { it.copy(chargeSpeed = v) } }
                         Divider()
                         SegRow("Temperature", listOf("c" to "°C", "f" to "°F"), s.tempUnit) { v -> set { it.copy(tempUnit = v) } }

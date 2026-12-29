@@ -21,23 +21,35 @@ object FuelEconomy {
     fun format(lPer100: Double, preference: String): String = number(lPer100, preference) + " " + unit(preference)
 }
 
-/** Display only: electric consumption stays in kWh/100 km. With miles as the distance unit it is shown as mi/kWh. */
+/**
+ * Display only: electric consumption stays in kWh/100 km. The display unit is "km" (kWh/100 km), "kmkwh" (km/kWh)
+ * or "mi" (mi/kWh, always with miles as the distance unit). [mode] picks it from the settings.
+ */
 object EnergyEconomy {
     private const val KM_PER_MILE = 1.609344
 
-    fun unit(distanceUnit: String): String = if (distanceUnit == "mi") "mi/kWh" else "kWh/100 km"
+    /** The display unit: miles always show mi/kWh; with km, "perkwh" shows km/kWh and anything else kWh/100 km. */
+    fun mode(distanceUnit: String, energyEconomyUnit: String): String =
+        if (distanceUnit == "mi") "mi" else if (energyEconomyUnit == "perkwh") "kmkwh" else "km"
 
-    fun value(kwhPer100: Double, distanceUnit: String): Double? {
+    fun unit(u: String): String = when (u) { "mi" -> "mi/kWh"; "kmkwh" -> "km/kWh"; else -> "kWh/100 km" }
+
+    fun value(kwhPer100: Double, u: String): Double? {
         if (!kwhPer100.isFinite() || kwhPer100 < 0) return null
-        return if (distanceUnit == "mi") {
-            if (kwhPer100 == 0.0) null else 100 / kwhPer100 / KM_PER_MILE
-        } else kwhPer100
+        return when (u) {
+            "mi" -> if (kwhPer100 == 0.0) null else 100 / kwhPer100 / KM_PER_MILE
+            "kmkwh" -> if (kwhPer100 == 0.0) null else 100 / kwhPer100
+            else -> kwhPer100
+        }
     }
 
-    fun number(kwhPer100: Double, distanceUnit: String): String =
-        value(kwhPer100, distanceUnit)?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
+    fun number(kwhPer100: Double, u: String): String =
+        value(kwhPer100, u)?.let { String.format(Locale.US, "%.1f", it) } ?: "—"
 
-    /** "17.2 kWh/100" (short, as in the trip list) or "3.6 mi/kWh". */
-    fun short(kwhPer100: Double, distanceUnit: String): String =
-        number(kwhPer100, distanceUnit) + if (distanceUnit == "mi") " mi/kWh" else " kWh/100"
+    /** "17.2 kWh/100 km", "5.8 km/kWh" or "3.6 mi/kWh". */
+    fun format(kwhPer100: Double, u: String): String = number(kwhPer100, u) + " " + unit(u)
+
+    /** "17.2 kWh/100" (short, as in the trip list), "5.8 km/kWh" or "3.6 mi/kWh". */
+    fun short(kwhPer100: Double, u: String): String =
+        number(kwhPer100, u) + if (u == "km") " kWh/100" else " " + unit(u)
 }

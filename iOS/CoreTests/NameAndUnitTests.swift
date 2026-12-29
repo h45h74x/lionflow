@@ -47,6 +47,22 @@ final class NameAndUnitTests: XCTestCase {
         XCTAssertEqual(FuelEconomy.format(10, "unknown"), "10.0 l/100 km")
     }
 
+    func testElectricConsumptionUnits() {
+        var s = AppSettings()
+        XCTAssertEqual(s.energyEconomyUnit, "per100")
+        XCTAssertEqual(EnergyEconomy.format(16, s.energyUnit), "16.0 kWh/100 km")
+        s.energyEconomyUnit = "perkwh"
+        XCTAssertEqual(AppSettings(s.toJSON()).energyEconomyUnit, "perkwh")
+        XCTAssertEqual(s.energyUnit, "kmkwh")
+        XCTAssertEqual(EnergyEconomy.format(15, s.energyUnit), "6.7 km/kWh")
+        XCTAssertEqual(EnergyEconomy.short(15, s.energyUnit), "6.7 km/kWh")
+        XCTAssertEqual(EnergyEconomy.short(16, "km"), "16.0 kWh/100")
+        s.distanceUnit = "mi"
+        XCTAssertEqual(s.energyUnit, "mi")
+        XCTAssertEqual(EnergyEconomy.format(15, s.energyUnit), "4.1 mi/kWh")
+        XCTAssertNil(EnergyEconomy.value(0, "kmkwh"))
+    }
+
     func testSpeedsFollowTheDistanceUnit() {
         var s = AppSettings()
         s.distanceUnit = "km"

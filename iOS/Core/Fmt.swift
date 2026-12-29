@@ -101,21 +101,32 @@ enum FuelEconomy {
     }
 }
 
-/// Presentation only: electric consumption stays in kWh/100 km. With miles as the distance unit it is shown as mi/kWh.
+/// Presentation only: electric consumption stays in kWh/100 km. The display unit is "km" (kWh/100 km), "kmkwh" (km/kWh)
+/// or "mi" (mi/kWh, always with miles as the distance unit). `mode` picks it from the settings.
 enum EnergyEconomy {
-    static func unit(_ distanceUnit: String) -> String { distanceUnit == "mi" ? "mi/kWh" : "kWh/100 km" }
-    static func value(_ kwhPer100: Double, _ distanceUnit: String) -> Double? {
+    /// The display unit: miles always show mi/kWh; with km, "perkwh" shows km/kWh and anything else kWh/100 km.
+    static func mode(_ distanceUnit: String, _ energyEconomyUnit: String) -> String {
+        distanceUnit == "mi" ? "mi" : (energyEconomyUnit == "perkwh" ? "kmkwh" : "km")
+    }
+    static func unit(_ unit: String) -> String {
+        switch unit { case "mi": return "mi/kWh"; case "kmkwh": return "km/kWh"; default: return "kWh/100 km" }
+    }
+    static func value(_ kwhPer100: Double, _ unit: String) -> Double? {
         guard kwhPer100.isFinite, kwhPer100 >= 0 else { return nil }
-        if distanceUnit != "mi" { return kwhPer100 }
+        if unit != "mi" && unit != "kmkwh" { return kwhPer100 }
         guard kwhPer100 > 0 else { return nil }
-        let v = 100 / kwhPer100 / 1.609344
+        let v = unit == "mi" ? 100 / kwhPer100 / 1.609344 : 100 / kwhPer100
         return v.isFinite ? v : nil
     }
-    static func number(_ kwhPer100: Double, _ distanceUnit: String) -> String {
-        value(kwhPer100, distanceUnit).map { Fmt.fixed($0, 1) } ?? "—"
+    static func number(_ kwhPer100: Double, _ unit: String) -> String {
+        value(kwhPer100, unit).map { Fmt.fixed($0, 1) } ?? "—"
     }
-    /// "17.2 kWh/100" (short, as in the trip list) or "3.6 mi/kWh".
-    static func short(_ kwhPer100: Double, _ distanceUnit: String) -> String {
-        number(kwhPer100, distanceUnit) + (distanceUnit == "mi" ? " mi/kWh" : " kWh/100")
+    /// "17.2 kWh/100 km", "5.8 km/kWh" or "3.6 mi/kWh".
+    static func format(_ kwhPer100: Double, _ unit: String) -> String {
+        number(kwhPer100, unit) + " " + self.unit(unit)
+    }
+    /// "17.2 kWh/100" (short, as in the trip list), "5.8 km/kWh" or "3.6 mi/kWh".
+    static func short(_ kwhPer100: Double, _ unit: String) -> String {
+        number(kwhPer100, unit) + (unit == "km" ? " kWh/100" : " " + self.unit(unit))
     }
 }

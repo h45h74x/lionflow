@@ -132,7 +132,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
             Row(Modifier.fillMaxWidth()) {
                 Stat(Modifier.weight(1f), fmtDistance(km, s, 1).substringBefore(" "), if (s.distanceUnit == "mi") "mi driven" else "km driven")
                 if (showFuel) Stat(Modifier.weight(1f), avgL?.let { FuelEconomy.number(it, s.fuelEconomyUnit) } ?: "—", FuelEconomy.unit(s.fuelEconomyUnit))
-                if (!showFuel || (avg != null && no.lionflow.app.ui.Caps.battery(ui.status))) Stat(Modifier.weight(1f), avg?.let { no.lionflow.app.model.EnergyEconomy.number(it, s.distanceUnit) } ?: "—", no.lionflow.app.model.EnergyEconomy.unit(s.distanceUnit))
+                if (!showFuel || (avg != null && no.lionflow.app.ui.Caps.battery(ui.status))) Stat(Modifier.weight(1f), avg?.let { no.lionflow.app.model.EnergyEconomy.number(it, s.energyUnit) } ?: "—", no.lionflow.app.model.EnergyEconomy.unit(s.energyUnit))
                 Stat(Modifier.weight(1f), "${list.size}", "trips")
             }
             // bars per day (week) or per week (month); a custom range goes by day, week or month depending on its length
@@ -220,7 +220,7 @@ fun TripsScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) {
                         TripTagSlot(vm, s, t)
                         Column(horizontalAlignment = Alignment.End) {
                             Text(fmtDistance(t.distanceKm, s, 1), style = Type.label.copy(fontSize = 17.sp), color = c.text)
-                            if (!mildHybrid) t.avgKwhPer100?.let { Text((if (t.energyEstimated) "≈ " else "") + no.lionflow.app.model.EnergyEconomy.short(it, s.distanceUnit), style = Type.tiny, color = c.muted) }
+                            if (!mildHybrid) t.avgKwhPer100?.let { Text((if (t.energyEstimated) "≈ " else "") + no.lionflow.app.model.EnergyEconomy.short(it, s.energyUnit), style = Type.tiny, color = c.muted) }
                             // Battery used on the trip, in % and kWh.
                             val used = t.kwh?.takeIf { it > 0 } ?: t.avgKwhPer100?.let { it * t.distanceKm / 100 }
                             val battery = ui.status?.takeUnless { mildHybrid }?.let { no.lionflow.app.model.ChargePower.usableKwh(it) }
@@ -406,7 +406,7 @@ private fun TripDetail(vm: AppViewModel, trip: no.lionflow.app.model.Trip?, rout
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 tile(Modifier.weight(1f), "Average speed", speed?.let { if (s.distanceUnit == "mi") "${Math.round(it * 0.621371)} mph" else "${Math.round(it)} km/h" } ?: "—")
                 when {
-                    !mildHybrid && trip?.avgKwhPer100 != null -> tile(Modifier.weight(1f), "Consumption", (if (trip.energyEstimated) "≈ " else "") + no.lionflow.app.model.EnergyEconomy.short(trip.avgKwhPer100, s.distanceUnit))
+                    !mildHybrid && trip?.avgKwhPer100 != null -> tile(Modifier.weight(1f), "Consumption", (if (trip.energyEstimated) "≈ " else "") + no.lionflow.app.model.EnergyEconomy.short(trip.avgKwhPer100, s.energyUnit))
                     trip?.avgLPer100 != null -> tile(Modifier.weight(1f), "Fuel", FuelEconomy.format(trip.avgLPer100, s.fuelEconomyUnit))
                     else -> tile(Modifier.weight(1f), "Consumption", "—")
                 }

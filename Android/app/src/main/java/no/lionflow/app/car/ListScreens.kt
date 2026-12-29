@@ -34,8 +34,7 @@ internal fun carShortDistance(meters: Int, s: AppSettings): String = when {
 }
 
 internal fun carConsumption(kwhPer100Km: Double, s: AppSettings): String =
-    if (s.distanceUnit == "mi") String.format(Locale.US, "%.1f mi/kWh", 100 / kwhPer100Km / 1.609344)
-    else String.format(Locale.US, "%.1f kWh/100 km", kwhPer100Km)
+    no.lionflow.app.model.EnergyEconomy.format(kwhPer100Km, s.energyUnit)
 
 /**
  * A drawn list in pages. The arrows at the side turn the page, and so does a swipe up or down.

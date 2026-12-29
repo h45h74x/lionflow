@@ -509,6 +509,5 @@ class TripsScreen(ctx: CarContext) : Screen(ctx) {
     }
 
     private fun consumption(kwhPer100Km: Double, s: no.lionflow.app.data.AppSettings) =
-        if (s.distanceUnit == "mi") String.format(java.util.Locale.US, "%.1f mi/kWh", 100 / kwhPer100Km / 1.609344)
-        else String.format(java.util.Locale.US, "%.1f kWh/100 km", kwhPer100Km)
+        no.lionflow.app.model.EnergyEconomy.format(kwhPer100Km, s.energyUnit)
 }

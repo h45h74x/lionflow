@@ -52,7 +52,7 @@ private func lastSevenDays() -> [Int64] {
 }
 
 private func consumption(_ km: Double, _ kwh: Double, _ s: AppSettings) -> String {
-    s.distanceUnit == "mi" ? Fmt.fixed(km / kwh / 1.609344, 1) + " mi/kWh" : Fmt.fixed(kwh / km * 100, 1) + " kWh/100 km"
+    EnergyEconomy.format(kwh / km * 100, s.energyUnit)
 }
 
 func fuelMoney(_ v: Double, _ currency: String) -> String { Fmt.fixed(v, v < 10 ? 1 : 0) + " " + currency }
