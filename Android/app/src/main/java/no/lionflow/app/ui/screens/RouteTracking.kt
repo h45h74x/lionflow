@@ -61,6 +61,7 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
     val ctx = LocalContext.current
     fun set(block: (AppSettings) -> AppSettings) = vm.settings.update(block)
     val setup = rememberRouteSetup(vm, s)
+    var confirmDelete by remember { mutableStateOf(false) }
 
     setup.tick.let { } // read so permission state recomposes
     val loc = RouteService.hasLocation(ctx)
@@ -129,8 +130,18 @@ fun RouteTrackingSettings(vm: AppViewModel, s: AppSettings) {
             }
             Divider()
             Text("Delete all recorded routes", style = Type.small.copy(fontWeight = FontWeight.SemiBold), color = c.accentInk,
-                modifier = Modifier.fillMaxWidth().clickable { no.lionflow.app.route.Routes.deleteAll(ctx); vm.reloadRoutes() }.padding(horizontal = 16.dp, vertical = 12.dp))
+                modifier = Modifier.fillMaxWidth().clickable { confirmDelete = true }.padding(horizontal = 16.dp, vertical = 12.dp))
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false }, containerColor = c.card,
+            title = { Text("Delete all recorded routes?", color = c.text) },
+            text = { Text("Every route recorded on this phone will be gone for good.", style = Type.small, color = c.text2) },
+            confirmButton = { TextButton(onClick = { no.lionflow.app.route.Routes.deleteAll(ctx); confirmDelete = false; vm.reloadRoutes() }) { Text("Delete", color = c.danger) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = c.muted) } },
+        )
     }
 }
 
