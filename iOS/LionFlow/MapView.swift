@@ -99,6 +99,12 @@ private final class PlanPin: NSObject, MKAnnotation {
     }
 }
 
+/** The place a finger was held on. */
+private final class HeldPin: NSObject, MKAnnotation {
+    let coordinate: CLLocationCoordinate2D
+    init(_ coordinate: CLLocationCoordinate2D) { self.coordinate = coordinate }
+}
+
 private struct CarMap: UIViewRepresentable {
     let car: CLLocationCoordinate2D?
     let carHeading: Double?
@@ -120,6 +126,9 @@ private struct CarMap: UIViewRepresentable {
     var onRegion: (Double, Double, Double, Double) -> Void = { _, _, _, _ in }
     /** Satellite pictures with the roads and names on top, instead of the street map. */
     var satellite = false
+    /** The place a finger was held on (it gets a pin), and what to do when a finger is held somewhere. */
+    var held: CLLocationCoordinate2D? = nil
+    var onHold: (Double, Double) -> Void = { _, _ in }
     let onSelect: (Charger?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -133,6 +142,10 @@ private struct CarMap: UIViewRepresentable {
         map.register(MKMarkerAnnotationView.self, forAnnotationViewWithReuseIdentifier: "charger")
         map.register(MKMarkerAnnotationView.self, forAnnotationViewWithReuseIdentifier: "plan")
         map.register(CarTopView.self, forAnnotationViewWithReuseIdentifier: "car")
+        map.register(MKMarkerAnnotationView.self, forAnnotationViewWithReuseIdentifier: "held")
+        let hold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.hold(_:)))
+        hold.delegate = context.coordinator
+        map.addGestureRecognizer(hold)
         return map
     }
 
@@ -161,6 +174,13 @@ private struct CarMap: UIViewRepresentable {
             }
         } else if let pin = carPin {
             map.removeAnnotation(pin)
+        }
+
+        // The place a finger was held on.
+        let heldPin = map.annotations.compactMap { $0 as? HeldPin }.first
+        if heldPin?.coordinate.latitude != held?.latitude || heldPin?.coordinate.longitude != held?.longitude {
+            if let pin = heldPin { map.removeAnnotation(pin) }
+            if let at = held { map.addAnnotation(HeldPin(at)) }
         }
 
         // The chargers: only what changed is added or taken away, so the map doesn't flicker.
@@ -210,7 +230,7 @@ private struct CarMap: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, MKMapViewDelegate {
+    final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: CarMap
         var lastFocus: Int?
         var routeId: ObjectIdentifier?
@@ -220,7 +240,38 @@ private struct CarMap: UIViewRepresentable {
         private static let amber = UIColor(red: 1.0, green: 0.71, blue: 0.28, alpha: 1)
         private static let ink = UIColor(red: 0.05, green: 0.055, blue: 0.063, alpha: 1)
 
+        /** Hold a finger anywhere: a pin lands there, and the card tells what it is and takes you there. */
+        @objc func hold(_ g: UILongPressGestureRecognizer) {
+            guard g.state == .began, let map = g.view as? MKMapView else { return }
+            let point = g.location(in: map)
+            let at = map.convert(point, toCoordinateFrom: map)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            map.selectedAnnotations.forEach { map.deselectAnnotation($0, animated: false) }
+            parent.onHold(at.latitude, at.longitude)
+            // The cards cover the bottom of the map: a pin down there is brought up into view.
+            if point.y > map.bounds.height * (parent.route == nil ? 0.62 : 0.38) { map.setCenter(at, animated: true) }
+        }
+
+        /** A finger on a pin belongs to the pin: a stop on the way is dragged like that. */
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var v = touch.view
+            while let view = v {
+                if view is MKAnnotationView { return false }
+                v = view.superview
+            }
+            return true
+        }
+
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is HeldPin {
+                let view = mapView.dequeueReusableAnnotationView(withIdentifier: "held", for: annotation) as? MKMarkerAnnotationView
+                view?.markerTintColor = UIColor(red: 0.90, green: 0.28, blue: 0.30, alpha: 1)
+                view?.displayPriority = .required
+                view?.clusteringIdentifier = nil
+                view?.zPriority = .max
+                view?.animatesWhenAdded = true
+                return view
+            }
             if let pin = annotation as? ChargerPin {
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: "charger", for: annotation) as? MKMarkerAnnotationView
                 let fast = pin.charger.maxKw >= 50
@@ -346,6 +397,8 @@ private struct MapScreen: View {
     @EnvironmentObject private var platform: Platform
     @Environment(\.lf) private var c
     @State private var selected: Charger?
+    /** The place a finger was held on (its name is empty while the address is found). */
+    @State private var held: Place?
     @State private var filter = "all"
     @State private var focus: MapFocus?
     @State private var serial = 0
@@ -394,13 +447,41 @@ private struct MapScreen: View {
         p.open = true
         p.editing = true
         selected = nil
+        held = nil
         showSaved = false
         if model.ui.trips.isEmpty && !model.ui.tripsLoading { model.loadTrips() }
+    }
+
+    /** A finger was held on the map: the place shows at once, and its address when it is found. */
+    private func hold(_ lat: Double, _ lon: Double) {
+        held = Place(name: "", detail: "", lat: lat, lon: lon)
+        selected = nil
+        selPlan = nil
+        showSaved = false
+        Task {
+            let place = await p.placeAt(lat, lon)
+            if let now = held, now.lat == lat, now.lon == lon { held = place }
+        }
+    }
+
+    /** With its coordinates as the name when the address isn't found yet. */
+    private func named(_ place: Place) -> Place {
+        var out = place
+        if out.name.isEmpty { out.name = Planner.coordinates(place.lat, place.lon) }
+        return out
+    }
+
+    private func planTrip(to place: Place) {
+        held = nil
+        tall = true
+        if model.ui.trips.isEmpty && !model.ui.tripsLoading { model.loadTrips() }
+        p.driveTo(named(place))
     }
 
     private func openSaved(_ t: SavedTrip) {
         showSaved = false
         selected = nil
+        held = nil
         tall = true
         p.open = true
         p.editing = false
@@ -467,7 +548,11 @@ private struct MapScreen: View {
             CarMap(car: car, carHeading: st?.heading, carName: model.prefs.carName, chargers: chargers, showsUser: platform.locationAllowed, dark: c.isDark, focus: focus,
                    covered: p.open ? (showSheet ? sheetH : 0) : cardHeight + 20,
                    route: planning ? p.route : nil, pins: planning ? planPins() : [], fit: fit, onSelectPlan: { selPlan = $0; selected = nil }, onDragVia: { p.dragStop($0, $1, $2) },
-                   onRegion: { model.loadChargersInView($0, $1, $2, $3) }, satellite: satellite) { selected = $0 }
+                   onRegion: { model.loadChargersInView($0, $1, $2, $3) }, satellite: satellite,
+                   held: held.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }, onHold: hold) { sel in
+                selected = sel
+                if sel != nil { held = nil }
+            }
                 .ignoresSafeArea(edges: .top)
             if !p.open {
                 browse(st)
@@ -478,7 +563,10 @@ private struct MapScreen: View {
             } else {
                 planOverMap(sheetH)
             }
-            if p.open && !showForm { planCharger(wide) }
+            if p.open && !showForm {
+                planCharger(wide)
+                heldOnTrip(wide)
+            }
         }
     }
 
@@ -572,7 +660,7 @@ private struct MapScreen: View {
         .background(Capsule().fill(showSaved ? c.accent : c.card))
         .overlay(Capsule().strokeBorder(showSaved ? c.accent : c.line, lineWidth: 1))
         .softShadow(c, 4)
-        .tap { showSaved.toggle(); selected = nil }
+        .tap { showSaved.toggle(); selected = nil; held = nil }
     }
 
     // ---------------- planning ----------------
@@ -701,17 +789,40 @@ private struct MapScreen: View {
         }
     }
 
-    /** The tapped charger, or the car. */
+    /** A place held on the map while a trip is on show: make it a stop on the way. */
+    @ViewBuilder private func heldOnTrip(_ wide: Bool) -> some View {
+        if let h = held {
+            let add: (() -> Void)? = p.route != nil && p.canAddStop ? { held = nil; p.addVia(named(h)) } : nil
+            let card = PlaceCard(p: p, place: h, onPlan: nil, onAddStop: add, onClose: { held = nil })
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(c.card))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                .softShadow(c)
+                .frame(maxWidth: 420)
+            if wide {
+                VStack { Spacer(minLength: 0); card }
+                    .padding(.leading, 416).padding(.trailing, 12).padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                card.padding(.horizontal, 12).padding(.top, 76)
+            }
+        }
+    }
+
+    /** The place held on the map, the tapped charger, or the car. */
     private func bottomCard(_ st: VehicleStatus?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let sel = selected {
+            if let h = held {
+                // The trip planner is for fully electric cars.
+                PlaceCard(p: p, place: h, onPlan: st?.energyType == "Electric" ? { planTrip(to: h) } : nil, onAddStop: nil, onClose: { held = nil })
+            } else if let sel = selected {
                 chargerCard(sel)
             } else {
                 HStack(spacing: 12) {
                     LfIcon(LfIcons.car, c.accentInk, 20).frame(width: 40, height: 40).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.raised))
                     VStack(alignment: .leading, spacing: 0) {
                         T("Your car").font(LfType.label).foregroundColor(c.text)
-                        T(st?.lat != nil ? (st?.moving == true ? "Driving" : "Parked") + " · tap a charger for details" : "Position not available yet")
+                        T(st?.lat != nil ? (st?.moving == true ? "Driving" : "Parked") + " · tap a charger, or hold the map to choose a place" : "Position not available yet")
                             .font(LfType.small).foregroundColor(c.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

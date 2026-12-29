@@ -3,6 +3,7 @@ package no.lionflow.app.ui.map
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 
@@ -20,6 +21,25 @@ object MapLook {
 
     private fun line(st: Style, id: String, color: String) {
         (st.getLayer(id) as? LineLayer)?.setProperties(PropertyFactory.lineColor(color))
+    }
+
+    /** What [seeThrough] took off each map, to put the same back. */
+    private val hidden = java.util.WeakHashMap<Style, Set<String>>()
+
+    /**
+     * With satellite pictures ([pictures] is their layer) on, the filled areas the map paints over them (the grey
+     * houses above all) are left out: the pictures show the houses themselves. Roads and names stay.
+     */
+    fun seeThrough(st: Style, pictures: String, on: Boolean) {
+        val now = hidden[st]
+        if (on && now == null) {
+            val over = st.layers.dropWhile { it.id != pictures }.filter { it is FillLayer && it.visibility.value != Property.NONE }
+            over.forEach { it.setProperties(PropertyFactory.visibility(Property.NONE)) }
+            hidden[st] = over.map { it.id }.toSet()
+        } else if (!on && now != null) {
+            now.forEach { st.getLayer(it)?.setProperties(PropertyFactory.visibility(Property.VISIBLE)) }
+            hidden.remove(st)
+        }
     }
 
     fun apply(st: Style, dark: Boolean) {

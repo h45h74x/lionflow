@@ -874,6 +874,50 @@ private struct StopCard: View {
 }
 
 /** A charger tapped on the map while planning: add it as a stop, or take it out. */
+/**
+ * A place the user held a finger on, on the map: its address, a star to keep it, and what to do with it. The name is
+ * empty while the address is being found; everything works from the first moment.
+ */
+struct PlaceCard: View {
+    @ObservedObject var p: Planner
+    @EnvironmentObject private var platform: Platform
+    @Environment(\.lf) private var c
+    let place: Place
+    let onPlan: (() -> Void)?
+    let onAddStop: (() -> Void)?
+    let onClose: () -> Void
+
+    var body: some View {
+        let waiting = place.name.isEmpty
+        let at = "\(Fmt.fixed(place.lat, 6)),\(Fmt.fixed(place.lon, 6))"
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 4) {
+                Plain(waiting ? tr("Finding the address…") : place.name).font(.system(size: 17, weight: .semibold)).foregroundColor(waiting ? c.muted : c.text).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !waiting {
+                    let saved = p.isSaved(place)
+                    Button(action: { p.toggleSaved(place) }) { LfIcon(saved ? "star.fill" : "star", saved ? c.orangeInk : c.icon, 19).frame(width: 36, height: 36).contentShape(Rectangle()) }
+                        .buttonStyle(LfPress())
+                        .accessibilityLabel(Text(verbatim: tr(saved ? "Remove from saved places" : "Save this place")))
+                }
+                Button(action: onClose) { LfIcon(LfIcons.close, c.muted, 20).frame(width: 36, height: 36).contentShape(Rectangle()) }
+                    .buttonStyle(LfPress())
+                    .accessibilityLabel(Text(verbatim: tr("Close")))
+            }
+            if let add = onAddStop {
+                PrimaryButton("Add a stop on the way", icon: "plus", action: add)
+            } else {
+                HStack(spacing: 10) {
+                    PrimaryButton("Navigate", icon: "location.fill") { platform.openUrl("https://maps.apple.com/?daddr=\(at)&dirflg=d") }
+                    // Google Maps opens in its app when it is installed, else in the browser.
+                    SecondaryButton("Google Maps") { platform.openUrl("https://www.google.com/maps/dir/?api=1&destination=\(at)&travelmode=driving") }
+                }
+                if let plan = onPlan { SecondaryButton("Plan trip", action: plan) }
+            }
+        }
+    }
+}
+
 struct PlanChargerCard: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.lf) private var c

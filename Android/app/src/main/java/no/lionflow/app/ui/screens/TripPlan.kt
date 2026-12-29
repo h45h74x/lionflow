@@ -713,6 +713,40 @@ fun PlanChargerCard(ch: PlanCharger, isStop: Boolean, s: AppSettings, modifier: 
     }
 }
 
+/**
+ * A place the user held a finger on, on the map: its address, a star to keep it, and what to do with it. The name is
+ * empty while the address is being found; everything works from the first moment.
+ */
+@Composable
+fun PlaceCard(p: Planner, place: Place, modifier: Modifier, onNavigate: () -> Unit, onPlan: (() -> Unit)?, onAddStop: (() -> Unit)?, onClose: () -> Unit) {
+    val c = LocalLf.current
+    val waiting = place.name.isBlank()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Plain(if (waiting) L10n.tr("Finding the address…") else place.name, Type.label.copy(fontSize = 17.sp), if (waiting) c.muted else c.text, maxLines = 2)
+                if (place.detail.isNotBlank()) Plain(place.detail, Type.small, c.muted, maxLines = 2)
+            }
+            if (!waiting) {
+                val saved = p.isSaved(place)
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { p.toggleSaved(place) }
+                        .semantics { contentDescription = L10n.tr(if (saved) "Remove from saved places" else "Save this place") },
+                    contentAlignment = Alignment.Center,
+                ) { LfIcon(if (saved) IconStarOn else IconStar, if (saved) c.orangeInk else c.icon, 20.dp) }
+            }
+            LfIcon(LfIcons.Close, c.muted, 20.dp, "Close", Modifier.clip(CircleShape).clickable(onClick = onClose).padding(8.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (onAddStop != null) no.lionflow.app.ui.components.PrimaryButton("Add a stop on the way", Modifier.weight(1f), icon = LfIcons.Plus, onClick = onAddStop)
+            else {
+                no.lionflow.app.ui.components.PrimaryButton("Navigate", Modifier.weight(1f), icon = LfIcons.Locate, onClick = onNavigate)
+                if (onPlan != null) no.lionflow.app.ui.components.SecondaryButton("Plan trip", Modifier.weight(1f), onClick = onPlan)
+            }
+        }
+    }
+}
+
 /** Up to three routes side by side, each labelled with what it is best at (fastest, shortest, cheapest). */
 @Composable
 private fun AltChooser(p: Planner, s: AppSettings) {

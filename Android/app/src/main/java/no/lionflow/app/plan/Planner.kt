@@ -771,6 +771,41 @@ class Planner(
             go()
         }
     }
+
+    /** The place at a point the user held on the map: its address, or its coordinates when nothing is near. */
+    suspend fun placeAt(lat: Double, lon: Double): Place {
+        val found = try { PlanApi.reverse(lat, lon) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        val here = String.format(java.util.Locale.US, "%.5f, %.5f", lat, lon)
+        if (found == null || found.name.isBlank()) return Place(here, "", lat, lon)
+        // Out in the wild the nearest address can be far off: then the point is what counts.
+        if (Geo.km(lat, lon, found.lat, found.lon) > 0.25) return Place(here, listOf(found.name, found.detail).filter { it.isNotBlank() }.joinToString(", "), lat, lon, found.country)
+        return found.copy(lat = lat, lon = lon)
+    }
+
+    /** Plans a new trip from the car to [place], leaving any trip that is open. */
+    fun driveTo(place: Place) {
+        close()
+        from = null; vias = emptyList(); stays = emptyList(); roundTrip = false; departAt = null
+        to = place
+        open = true; editing = true
+        go()
+    }
+
+    /** Room for one more stop on the way. */
+    val canAddStop: Boolean get() = vias.count { it != null } < 3
+
+    /** Adds [place] as a stop on the trip on show, where it comes along the road, and finds the route again. */
+    fun addVia(place: Place) {
+        val r = route ?: return
+        if (!canAddStop) return
+        val list = vias.mapIndexedNotNull { i, v -> v?.let { it to stays.getOrElse(i) { 0 } } }.toMutableList()
+        val at = Geo.project(r, place.lat, place.lon).first
+        val before = list.indexOfFirst { Geo.project(r, it.first.lat, it.first.lon).first > at }
+        list.add(if (before < 0) list.size else before, place to 0)
+        vias = list.map { it.first }; stays = list.map { it.second }
+        go()
+    }
+
     fun removeVia(i: Int) {
         if (i !in vias.indices) return
         vias = vias.filterIndexed { j, _ -> j != i }

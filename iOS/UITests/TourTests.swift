@@ -240,6 +240,15 @@ final class TourTests: XCTestCase {
         Thread.sleep(forTimeInterval: 6)
         snap("map")
         alive("the map")
+        // Hold a finger on the map: a pin lands there, with a card that takes you there. The close button puts it away.
+        let map = app.maps.firstMatch
+        if map.exists {
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.45)).press(forDuration: 1.2)
+            Thread.sleep(forTimeInterval: 1.5)
+            snap("map-held")
+            XCTAssertTrue(buttons("Navigate").firstMatch.waitForExistence(timeout: 5), "holding the map shows no way to go there")
+            alive("holding the map")
+        }
     }
 
     func test02TheBarAtTheBottomOpensEveryTab() {

@@ -831,6 +831,42 @@ final class Planner: ObservableObject {
             self.go()
         }
     }
+
+    /** The place at a point the user held on the map: its address, or its coordinates when there is none. */
+    func placeAt(_ lat: Double, _ lon: Double) async -> Place {
+        // The run that takes the app's pictures asks nobody.
+        let name = ProcessInfo.processInfo.arguments.contains("-demo") ? nil : ((try? await Geocoder.reverse(lat, lon)) ?? nil)
+        return Place(name: name ?? Planner.coordinates(lat, lon), detail: "", lat: lat, lon: lon)
+    }
+    static func coordinates(_ lat: Double, _ lon: Double) -> String {
+        String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), lat, lon)
+    }
+
+    /** Plans a new trip from the car to `place`, leaving any trip that is open. */
+    func driveTo(_ place: Place) {
+        close()
+        from = nil; vias = []; stays = []; roundTrip = false; departAt = nil
+        to = place
+        open = true; editing = true
+        go()
+    }
+
+    /** Room for one more stop on the way. */
+    var canAddStop: Bool { vias.filter { $0 != nil }.count < 3 }
+
+    /** Adds `place` as a stop on the trip on show, where it comes along the road, and finds the route again. */
+    func addVia(_ place: Place) {
+        guard let r = route, canAddStop else { return }
+        var list: [(Place, Int)] = []
+        for (i, v) in vias.enumerated() { if let v = v { list.append((v, i < stays.count ? stays[i] : 0)) } }
+        let at = Geo.project(r, place.lat, place.lon).0
+        let before = list.firstIndex { Geo.project(r, $0.0.lat, $0.0.lon).0 > at }
+        list.insert((place, 0), at: before ?? list.count)
+        vias = list.map { $0.0 }
+        stays = list.map { $0.1 }
+        go()
+    }
+
     func removeVia(_ i: Int) {
         if !vias.indices.contains(i) { return }
         vias.remove(at: i)

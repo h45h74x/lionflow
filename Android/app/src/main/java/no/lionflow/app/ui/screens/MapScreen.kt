@@ -120,6 +120,8 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
     var selected by remember { mutableStateOf<Charger?>(null) }
     /** A charger along the planned route that was tapped on the map. */
     var selPlan by remember { mutableStateOf<String?>(null) }
+    /** The place a finger was held on, with a pin on the map (its name is empty while the address is found). */
+    var held by remember { mutableStateOf<no.lionflow.app.plan.Place?>(null) }
     var bearing by remember { mutableStateOf(0f) }
     /** The list of saved trips, opened from its chip on the map. */
     var showSaved by remember { mutableStateOf(false) }
@@ -210,7 +212,17 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     }
                 }
                 mapView.setOnTouchListener { _, e -> try { dragVia(m, e) } catch (_: Exception) { viaDrag[0] = -1f; false } }
+                // Hold a finger anywhere: a pin lands there, and the card tells what it is and takes you there.
+                m.addOnMapLongClickListener { pt ->
+                    mapView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                    held = no.lionflow.app.plan.Place("", "", pt.latitude, pt.longitude)
+                    selected = null; selPlan = null; showSaved = false
+                    // The cards cover the bottom of the map: a pin down there is brought up into view.
+                    if (m.projection.toScreenLocation(pt).y > mapView.height * (if (p.open) 0.38f else 0.68f)) m.animateCamera(CameraUpdateFactory.newLatLng(pt), 400)
+                    true
+                }
                 m.addOnMapClickListener { pt ->
+                    held = null
                     val at: PointF = m.projection.toScreenLocation(pt)
                     val planHit = try { m.queryRenderedFeatures(at, "lf-plan-stops", "lf-plan-chargers").firstOrNull()?.getStringProperty("id") } catch (_: Exception) { null }
                     if (planHit != null) { selPlan = planHit; selected = null; true }
@@ -243,6 +255,15 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         if (satellite && st.getLayer("lf-sat") == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { no.lionflow.app.car.CarMap.checkSatellite(ctx) }
         try { updateLayers(ctx, st, visible, ui, c.accent, c.isDark, is3d, if (planning) routeJson else null, if (planning) p else null, satellite) } catch (_: Exception) { }
     }
+    // The pin of the place held on the map, and its address.
+    LaunchedEffect(styleLoaded, held?.lat, held?.lon) {
+        val st = styleLoaded ?: return@LaunchedEffect
+        try { showPin(ctx, st, held) } catch (_: Exception) { }
+    }
+    LaunchedEffect(held?.lat, held?.lon) {
+        val h = held ?: return@LaunchedEffect
+        if (h.name.isBlank()) held = p.placeAt(h.lat, h.lon)
+    }
     // While the map is on show: the car's position as often as it is worth asking while the car drives (every
     // 5 seconds), and the whole status every 30 seconds, which also tells when it starts or stops driving.
     LaunchedEffect(Unit) {
@@ -273,7 +294,8 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
         val showSheet = p.open && !wide && !showForm
         fun showOnMap(la: Double, lo: Double) { map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(la, lo), 13.5), 700) }
 
-        BackHandler(enabled = p.open) { if (!wide && p.editing && p.plan != null) p.editing = false else p.close() }
+        BackHandler(enabled = held != null && !showForm) { held = null }
+        BackHandler(enabled = p.open && (held == null || showForm)) { if (!wide && p.editing && p.plan != null) p.editing = false else p.close() }
 
         // Show the whole route when a new one arrives.
         LaunchedEffect(p.route, map, wide) {
@@ -301,7 +323,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 if (electric) Row(
                     Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(min = 48.dp).shadow(6.dp, CircleShape).clip(CircleShape).background(c.card).border(1.dp, c.line, CircleShape)
                         .clickable(role = Role.Button) {
-                            p.open = true; p.editing = true; selected = null; showSaved = false
+                            p.open = true; p.editing = true; selected = null; held = null; showSaved = false
                             if (ui.trips.isEmpty() && !ui.tripsLoading) vm.loadTrips()
                         }.padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -317,7 +339,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     val n = p.savedTrips.count { it.setup != null }
                     if (electric && n > 0) Row(
                         Modifier.heightIn(min = 38.dp).shadow(4.dp, CircleShape).clip(CircleShape).background(if (showSaved) c.text else c.card)
-                            .border(1.dp, if (showSaved) c.text else c.line, CircleShape).clickable(role = Role.Button) { showSaved = !showSaved; selected = null }.padding(horizontal = 14.dp),
+                            .border(1.dp, if (showSaved) c.text else c.line, CircleShape).clickable(role = Role.Button) { showSaved = !showSaved; selected = null; held = null }.padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         LfIcon(LfIcons.Route, if (showSaved) c.card else c.accentInk, 16.dp)
@@ -329,7 +351,7 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     Modifier.padding(end = 56.dp).widthIn(max = 420.dp).fillMaxWidth().heightIn(max = 320.dp).shadow(8.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(c.card)
                         .border(1.dp, c.line, RoundedCornerShape(20.dp)).blockTouches().verticalScroll(rememberScrollState()).padding(8.dp),
                 ) {
-                    SavedTrips(p, s, title = false) { t -> showSaved = false; selected = null; p.open = true; p.editing = false; p.openTrip(t) }
+                    SavedTrips(p, s, title = false) { t -> showSaved = false; selected = null; held = null; p.open = true; p.editing = false; p.openTrip(t) }
                 }
                 ui.chargerError?.let {
                     Text(it, style = Type.small, color = c.text, maxLines = 2, modifier = Modifier.padding(end = 64.dp).clip(RoundedCornerShape(12.dp)).background(c.card).padding(horizontal = 12.dp, vertical = 8.dp)
@@ -394,7 +416,20 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val sel = selected
-            if (sel != null) {
+            val h = held
+            if (h != null) {
+                PlaceCard(
+                    p, h, Modifier.fillMaxWidth(),
+                    onNavigate = { platform.openUrl(String.format(java.util.Locale.US, "google.navigation:q=%.6f,%.6f", h.lat, h.lon)) },
+                    // The trip planner is for fully electric cars.
+                    onPlan = if (electric) ({
+                        held = null
+                        if (ui.trips.isEmpty() && !ui.tripsLoading) vm.loadTrips()
+                        p.driveTo(if (h.name.isBlank()) h.copy(name = String.format(java.util.Locale.US, "%.5f, %.5f", h.lat, h.lon)) else h)
+                    }) else null,
+                    onAddStop = null, onClose = { held = null },
+                )
+            } else if (sel != null) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(sel.name, style = Type.label.copy(fontSize = 17.sp), color = c.text)
@@ -416,14 +451,14 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(c.raised), contentAlignment = Alignment.Center) { LfIcon(LfIcons.Car, c.accentInk, 20.dp) }
                     Column(Modifier.weight(1f)) {
                         Text("Your car", style = Type.label, color = c.text)
-                        Text(if (carLat != null) (if (moving) "Driving" else "Parked") + " · tap a charger for details" else "Position not available yet", style = Type.small, color = c.muted)
+                        Text(if (carLat != null) (if (moving) "Driving" else "Parked") + " · tap a charger, or hold the map to choose a place" else "Position not available yet", style = Type.small, color = c.muted)
                     }
                     if (carLat != null && carLon != null) Text("Go", style = Type.label, color = c.accentInk, modifier = Modifier.clickable {
                         map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(carLat, carLon), 15.0))
                     }.padding(8.dp))
                 }
             }
-            Text("Map © OpenStreetMap contributors · OpenFreeMap" + if (ui.chargers.isNotEmpty()) (if (s.chargerSource == "nobil") " · Chargers: NOBIL" else if (ui.chargers.any { it.id.startsWith("irve-") }) " · Chargers: IRVE (data.gouv.fr)" else " · Chargers: OpenStreetMap") else "", style = Type.tiny.copy(fontSize = 10.sp), color = c.muted,
+            Text((if (satellite) no.lionflow.app.car.CarMap.satelliteCredit(ctx) + " · " else "") + "Map © OpenStreetMap contributors · OpenFreeMap" + if (ui.chargers.isNotEmpty()) (if (s.chargerSource == "nobil") " · Chargers: NOBIL" else if (ui.chargers.any { it.id.startsWith("irve-") }) " · Chargers: IRVE (data.gouv.fr)" else " · Chargers: OpenStreetMap") else "", style = Type.tiny.copy(fontSize = 10.sp), color = c.muted,
                 modifier = Modifier.clickable { platform.openUrl("https://www.openstreetmap.org/copyright") })
         }
 
@@ -473,6 +508,22 @@ fun MapScreen(vm: AppViewModel, ui: UiState, s: AppSettings) {
                 }
             }
         }
+
+        // A place held on the map while a trip is on show: make it a stop on the way.
+        val h = held
+        if (p.open && h != null && !showForm) PlaceCard(
+            p, h,
+            (if (wide) Modifier.align(Alignment.BottomCenter).padding(start = 404.dp, end = 12.dp, bottom = 16.dp).widthIn(max = 420.dp)
+            else Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(start = 12.dp, end = 72.dp, top = 68.dp))
+                .fillMaxWidth().shadow(10.dp, RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp)).background(c.card).border(1.dp, c.line, RoundedCornerShape(20.dp)).blockTouches().padding(14.dp),
+            onNavigate = { platform.openUrl(String.format(java.util.Locale.US, "google.navigation:q=%.6f,%.6f", h.lat, h.lon)) },
+            onPlan = null,
+            onAddStop = if (planning && p.canAddStop) ({
+                held = null
+                p.addVia(if (h.name.isBlank()) h.copy(name = String.format(java.util.Locale.US, "%.5f, %.5f", h.lat, h.lon)) else h)
+            }) else null,
+            onClose = { held = null },
+        )
 
         // A charger along the route that was tapped on the map
         val sel = selPlan?.let { id -> p.chargers.firstOrNull { it.id == id } }
@@ -605,6 +656,7 @@ private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui
     } else if (!satellite && hasSat) {
         style.removeLayer("lf-sat")
     }
+    no.lionflow.app.ui.map.MapLook.seeThrough(style, "lf-sat", satellite)
     addSymbols(ctx, style, accent.toArgb())
     // All layers once, bottom to top: route, nearby chargers, chargers along the route, stops, car and phone.
     if (style.getSource("lf-route-src") == null) {
@@ -697,9 +749,9 @@ private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui
     ui.myLat?.let { la -> ui.myLon?.let { lo -> points += Feature.fromGeometry(Point.fromLngLat(lo, la)).apply { addStringProperty("kind", "me") } } }
     style.getSourceAs<GeoJsonSource>("lf-points-src")?.setGeoJson(FeatureCollection.fromFeatures(points))
 
-    // 3D buildings (vector only)
+    // 3D buildings, on the street map only: on satellite pictures they would cover the real houses.
     val has3d = style.getLayer("lf-3d") != null
-    if (is3d && !has3d) {
+    if (is3d && !satellite && !has3d) {
         val sourceId = listOf("openmaptiles", "composite").firstOrNull { style.getSource(it) != null }
         if (sourceId != null) {
             val layer = FillExtrusionLayer("lf-3d", sourceId).apply {
@@ -713,9 +765,41 @@ private fun updateLayers(ctx: Context, style: Style, chargers: List<Charger>, ui
             }
             if (style.getLayer("lf-route-case") != null) style.addLayerBelow(layer, "lf-route-case") else style.addLayer(layer)
         }
-    } else if (!is3d && has3d) {
+    } else if ((!is3d || satellite) && has3d) {
         style.removeLayer("lf-3d")
     }
+}
+
+/** The red pin of the place held on the map, standing on its point; none when [at] is null. */
+private fun showPin(ctx: Context, style: Style, at: no.lionflow.app.plan.Place?) {
+    if (style.getSource("lf-held-src") == null) {
+        if (at == null) return
+        val d = ctx.resources.displayMetrics.density
+        val w = 34 * d; val h = 46 * d; val r = 14 * d
+        val bmp = android.graphics.Bitmap.createBitmap(w.toInt(), h.toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val shape = android.graphics.Path().apply {
+            // Round on top, down to a point at the bottom.
+            moveTo(w / 2, h - 2 * d)
+            cubicTo(w / 2 - 3 * d, h - 12 * d, w / 2 - r, 2 * d + r * 1.75f, w / 2 - r, 2 * d + r)
+            arcTo(android.graphics.RectF(w / 2 - r, 2 * d, w / 2 + r, 2 * d + 2 * r), 180f, 180f)
+            cubicTo(w / 2 + r, 2 * d + r * 1.75f, w / 2 + 3 * d, h - 12 * d, w / 2, h - 2 * d)
+            close()
+        }
+        android.graphics.Canvas(bmp).apply {
+            paint.color = android.graphics.Color.parseColor("#E5484D"); drawPath(shape, paint)
+            paint.style = android.graphics.Paint.Style.STROKE; paint.strokeWidth = 2 * d; paint.strokeJoin = android.graphics.Paint.Join.ROUND
+            paint.color = android.graphics.Color.WHITE; drawPath(shape, paint)
+            paint.style = android.graphics.Paint.Style.FILL; drawCircle(w / 2, 2 * d + r, 5 * d, paint)
+        }
+        style.addImage("lf-held", bmp)
+        style.addSource(GeoJsonSource("lf-held-src", EMPTY))
+        style.addLayer(SymbolLayer("lf-held", "lf-held-src").withProperties(
+            PropertyFactory.iconImage("lf-held"), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true)))
+    }
+    style.getSourceAs<GeoJsonSource>("lf-held-src")?.setGeoJson(FeatureCollection.fromFeatures(
+        if (at == null) emptyList() else listOf(Feature.fromGeometry(Point.fromLngLat(at.lon, at.lat)))))
 }
 
 @Composable
