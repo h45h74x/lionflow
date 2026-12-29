@@ -496,6 +496,15 @@ final class AppModel: ObservableObject {
         return FileManager.default.fileExists(atPath: file.path) ? file.path : nil
     }
 
+    /// For an action that first waits for the user: it runs only if the car it was asked for is still on screen.
+    func forShownCar(_ action: @escaping () -> Void) -> () -> Void {
+        let vin = ui.vehicle?.vin
+        return {
+            // Only two known, different cars are a switch: one that wasn't read yet is not.
+            if let a = vin, let b = self.ui.vehicle?.vin, a != b { self.toast("The car was switched. Tap again.") } else { action() }
+        }
+    }
+
     private func curPhoto() -> String? { api.cachedVehicle().flatMap { photo($0.vin) } }
 
     /** Start signing in to another account (maybe another brand). The current one stays signed in. */
@@ -1338,17 +1347,21 @@ final class AppModel: ObservableObject {
         remote.addLog("▶ \(label)")
         ui.commandInProgress = label
         ui.commandProgress = "Sending…"
+        let car = remote.target()     // what comes back belongs to this car, not to one picked meanwhile
         Task {
             let tracker = Tracker(
                 onProgress: { @Sendable p in Task { @MainActor in if self.ui.commandInProgress == label { self.ui.commandProgress = p } } },
                 // Arrives later only when we stopped waiting at "delivered".
                 onFinal: { @Sendable r in
                     Task { @MainActor in
-                        if case .failed(let reason) = r, self.precondAlreadyOn(label, reason) {
+                        let onCar = self.remote.selected(car) != nil
+                        if case .failed(let reason) = r, onCar, self.precondAlreadyOn(label, reason) {
                             // Shown as on; nothing else to do.
                         } else if case .failed(let reason) = r {
-                            self.holdPrecond = nil
-                            self.holdLock = nil
+                            if onCar {
+                                self.holdPrecond = nil
+                                self.holdLock = nil
+                            }
                             self.remote.addLog("\(label) failed: \(reason)")
                             self.toast("\(label) didn't go through: \(reason)")
                         } else {
@@ -1364,7 +1377,7 @@ final class AppModel: ObservableObject {
                 var next = self.ui
                 next.commandInProgress = nil
                 next.commandProgress = nil
-                next.status = next.status.map { optimistic($0) }
+                if self.remote.selected(car) != nil { next.status = next.status.map { optimistic($0) } }
                 self.ui = next
                 self.remote.addLog(r == .delivered ? "\(label): the car got it" : "\(label): done")
                 self.toast(r == .delivered ? "\(label) — the car got it" : "\(label) — done")
@@ -1372,9 +1385,11 @@ final class AppModel: ObservableObject {
             case .failed(let reason):
                 self.ui.commandInProgress = nil
                 self.ui.commandProgress = nil
-                if self.precondAlreadyOn(label, reason) { break }
-                self.holdPrecond = nil
-                self.holdLock = nil
+                if self.remote.selected(car) != nil {
+                    if self.precondAlreadyOn(label, reason) { break }
+                    self.holdPrecond = nil
+                    self.holdLock = nil
+                }
                 self.remote.addLog("\(label) failed: \(reason)")
                 // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
                 self.toast("\(label) didn't go through: \(reason)")
@@ -1407,13 +1422,14 @@ final class AppModel: ObservableObject {
         }) { p in
             guard let st = self.ui.status else { return .failed("No status yet") }
             let sentAt = nowMillis()
-            let r = await self.remote.preconditioning(on, st.programsJson(), p)
+            let car = self.remote.target()
+            let r = await self.remote.preconditioning(on, st.programsJson(), p, to: car)
             // Make sure it really stopped; sent once more if the car keeps going.
             var failed = false
             if case .failed = r { failed = true }
             if !on, !failed {
                 Task { @MainActor in
-                    let stopped = await self.remote.confirmPreconditioningStopped(sentAt: sentAt) { @MainActor in (self.ui.status ?? st).programsJson() }
+                    let stopped = await self.remote.confirmPreconditioningStopped(car, sentAt: sentAt) { @MainActor in (self.ui.status ?? st).programsJson() }
                     if !stopped {
                         self.holdPrecond = nil
                         self.toast(tr("The car still reports pre-heating. Try again, or stop it in the car."))
@@ -1423,7 +1439,7 @@ final class AppModel: ObservableObject {
             }
             if on, !failed {
                 Task { @MainActor in
-                    if await self.remote.confirmPreconditioningStarted(sentAt: sentAt) == false, self.precondAlreadyOnAt < sentAt {
+                    if await self.remote.confirmPreconditioningStarted(car, sentAt: sentAt) == false, self.precondAlreadyOnAt < sentAt {
                         self.holdPrecond = nil
                         self.toast(tr("The car took the command but did not start pre-heating. Some cars won't while unlocked or with a door open."))
                     }
@@ -1448,8 +1464,9 @@ final class AppModel: ObservableObject {
         }
         runCommand("Saving schedule", optimistic: shown) { p in
             guard let st = self.ui.status else { return .failed("No status yet") }
-            let r = await self.remote.preconditioning(st.preconditioningOn, VehicleStatus.programsJsonOf(programs), p)
-            if case .failed = r {} else { ChargePower.setPendingPrograms(programs) }
+            let car = self.remote.target()
+            let r = await self.remote.preconditioning(st.preconditioningOn, VehicleStatus.programsJsonOf(programs), p, to: car)
+            if case .failed = r {} else if self.remote.selected(car) != nil { ChargePower.setPendingPrograms(programs) }
             return r
         }
     }

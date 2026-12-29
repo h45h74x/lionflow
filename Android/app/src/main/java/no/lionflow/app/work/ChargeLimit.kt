@@ -138,8 +138,9 @@ object ChargeLimit {
         sending = true
         try {
             app.settings.setRaw(K_STOPPED, "$stoppedPct,$at,${restarts + 1}")
-            if (s.chargeForce) app.remote.chargeLimit(false)
-            val r = app.remote.charging(true, st.nextDelayedHour ?: 1, st.nextDelayedMinute ?: 0)
+            val car = app.remote.target()   // both commands for the same car
+            if (s.chargeForce) app.remote.chargeLimit(false, car = car)
+            val r = app.remote.charging(true, st.nextDelayedHour ?: 1, st.nextDelayedMinute ?: 0, car = car)
             app.remote.addLog("charge limit: car now reports ${pct.toInt()} % (was ${stoppedPct.toInt()} % at the stop) → charge on: ${if (r is CommandResult.Failed) r.reason else "sent"}")
             return if (r is CommandResult.Failed) null
                 else "The car now reports ${pct.toInt()} % (it said ${stoppedPct.toInt()} % when charging stopped). Charging on to your ${s.chargeLimitPct} %."
@@ -171,13 +172,14 @@ object ChargeLimit {
         try {
             app.settings.setRaw(K_FORCE, "$what,${System.currentTimeMillis()},${tries + 1}")
             if (what == "full") {
-                val r = app.remote.chargeLimit(false)
+                val car = app.remote.target()   // both commands for the same car
+                val r = app.remote.chargeLimit(false, car = car)
                 app.remote.addLog("charge past the car's limit: set the car to 100 % → ${if (r is CommandResult.Failed) r.reason else "sent"}")
                 if (r is CommandResult.Failed) return null
                 // A charge the car already ended at its daily limit also needs a new start.
                 if (!st.isCharging && windowOk) {
                     val (h, m) = (st.nextDelayedHour ?: 1) to (st.nextDelayedMinute ?: 0)
-                    val r2 = app.remote.charging(true, h, m)
+                    val r2 = app.remote.charging(true, h, m, car = car)
                     app.remote.addLog("charge past the car's limit: start charging again → ${if (r2 is CommandResult.Failed) r2.reason else "sent"}")
                 }
                 return if (tries == 0) "The car was on its daily limit at ${pct.toInt()} %. Set it to charge on to your ${s.chargeLimitPct} %." else ""

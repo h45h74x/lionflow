@@ -351,6 +351,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (v.vin != _ui.value.vehicle?.vin) resyncFromStore()
     }
 
+    /** Two cars that are both known and not the same. A car not read yet, or an empty list, is no switch. */
+    private fun otherCar(a: String?, b: String?) = a != null && b != null && a != b
+    private fun otherCarStored() = otherCar(api.cachedVehicle()?.vin, _ui.value.vehicle?.vin)
+
+    /** The widget, watch or Android Auto can switch the stored car under an open app: a tap made for one car must not reach another. */
+    private fun switchedElsewhere(): Boolean {
+        if (isDemo || !otherCarStored()) return false
+        syncIfSwitchedElsewhere()
+        toast(CAR_SWITCHED)
+        return true
+    }
+
+    /** For an action that first waits for the user: it runs only if the car it was asked for is still on screen. */
+    fun forShownCar(action: () -> Unit): () -> Unit {
+        val vin = _ui.value.vehicle?.vin
+        return {
+            if (!switchedElsewhere()) { if (otherCar(vin, _ui.value.vehicle?.vin)) toast(CAR_SWITCHED) else action() }
+        }
+    }
+
     private fun curPhoto(): String? = api.cachedVehicle()?.vin?.let { settings.photoFor(it) }
 
     /** Start signing in to another account (maybe another brand). The current one stays signed in. */
@@ -687,7 +707,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Called the moment a remote-action button is tapped, before fingerprint/code confirmation. */
     fun prewakeForAction() {
-        if (remote.isSetUp) viewModelScope.launch { remote.preWake(minIntervalMs = 2 * 60_000) }
+        if (remote.isSetUp && !otherCarStored()) viewModelScope.launch { remote.preWake(minIntervalMs = 2 * 60_000) }
     }
 
     fun onBackground() {
@@ -760,6 +780,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Not while the 12 V battery is low.
      */
     fun refreshNow() {
+        if (switchedElsewhere()) return
         refresh()
         if (isDemo || !remote.isSetUp || _ui.value.status?.moving == true) return
         if (remote.low12V() != null) {
@@ -1019,6 +1040,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun runCommand(label: String, optimistic: (VehicleStatus) -> VehicleStatus = { it }, block: suspend (Tracker) -> CommandResult) {
+        if (switchedElsewhere()) return
         if (isDemo) {
             // Simulated: nothing is sent, the sample car just changes.
             if (_ui.value.commandInProgress != null) return
@@ -1042,6 +1064,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         remote.addLog("▶ $label")
+        val car = remote.target()     // what comes back belongs to this car, not to one picked meanwhile
+        fun onCar() = remote.selected(car) != null
         viewModelScope.launch {
             _ui.update { it.copy(commandInProgress = label, commandProgress = "Sending…") }
             val tracker = Tracker(
@@ -1049,7 +1073,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Arrives later only when we stopped waiting at "delivered".
                 onFinal = { r ->
                     when (r) {
-                        is CommandResult.Failed -> if (!precondAlreadyOn(label, r)) { holdPrecond = null; holdLock = null; remote.addLog("$label failed: ${r.reason}"); toast("$label didn't go through: ${r.reason}") }
+                        is CommandResult.Failed -> if (!onCar() || !precondAlreadyOn(label, r)) { if (onCar()) { holdPrecond = null; holdLock = null }; remote.addLog("$label failed: ${r.reason}"); toast("$label didn't go through: ${r.reason}") }
                         else -> remote.addLog("$label: done (the car confirmed)")
                     }
                     viewModelScope.launch { delay(2_000); refresh() }
@@ -1059,15 +1083,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             when (r) {
                 is CommandResult.Success, is CommandResult.Delivered -> {
                     // Show the result straight away; the real status follows.
-                    _ui.update { s -> s.copy(commandInProgress = null, commandProgress = null, status = s.status?.let(optimistic)) }
+                    _ui.update { s -> s.copy(commandInProgress = null, commandProgress = null, status = if (onCar()) s.status?.let(optimistic) else s.status) }
                     remote.addLog(if (r is CommandResult.Delivered) "$label: the car got it" else "$label: done")
                     toast(if (r is CommandResult.Delivered) "$label — the car got it" else "$label — done")
                     refreshSoon()
                 }
                 is CommandResult.Failed -> {
                     _ui.update { it.copy(commandInProgress = null, commandProgress = null) }
-                    if (!precondAlreadyOn(label, r)) {
-                        holdPrecond = null; holdLock = null
+                    if (!onCar() || !precondAlreadyOn(label, r)) {
+                        if (onCar()) { holdPrecond = null; holdLock = null }
                         remote.addLog("$label failed: ${r.reason}")
                         // A sentence with a translation ("{0} didn't go through: {1}"), so it shows in the app's language.
                         toast("$label didn't go through: ${r.reason}")
@@ -1089,10 +1113,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun preconditioningSend(on: Boolean) = runCommand(if (on) "Pre-heating" else "Stop pre-heating", { holdPrecond = on to System.currentTimeMillis() + 300_000; it.copy(preconditioningOn = on) }) { p ->
         val st = _ui.value.status ?: return@runCommand CommandResult.Failed("No status yet")
         val sentAt = System.currentTimeMillis()
-        val r = remote.preconditioning(on, st.programsJson(), p)
+        val car = remote.target()
+        val r = remote.preconditioning(on, st.programsJson(), p, car)
         // Make sure it really stopped; sent once more if the car keeps going.
         if (!on && r !is CommandResult.Failed) viewModelScope.launch {
-            val stopped = remote.confirmPreconditioningStopped(sentAt) { (_ui.value.status ?: st).programsJson() }
+            val stopped = remote.confirmPreconditioningStopped(car, sentAt) { (_ui.value.status ?: st).programsJson() }
             if (!stopped) {
                 holdPrecond = null
                 toast(no.lionflow.app.ui.l10n.L10n.tr("The car still reports pre-heating. Try again, or stop it in the car."))
@@ -1100,7 +1125,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             refresh()
         }
         if (on && r !is CommandResult.Failed) viewModelScope.launch {
-            if (remote.confirmPreconditioningStarted(sentAt) == false && precondAlreadyOnAt < sentAt) {
+            if (remote.confirmPreconditioningStarted(car, sentAt) == false && precondAlreadyOnAt < sentAt) {
                 holdPrecond = null
                 toast(no.lionflow.app.ui.l10n.L10n.tr("The car took the command but did not start pre-heating. Some cars won't while unlocked or with a door open."))
             }
@@ -1114,9 +1139,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         no.lionflow.app.demo.Demo.apply("", programs); runCommand("Saving schedule", { it.copy(programs = programs) }) { CommandResult.Success }
     } else runCommand("Saving schedule", { it.copy(programs = programs) }) { p ->
         val st = _ui.value.status ?: return@runCommand CommandResult.Failed("No status yet")
-        val r = remote.preconditioning(st.preconditioningOn, VehicleStatus.programsJsonOf(programs), p)
-        if (r !is CommandResult.Failed) no.lionflow.app.model.ChargePower.setPendingPrograms(programs)
-        if (r !is CommandResult.Failed && settings.value.smartMode.isNotEmpty()) no.lionflow.app.work.SmartSchedule.setDesired(app(), programs)
+        val car = remote.target()
+        val r = remote.preconditioning(st.preconditioningOn, VehicleStatus.programsJsonOf(programs), p, car)
+        // Both are kept for the car on screen, so only while that is still this one.
+        val keep = r !is CommandResult.Failed && remote.selected(car) != null
+        if (keep) no.lionflow.app.model.ChargePower.setPendingPrograms(programs)
+        if (keep && settings.value.smartMode.isNotEmpty()) no.lionflow.app.work.SmartSchedule.setDesired(app(), programs)
         r
     }
 
@@ -1131,6 +1159,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Turn Smart schedule on/off or change its limit. */
     fun setSmart(mode: String, cold: Int = settings.value.smartCold, warm: Int = settings.value.smartWarm) {
+        if (switchedElsewhere()) return     // before the schedules on screen are kept as the user's
         val wasOn = settings.value.smartMode.isNotEmpty()
         if (mode.isNotEmpty() && !wasOn) no.lionflow.app.work.SmartSchedule.setDesired(app(), _ui.value.status?.programs.orEmpty())
         // With both limits on, the warm one stays above the cold one (else every temperature would run).
@@ -1194,16 +1223,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val st = _ui.value.status
             // Charging past the car's limit: switch the car to 100 % first, or it stops again at its daily limit.
             val s = settings.value
+            val car = remote.target()   // one tap, one car, for both commands
             if (startNow && s.chargeLimitOn && s.chargeForce && st?.chargeType != "Full" && remote.supports(no.lionflow.app.api.RemoteControl.LIMIT)) {
-                val r = remote.chargeLimit(false)
+                val r = remote.chargeLimit(false, car = car)
                 remote.addLog("charge now: set the car to 100 % first → ${if (r is CommandResult.Failed) r.reason else "sent"}")
             }
-            remote.charging(startNow, st?.nextDelayedHour ?: 1, st?.nextDelayedMinute ?: 0, p)
+            remote.charging(startNow, st?.nextDelayedHour ?: 1, st?.nextDelayedMinute ?: 0, p, car)
         }
     }
 
     /** Turns "only charge between" on or off, or changes its times, and tells the car when to start. */
     fun setChargeWindow(on: Boolean, from: Int, to: Int) {
+        if (switchedElsewhere()) return
         val status = _ui.value.status ?: return
         if (!Caps.battery(status)) return
         val was = settings.value
@@ -1219,6 +1250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Adds, changes or removes the second charging time (used together with the first one). */
     fun setChargeWindow2(on: Boolean, from: Int, to: Int) {
+        if (switchedElsewhere()) return
         val status = _ui.value.status ?: return
         if (!Caps.battery(status)) return
         settings.update { it.copy(chargeWindow2On = on, chargeWindow2From = from, chargeWindow2To = to) }
@@ -1231,6 +1263,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The days a charging time is used on ([second]: the second one): every day, Monday to Friday or the weekend. */
     fun setChargeWindowDays(second: Boolean, days: Int) {
+        if (switchedElsewhere()) return
         val status = _ui.value.status ?: return
         if (!Caps.battery(status)) return
         settings.update { if (second) it.copy(chargeWindow2Days = days) else it.copy(chargeWindowDays = days) }
@@ -1752,6 +1785,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        const val CAR_SWITCHED = "The car was switched. Tap again."
         const val NO_REMOTE = "Peugeot doesn't offer remote control for this car to LionFlow. Check that remote commands (like pre-heating) work in the MyPeugeot app and that remote services are activated there (they need a subscription from the car brand, see Settings). You can still skip and use LionFlow for status, charging and trips."
     }
 }

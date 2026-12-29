@@ -78,6 +78,12 @@ final class Deferred<T>: @unchecked Sendable {
 /// The MQTT password is a short-lived token obtained with a one-time password from `Otp`; a refresh token
 /// (valid about 3 days) avoids asking for new one-time passwords too often.
 final class RemoteControl: @unchecked Sendable {
+    /** The car and account a command is for: the ones selected when it was asked for, however long it then takes. */
+    struct Target: Sendable {
+        let vin: String?
+        let customer: String?
+        let profile: String
+    }
     static let kOtp = "otp_state"
     static let kPin = "security_code"
     static let kUnsupported = "unsupported_commands"
@@ -114,6 +120,10 @@ final class RemoteControl: @unchecked Sendable {
     private var reasons: [String: String] = [:]
     private var peugeotReasons: [String: String] = [:]
     private var wakeIds: Set<String> = []
+    /// The car each request went to, by correlation id. Never emptied: one short entry per command sent.
+    private var cars: [String: String] = [:]
+    /// The waits before the pre-heating checks. Tests put their own here.
+    var pause: @Sendable (UInt64) async -> Void = { _ = try? await Task.sleep(nanoseconds: $0) }
     private var wakeDone: Deferred<Bool>?
     private var logLines: [String] = []
     private var lastWake: Int64 = 0
@@ -175,8 +185,8 @@ final class RemoteControl: @unchecked Sendable {
         return "/" + first
     }
 
-    private func markUnsupported(_ service: String) {
-        guard let vin = api.cachedVehicle()?.vin else { return }
+    private func markUnsupported(_ service: String, _ vin: String?) {
+        guard let vin = vin else { return }
         let entry = "\(vin)|\(serviceKey(service))"
         var set = unsupported
         guard !set.contains(entry) else { return }
@@ -186,6 +196,16 @@ final class RemoteControl: @unchecked Sendable {
             ? "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
             : "\(serviceKey(service)): the car or its subscription doesn't take this command; its button is hidden")
         onUnsupported()
+    }
+
+    /// The selected car, to keep for a command and what follows it.
+    func target() -> Target { Target(vin: api.cachedVehicle()?.vin, customer: api.customerId, profile: api.profile) }
+
+    /// The car of `car`, while it is still the selected one.
+    func selected(_ car: Target) -> Vehicle? { api.cachedVehicle().flatMap { $0.vin == car.vin ? $0 : nil } }
+
+    private func requireAccount(_ car: Target) throws {
+        if api.profile != car.profile || api.customerId != car.customer { throw ApiException(0, "Stopped: you switched to another account") }
     }
 
     /// Whether the car in use takes `service` ("/Horn", "/Lights", "/Doors", "/ThermalPrecond", "/VehCharge"), as far as is known.
@@ -306,7 +326,7 @@ final class RemoteControl: @unchecked Sendable {
                 }
                 let answer = code == "400" && data.optString("reason").contains("no.matching.service.key") ? "not_compatible" : code
                 // Petrol cars (and some subscriptions) don't take the wake-up: stop sending it to this car.
-                if answer == "not_compatible" { markUnsupported(Self.wake) }
+                if answer == "not_compatible" { markUnsupported(Self.wake, locked { cars[id] }) }
                 cb?(answer)
             }
             return
@@ -326,7 +346,7 @@ final class RemoteControl: @unchecked Sendable {
         }
         let reason = data.optString("reason")
         var finalCode = (code == "400" && reason.contains("no.matching.service.key")) ? "not_compatible" : code
-        if finalCode == "not_compatible", let service = locked({ services[id] }) { markUnsupported(service) }
+        if finalCode == "not_compatible", let service = locked({ services[id] }) { markUnsupported(service, locked { cars[id] }) }
         if finalCode != "0" && finalCode != "1" {
             let service = locked { services[id] }
             if let d = Self.describeRespData(service, data.optJSONObject("resp_data")) { locked { reasons[id] = d } }
@@ -448,7 +468,8 @@ final class RemoteControl: @unchecked Sendable {
     }
 
     /** One try at sending. Nil means: refused with "400" on the first go, try once more with a fresh token and connection. */
-    private func sendOnce(_ service: String, _ params: JSONObject, _ tracker: Tracker, retried: Bool) async throws -> CommandResult? {
+    private func sendOnce(_ service: String, _ params: JSONObject, _ tracker: Tracker, _ car: Target, retried: Bool) async throws -> CommandResult? {
+        try requireAccount(car)     // before a token is renewed for the wrong one
         if !(locked({ client })?.isConnected ?? false) || retried { tracker.onProgress("Connecting…") }
         try await ensureToken(force: retried)
         if retried { disconnectQuietly() }
@@ -464,7 +485,7 @@ final class RemoteControl: @unchecked Sendable {
             let waiter = Deferred<String>()
             let early = Deferred<String>()
             let first = attempt == 1
-            let correlation = try await publish(c, service, params) { id in
+            let correlation = try await publish(c, service, params, car) { id in
                 self.locked {
                     self.pending[id] = waiter
                     if first { self.quick[id] = early }
@@ -548,12 +569,13 @@ final class RemoteControl: @unchecked Sendable {
         }
     }
 
-    private func send(_ service: String, _ params: JSONObject, _ tracker: Tracker, retried: Bool = false) async -> CommandResult {
+    private func send(_ service: String, _ params: JSONObject, _ tracker: Tracker, to: Target? = nil, retried: Bool = false) async -> CommandResult {
+        let car = to ?? target()     // before any waiting
         var outcome: CommandResult? = nil
         do {
             outcome = try await gate.withLock { () -> CommandResult? in
                 do {
-                    return try await self.sendOnce(service, params, tracker, retried: retried)
+                    return try await self.sendOnce(service, params, tracker, car, retried: retried)
                 } catch {
                     // The connection had dropped without the client noticing ("not connected", "connection lost"):
                     // connect again and send once more.
@@ -564,7 +586,7 @@ final class RemoteControl: @unchecked Sendable {
                     // The server drops the connection again as soon as the charge limit is sent: the car doesn't take
                     // it (cars without a daily/trip limit). Hide it instead of failing every time.
                     if retried, let e = error as? MqttClient.MqttError, e.reasonCode == 32109, service.hasPrefix(Self.limit) {
-                        self.markUnsupported(service)
+                        self.markUnsupported(service, car.vin)
                         return .failed("Peugeot's server closed the connection each time LionFlow sent this, which means your car doesn't take the charge limit from an app. Change it in the car instead.")
                     }
                     let msg = self.describe(error)
@@ -576,7 +598,7 @@ final class RemoteControl: @unchecked Sendable {
             outcome = .failed(describe(error))
         }
         if let r = outcome { return r }
-        return await send(service, params, tracker, retried: true)
+        return await send(service, params, tracker, to: car, retried: true)
     }
 
     /** "20261126090840123": the time in UTC, down to the millisecond. */
@@ -588,12 +610,14 @@ final class RemoteControl: @unchecked Sendable {
     }
 
     /** Builds and publishes one request; `beforeSend` registers listeners before the message goes out. */
-    private func publish(_ c: MqttClient, _ service: String, _ params: JSONObject, _ beforeSend: (String) -> Void) async throws -> String {
-        guard let customer = api.customerId else { throw ApiException(0, "Missing customer id") }
-        guard let vin = api.cachedVehicle()?.vin else { throw ApiException(0, "No vehicle") }
+    private func publish(_ c: MqttClient, _ service: String, _ params: JSONObject, _ car: Target, _ beforeSend: (String) -> Void) async throws -> String {
+        guard let customer = car.customer else { throw ApiException(0, "Missing customer id") }
+        try requireAccount(car)
+        guard let vin = car.vin else { throw ApiException(0, "No vehicle") }
         let now = nowMillis()
         let correlation = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "") + Self.stamp(now)
-        let payload = Self.payload(token: secure.get(Self.kMqttAccess), customer: customer, correlation: correlation, reqDate: isoUTC(now), vin: vin, params: params)
+        let payload = Self.payload(token: secure.get(Self.kMqttAccess, car.profile), customer: customer, correlation: correlation, reqDate: isoUTC(now), vin: vin, params: params)
+        locked { cars[correlation] = vin }
         beforeSend(correlation)
         addLog("\(service) ← sent \(params.toString())")
         try await c.publish("psa/RemoteServices/from/cid/\(customer)\(service)", Array(payload.toString().utf8))
@@ -642,7 +666,7 @@ final class RemoteControl: @unchecked Sendable {
                 let c = try await self.connect()
                 let d = Deferred<Bool>()
                 self.locked { self.wakeDone = d }
-                _ = try await self.publish(c, "/VehCharge/state", JSONObject().put("action", "state")) { id in
+                _ = try await self.publish(c, "/VehCharge/state", JSONObject().put("action", "state"), self.target()) { id in
                     self.locked {
                         self.wakeIds.insert(id)
                         self.wakeWaiters[id] = { code in
@@ -714,24 +738,27 @@ final class RemoteControl: @unchecked Sendable {
         await send("/VehCharge/state", JSONObject().put("action", "state"), t)
     }
 
-    func preconditioning(_ on: Bool, _ programs: JSONObject, _ t: Tracker = Tracker()) async -> CommandResult {
-        await send("/ThermalPrecond", JSONObject().put("asap", on ? "activate" : "deactivate").put("programs", programs), t)
+    func preconditioning(_ on: Bool, _ programs: JSONObject, _ t: Tracker = Tracker(), to car: Target? = nil) async -> CommandResult {
+        await send("/ThermalPrecond", JSONObject().put("asap", on ? "activate" : "deactivate").put("programs", programs), t, to: car)
     }
 
     /// After "stop pre-heating": checks that the car has stopped. Some cars (seen on an E-5008) now and then take the
     /// stop but keep pre-heating; then it is sent once more. False when the car still reports pre-heating after that.
-    func confirmPreconditioningStopped(sentAt: Int64, programs: @escaping @Sendable () async -> JSONObject) async -> Bool {
+    /// Once another car than `car` is selected, it ends quietly (true).
+    func confirmPreconditioningStopped(_ car: Target, sentAt: Int64, programs: @escaping @Sendable () async -> JSONObject) async -> Bool {
         for round in 0...1 {
-            try? await Task.sleep(nanoseconds: 80_000_000_000)
-            guard let v = try? await api.currentVehicle() else { return true }
+            await pause(80_000_000_000)
+            guard let v = selected(car) else { return true }
             guard let st = try? await api.readStatus(v) else { return true }
-            if !st.preconditioningOn { return true }
+            if !st.preconditioningOn || selected(car) == nil { return true }
             let fresh = (st.updatedAtMillis ?? 0) > sentAt + 15_000
             if round == 0 {
                 addLog("stop pre-heating: the car still reports pre-heating (\(fresh ? "new" : "older") report), sending stop again")
-                if case .failed(let why) = await preconditioning(false, await programs()) {
+                let p = await programs()
+                if selected(car) == nil { return true }     // they may be the other car's by now
+                if case .failed(let why) = await preconditioning(false, p, to: car) {
                     addLog("stop pre-heating again failed: \(why)")
-                    return false
+                    return selected(car) == nil
                 }
             } else {
                 addLog("stop pre-heating: still on after a second stop (\(fresh ? "new" : "older") report)")
@@ -742,12 +769,13 @@ final class RemoteControl: @unchecked Sendable {
     }
 
     /// After "start pre-heating": checks that the car really started. The car takes the command (903) even when it
-    /// won't run it, e.g. some cars while they are unlocked or a door is open. Nil when the car could not be asked.
-    func confirmPreconditioningStarted(sentAt: Int64) async -> Bool? {
+    /// won't run it, e.g. some cars while they are unlocked or a door is open. Nil when the car could not be asked,
+    /// or another car than `car` is selected by then.
+    func confirmPreconditioningStarted(_ car: Target, sentAt: Int64) async -> Bool? {
         for _ in 0...1 {
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-            guard let v = try? await api.currentVehicle() else { return nil }
-            guard let st = try? await api.readStatus(v) else { return nil }
+            await pause(60_000_000_000)
+            guard let v = selected(car) else { return nil }
+            guard let st = try? await api.readStatus(v), selected(car) != nil else { return nil }
             if st.preconditioningOn { return true }
             if (st.updatedAtMillis ?? 0) > sentAt + 15_000 {
                 addLog("pre-heating: the car took the command but reports it is not pre-heating")
@@ -765,8 +793,9 @@ final class RemoteControl: @unchecked Sendable {
     /** immediate = start now; delayed = wait for the scheduled start time (that is: stop now). */
     func charging(_ startNow: Bool, _ hour: Int, _ minute: Int, _ t: Tracker = Tracker()) async -> CommandResult {
         let program = JSONObject().put("hour", hour).put("minute", minute)
-        let r = await send("/VehCharge", JSONObject().put("program", program).put("type", startNow ? "immediate" : "delayed"), t)
-        if case .failed = r {} else { ChargePower.rememberStartMode(immediate: startNow) }
+        let car = target()
+        let r = await send("/VehCharge", JSONObject().put("program", program).put("type", startNow ? "immediate" : "delayed"), t, to: car)
+        if case .failed = r {} else if selected(car) != nil { ChargePower.rememberStartMode(immediate: startNow) }
         return r
     }
 

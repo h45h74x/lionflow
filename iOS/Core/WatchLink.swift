@@ -211,8 +211,10 @@ final class WatchLink: @unchecked Sendable {
             case "lights": r = await remote.lights(tracker)
             default:
                 var programs = JSONObject()
-                if let v = try? await api.currentVehicle(), let st = try? await api.readStatus(v) { programs = st.programsJson() }
-                r = await remote.preconditioning(true, programs, tracker)
+                let v = try? await api.currentVehicle()
+                let car = remote.target()     // the programs read below are this car's
+                if let v = v, let st = try? await api.readStatus(v) { programs = st.programsJson() }
+                r = await remote.preconditioning(true, programs, tracker, to: car)
             }
             done.complete(r)
         }
