@@ -187,6 +187,23 @@ class WorldTest {
         }
     }
 
+    /** With a route, seen from behind the car and from above; far along it, too. */
+    @Test fun drivesThroughATunnelOnARoute() {
+        val y0 = (ty + 2000.0 / 4096) / 16_384; val x0 = (tx + 0.1) / 16_384; val span = Merc.span(y0); val m = DoubleArray(400) { 900_000 + it * 10.0 }; val a = (0.25 - 0.1) * side; val b = (0.75 - 0.1) * side
+        for (flat in listOf(false, true)) {
+            val said = ArrayList<String>(); val w = World(nothing, object : Source by source { override fun map(z: Int, x: Int, y: Int) = hill }, null, { synchronized(said) { said += it } }, hasten = true)
+            w.level = 1; w.flat = flat; w.size(1280, 720, 0f, 0f, 1280f, 720f); w.clock = 1_750_000_000_000L
+            w.route = World.Line(DoubleArray(400) { Merc.lat(y0) }, DoubleArray(400) { Merc.lon(x0 + it * 10.0 / span) }, m)
+            fun pose(t: Double) { val d = 20 * t; w.moved(World.Pose(Merc.lat(y0), Merc.lon(x0 + d / span), 90.0, 20.0, 900_000 + d, t)) }
+            pose(0.0); for (i in 0 until 400) { w.frame(0.001 * (i + 1)); if (w.ready && !w.waiting) break; Thread.sleep(15) }
+            for (i in 1..((b + 200) / 20 * 30).toInt()) {
+                val t = i / 30.0; val d = 20 * t; if (i % 30 == 0) pose(t); w.frame(t)
+                if (d > a + 15 && d < b - 15) assertTrue("in it at $d m", w.low) else if (d < a - 15 || d > b + 15) assertTrue("not in it at $d m", !w.low)
+            }
+            w.close(); assertEquals(emptyList<String>(), said)
+        }
+    }
+
     @Test fun aStreetOverATunnelIsNotTheTunnel() {
         val from = 1350.0 / 4096; val north = 20.0 / 4096 * side; val r = java.util.Random(5); var n = 0; var all = 0
         under(from, 26, 12.0, north, { s, m -> spot(from, m, north + r.nextGaussian() * 3 - 2, s.toDouble(), 12.0) }, null, { m, t -> spot(from, m, north, t, 12.0) }) { _, _, _, low -> all++; if (low) n++ }

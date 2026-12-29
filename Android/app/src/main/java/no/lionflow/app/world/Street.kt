@@ -16,7 +16,7 @@ import kotlin.math.sin
 class Road(val id: Long, val x: Double, val y: Double, val dx: Double, val dy: Double, /** Metres to it from the place asked about. */ val d: Double,
     /** 1 when it is only driven that way, −1 only the other way, 0 both ways. */ val one: Int, /** From the middle to where one drives, in metres. */ val lane: Double, /** Two lanes or more the same way. */ val wide: Boolean,
     /** A drive or a car park, where there most likely is a real road too. */ val small: Boolean, /** Metres past the end of it. */ val past: Double,
-    /** In a tunnel: metres to where it comes out into the open ([FAR]: not known). */ val mouth: Double = FAR, /** In a tunnel that is no more than a passage under something. */ val short: Boolean = false) {
+    /** In a tunnel: metres to where it comes out into the open ([FAR]: not known). */ val mouth: Double = FAR, /** In a tunnel that is no more than a passage under something. */ val short: Boolean = false, /** In a tunnel: half the width of the road. */ val half: Double = 0.0) {
     /** It is a tunnel. */
     val under: Boolean get() = under(id)
     /** How far the way [head] is from the way one may drive here (0 to π). */
@@ -90,11 +90,11 @@ class Street(private val near: (x: Double, y: Double, r: Double) -> List<Road>, 
     /** Where one comes to, the way one drives there, and the metres that were left when there was no more road ([open]: as it came out of the tunnel, and not only because the map isn't there yet). */
     class Gone(val road: Road, val head: Double, val left: Double, val open: Boolean)
 
-    /** [m] metres on along the road from [from]. Out of a tunnel only when there is another one soon after. [metres]: the width of the map. */
-    fun along(from: Road, head: Double, m: Double, metres: Double): Gone {
+    /** [m] metres on along the road from [from]. Out of a tunnel only when there is another one soon after. [metres]: the width of the map. [back]: the other way, with the car still facing [head]. */
+    fun along(from: Road, head: Double, m: Double, metres: Double, back: Boolean = false): Gone {
         var r = from; var h = head; var left = m
         while (left > 1e-3) {
-            val d = min(left, 6.0); val s = r.way(h); val x = r.x + r.dx * s * d / metres; val y = r.y - r.dy * s * d / metres
+            val d = min(left, 6.0); val s = if (back) -r.way(h) else r.way(h); val x = r.x + r.dx * s * d / metres; val y = r.y - r.dy * s * d / metres
             var q = on(r.id, x, y, h) ?: return Gone(r, h, left, false)
             if (q.past > 0.3) {
                 val n = next(q, x, y, h)

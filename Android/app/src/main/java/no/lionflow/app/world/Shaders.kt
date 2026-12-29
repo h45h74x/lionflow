@@ -476,6 +476,66 @@ void main() { float a = aTint.a * 6.2832; float s = sin(a); float c = cos(a); ve
     const val DARK_CAR_V = HEAD + "layout(location=0) in vec3 aPos; uniform mat4 uVP; uniform mat4 uModel;\nvoid main() { gl_Position = uVP * uModel * vec4(aPos, 1.); }\n"
     const val DARK_F = HEAD + "void main() {}\n"
 
+    /** The inside of a tunnel. What each corner says: metres to the right of the middle, metres over the road, metres along, and 0 the road, 1 the walls and the roof, 2 the open end. */
+    const val HALL_V = HEAD + """
+layout(location=0) in vec3 aPos; layout(location=1) in vec4 aTex;
+uniform mat4 uVP; uniform vec3 uTile;
+out vec3 vP; out vec4 vT;
+void main() { vP = aPos + uTile; vT = aTex; gl_Position = uVP * vec4(vP, 1.); }
+"""
+    const val HALL_F = HEAD + LIGHT + """
+in vec3 vP; in vec4 vT;
+uniform vec4 uSize;    // half the road, half the tunnel, how high the walls stand, how high the roof is
+uniform vec3 uCentre;  // the line in the middle; none when it is black
+uniform float uExit;   // where it comes out, in metres along
+uniform vec3 uDay;     // the light out there
+uniform vec3 uCol; uniform vec3 uBand; // the route: its colour; whether it is there, metres to the right, and where the car is
+out vec4 o;
+float line(float x, float at, float w, float e) { return clamp((w - abs(x - at)) / e + .5, 0., 1.); }
+void main() {
+  vec3 dust = vec3(.060, .056, .050);
+  if (vT.w > 1.5) { o = done(uExit > 1e8 ? dust : uDay * 1.5, 1.); return; }
+  float x = vT.x; float z = vT.y; float s = vT.z; float es = max(fwidth(s), .001); float ex = max(fwidth(x), .001); float ez = max(fwidth(z), .001);
+  bool road = vT.w < .5;
+  // A lamp in the roof for every 14 metres.
+  float q = mod(s, 14.) - 7.; float up = uSize.w - z; vec3 l = vec3(0.); float far = smoothstep(4., 14., es);
+  for (int k = -1; k <= 1; k++) { float a = q + float(k) * 14.; float d2 = a * a * .8 + x * x * .6 + up * up + (road ? .6 : 3.5); float c = road ? up : max(abs(x) * .75, .8); l += vec3(1., .90, .74) * c * 30. / (d2 * sqrt(d2)); }
+  l = mix(l, vec3(1., .90, .74) * (road ? .75 : .55), far) + vec3(.075, .080, .095);
+  float n = texture(uNoise, vec2(s, road ? x : z + x) * .11).r; float n2 = texture(uNoise, vec2(s, road ? x : z - x) * .025).r;
+  vec3 c; vec3 own = vec3(0.);
+  if (road) {
+    c = vec3(.105, .108, .115) * (.75 + .5 * n) * (.85 + .3 * n2);
+    c = mix(c, vec3(.23, .23, .225), smoothstep(-ex, ex, abs(x) - uSize.x - .12));                                 // beside the road
+    float paint = line(abs(x), uSize.x - .22, .075, ex); vec3 col = vec3(.72);
+    float dash = mod(s, 12.); float on = mix(clamp((3. - dash) / es + .5, 0., 1.) * clamp(dash / es + .5, 0., 1.), .3, smoothstep(3., 9., es));
+    float mid = line(x, 0., .075, ex) * on * step(.01, dot(uCentre, vec3(1.)));
+    c = mix(c, col, paint * .85); c = mix(c, uCentre, mid);
+    if (uBand.x > .5) {
+      float b = abs(x - uBand.y) / 1.55; float past = smoothstep(uBand.z + 1., uBand.z - 1., s); float eb = ex / 1.55;
+      float in0 = clamp((1. - b) / eb + .5, 0., 1.); float rim = smoothstep(.74, .94, b);
+      float f = fract((s + b * 1.4) / 14.); float ef = max(es / 14., .001);
+      float arrow = smoothstep(0., ef, f) * smoothstep(.16 + ef, .16, f) * smoothstep(.86, .74, b) * smoothstep(.35, .06, ef);
+      own = (uCol * (.62 + .5 * rim) + vec3(1.1) * arrow * .8) * in0 * (1. - past); c *= 1. - in0 * (1. - past) * .85;
+    }
+  } else {
+    float roof = smoothstep(uSize.z - ez, uSize.z + ez, z);
+    float seam = 1. - .35 * line(mod(s, 6.), 3., .035, es) * (1. - smoothstep(.5, 2., es));
+    vec3 panel = vec3(.40, .415, .42) * (.90 + .2 * n2) * seam * (.72 + .28 * smoothstep(0., 1.1, z));
+    float n3 = texture(uNoise, vec2(s, z + x) * .43).r;
+    vec3 rock = vec3(.100, .098, .096) * (.62 + .5 * n + .35 * n3) * (.8 + .4 * n2);
+    c = mix(panel, rock, roof); c *= 1. - .6 * line(z, uSize.z, .06, ez);
+    // The lamps, and small lights along the wall.
+    float lamp = roof * line(x, 0., .20, ex) * mix(line(q, 0., 1.1, es), .16, smoothstep(5., 14., es)); own += vec3(1., .94, .80) * lamp * 7.;
+    float r = mod(s, 21.) - 10.5; own += vec3(1., .42, .05) * line(r, 0., .10, es) * line(z, .85, .06, ez) * 1.6 * (1. - smoothstep(.6, 2.5, es));
+  }
+  c = c * l * 1.25 + own;
+  // Daylight comes in from the end, and further off it is lost in the dust.
+  float out0 = max(uExit - s, 0.); c += uDay * (road ? .30 : .22) * exp(-out0 / 17.);
+  float d = length(vP - uEye); float f = 1. - exp(-pow(d / 190., 1.3));
+  o = done(mix(c, dust + uDay * .32 * exp(-out0 / 32.) * step(uExit, 1e8), f), 1.);
+}
+"""
+
     const val VEIL_V = HEAD + "layout(location=0) in vec2 aPos; void main() { gl_Position = vec4(aPos, 0., 1.); }\n"
     const val VEIL_F = HEAD + "uniform vec4 uCol; out vec4 o; void main() { o = uCol; }\n"
 }

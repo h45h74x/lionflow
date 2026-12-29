@@ -55,7 +55,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
     class Stop(val lat: Double, val lon: Double, val kind: Int)
     /** Where the car is. [along]: metres along the route, when it is on it. [at]: seconds, on the same clock as [frame]. [wrong]: how many metres wrong it may be. [car]: the speed the car itself tells right now, when it does. */
     class Pose(val lat: Double, val lon: Double, val heading: Double?, val speed: Double, val along: Double?, val at: Double, val wrong: Double = 8.0, val car: Double? = null)
-    companion object { private val SIDES = doubleArrayOf(1.0, -1.0); const val WAY = 0; const val CHARGER = 1; const val GOAL = 2; private const val FOV = 48.0; private const val SPRING = 1.7; private const val HOLD = 3.5; private const val PULL = 22.0; private const val PIPE = 4.0
+    companion object { private val SIDES = doubleArrayOf(1.0, -1.0); const val WAY = 0; const val CHARGER = 1; const val GOAL = 2; private const val FOV = 48.0; private const val SPRING = 1.7; private const val HOLD = 3.5; private const val PULL = 22.0; private const val PIPE = 4.0; private const val NONE = 1e18; private const val REACH = 480.0; private const val WALL = 2.9
         /** How much is drawn: 3 everything, 2 a little less, 1 for older phones, 0 for the weakest. */
         const val MOST = 3 }
 
@@ -99,12 +99,12 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         val tree get() = of("tree", Shaders.TREE_V, Shaders.TREE_F); val lamp get() = of("lamp", Shaders.LAMP_V, Shaders.LAMP_F); val pool get() = of("pool", Shaders.POOL_V, Shaders.POOL_F)
         val route get() = of("route", Shaders.ROUTE_V, Shaders.ROUTE_F); val car get() = of("car", Shaders.CAR_V, Shaders.CAR_F); val blob get() = of("blob", Shaders.BLOB_V, Shaders.BLOB_F)
         val arrow get() = of("arrow", Shaders.ARROW_V, Shaders.ARROW_F); val tube get() = of("tube", Shaders.TUBE_V, Shaders.TUBE_F); val sign get() = of("sign", Shaders.SIGN_V, Shaders.SIGN_F)
-        val sky get() = of("sky", Shaders.SKY_V, Shaders.SKY_F); val veil get() = of("veil", Shaders.VEIL_V, Shaders.VEIL_F)
+        val sky get() = of("sky", Shaders.SKY_V, Shaders.SKY_F); val veil get() = of("veil", Shaders.VEIL_V, Shaders.VEIL_F); val hall get() = of("hall", Shaders.HALL_V, Shaders.HALL_F)
         val darkSolid get() = of("solid shadow", Shaders.DARK_SOLID_V, Shaders.DARK_F); val darkTree get() = of("tree shadow", Shaders.DARK_TREE_V, Shaders.DARK_F)
         private val first = ArrayDeque<() -> Prog>(listOf({ ground }, { road }, { solid }, { tree }, { route }, { car }, { blob }, { sky }))
         /** Makes the next of those the first picture needs; true when all of them are there. */
         fun start(): Boolean { first.removeFirstOrNull()?.invoke(); return first.isEmpty() }
-        private val later = ArrayDeque<() -> Prog>(listOf({ arrow }, { veil }, { lamp }, { pool }, { tube }, { sign }))
+        private val later = ArrayDeque<() -> Prog>(listOf({ arrow }, { veil }, { hall }, { lamp }, { pool }, { tube }, { sign }))
         fun one() { later.removeFirstOrNull()?.invoke() }
     }
     private val full by lazy { Programs(false) }; private val simpler by lazy { Programs(true) }; private val simplest by lazy { Programs(true, true) }
@@ -367,7 +367,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         }
         private fun found(k: Key, t: TileData, f: RoadNet.Found, tube: Tube? = null): Road {
             val n = (1 shl TileBuild.NEAR) * t.size; val a = f.at
-            return Road((k.x.toLong() shl 40) or (k.y.toLong() shl 20) or f.road.toLong() or (if (tube != null) Road.UNDER else 0L), t.x.toDouble() / (1 shl TileBuild.NEAR) + a[0] / n, t.y.toDouble() / (1 shl TileBuild.NEAR) - a[1] / n, a[2], a[3], a[4], f.one, f.lane, f.wide, f.small, a[5], tube?.mouth(a[0], a[1]) ?: Road.FAR, tube?.short == true)
+            return Road((k.x.toLong() shl 40) or (k.y.toLong() shl 20) or f.road.toLong() or (if (tube != null) Road.UNDER else 0L), t.x.toDouble() / (1 shl TileBuild.NEAR) + a[0] / n, t.y.toDouble() / (1 shl TileBuild.NEAR) - a[1] / n, a[2], a[3], a[4], f.one, f.lane, f.wide, f.small, a[5], tube?.mouth(a[0], a[1]) ?: Road.FAR, tube?.short == true, tube?.half ?: 0.0)
         }
         /** The roads within [r] metres of a place on the flat map; the tunnels too with [under]. */
         fun roads(mx: Double, my: Double, r: Double, under: Boolean = false): List<Road> {
@@ -611,8 +611,12 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         // Further out it is looked at from higher up, as on a map.
         wantR += ((wantD - 60) / 500).coerceIn(0.0, 1.1)
         if (flat) { wantD = (170.0 + simV * 9) * far; wantR = 40.0 }
-        // In a tunnel it is looked at from above, as there is nothing to see from the road.
-        if (low && !flat) { wantD = (95.0 + simV * 2.2) * far; wantR = 2.1 }
+        // In a tunnel close behind the car, under the roof.
+        if (inside) { val back = (11.5 + simV * 0.09) * far.coerceIn(0.8, 1.25); var x = -sin(camHead) * back; var y = -cos(camHead) * back
+            // Behind it as the tunnel bends, so the walls are never in the way.
+            inHall()?.let { q -> x = 0.0; y = 0.0; for (k in -2..2) { val e = hallAt(q[0] - back + k * 2.0); x += (e[0] + e[2] * q[1] * 0.75) / 5; y += (e[1] + e[3] * q[1] * 0.75) / 5 } }
+            view(doubleArrayOf(x, y, 4.2)); indoors = true; return }
+        val first = first || indoors; indoors = false
         val k = if (first) 1.0 else 1 - exp(-dt * 1.7)
         dist += (wantD - dist) * k; ratio += (wantR - ratio) * k
         val ground = dist / sqrt(1 + ratio * ratio) * 1.08; var up = ground * ratio + 1.2
@@ -621,7 +625,12 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         var need = 0.0
         for (i in 1..4) { val f = i / 4.0; land(ex * f, ey * f)?.let { g -> need = max(need, (g - carZ + 2.5 - (1.0 + (up - 1.0) * f)) / f) } }
         lift += (max(0.0, need) - lift) * (if (first) 1.0 else 1 - exp(-dt * 3)); up += lift
-        cam = Mat.look(doubleArrayOf(ex, ey, up), doubleArrayOf(0.0, 0.0, 1.1))
+        view(doubleArrayOf(ex, ey, up))
+    }
+
+    /** Looks at the car from [eye], in metres from it. */
+    private fun view(eye: DoubleArray) {
+        cam = Mat.look(eye, doubleArrayOf(0.0, 0.0, 1.1))
         val cx = (fx0 + fx1) / 2 / w * 2 - 1; val cy = 1 - (fy0 + (fy1 - fy0) * (if (flat) 0.70 else 0.73)) / h * 2
         lensX = cx.toDouble(); lensY = cy.toDouble()
         vp = Mat.mul(Mat.lens(FOV, w.toDouble() / h, 1.4, 45_000.0, lensX, lensY), cam.matrix())
@@ -649,11 +658,14 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
             // Now that there is land, the car stands on it.
             drive(now, 0.0); aim(dt, true)
         }
-        tunnel(dt); aim(dt, first)
-        if (!lite) shadows()
+        tunnel(dt); if (inside) dig(now); aim(dt, first)
+        if (!lite && !inside) shadows()
         gl.bindFramebuffer(Gl.FRAMEBUFFER, screen); gl.viewport(0, 0, w, h)
         gl.depthMask(true); gl.colorMask(true); gl.disable(Gl.BLEND); gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.disable(Gl.CULL)
-        outside(now)
+        if (inside) hall() else outside(now)
+        // Into the dark and out into the light: over from one to the other in the middle of it.
+        val v = if (flat) 0.0 else if (inside) (1 - deep) * 2 else deep * 2
+        if (v > 0.01) { gl.enable(Gl.BLEND); gl.blendFunc(Gl.SRC_ALPHA, Gl.ONE_MINUS_SRC_ALPHA); gl.disable(Gl.DEPTH_TEST); val p = prog.veil.use(); if (low || look.dark) p.f("uCol", .015f, .02f, .03f, v.toFloat()) else p.f("uCol", .80f, .86f, .91f, v.toFloat()); square.draw(); gl.enable(Gl.DEPTH_TEST); gl.disable(Gl.BLEND) }
     }
 
     /** What is drawn on in the end (0: the screen itself). */
@@ -664,7 +676,8 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         p.f("uSun", sun[0].toFloat(), sun[1].toFloat(), sun[2].toFloat()); p.v3("uSunCol", sunCol); p.v3("uAmbUp", ambUp); p.v3("uAmbLow", ambLow); p.v3("uSkyTop", skyTop); p.v3("uSkyLow", skyLow); p.v3("uGlow", glow)
         p.f("uHaze", if (look.dark) 1.7e-4f else 1.15e-4f); p.f("uNight", night); p.f("uDir", sin(carHead).toFloat(), cos(carHead).toFloat()); p.f("uBeam", 1.5f)
         val s = shadowAt; p.f("uShadowOn", if (s != null && !lite) 1f else 0f); p.f("uShadowDot", if (level > 2) 1f / 2048f else 1f / 1024f)
-        if (s != null) p.m("uShadowM", Mat.mul(s.m, Mat.place((carX - s.x) * metres, -(carY - s.y) * metres, carZ - s.z, 0.0, 1.0)))
+        if (inside) { p.f("uSun", 0f, 0f, 1f); p.f("uSunCol", .62f, .56f, .47f); p.f("uAmbUp", .34f, .33f, .31f); p.f("uAmbLow", .16f, .16f, .16f); p.f("uSkyTop", .16f, .155f, .145f); p.f("uSkyLow", .20f, .195f, .185f); p.f("uGlow", 0f, 0f, 0f); p.f("uHaze", 0f); p.f("uNight", 1f); p.f("uShadowOn", 0f) }
+        else if (s != null) p.m("uShadowM", Mat.mul(s.m, Mat.place((carX - s.x) * metres, -(carY - s.y) * metres, carZ - s.z, 0.0, 1.0)))
         p.i("uNoise", 1); p.i("uShadow", 2)
         return p
     }
@@ -709,12 +722,14 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
             for (t in near) t.pools?.let { m -> tile(q, t); gl.bindVertexArray(m.near[0]); gl.drawElementsInstanced(Gl.TRIANGLES, 6, Gl.UINT, 0, m.n) }
             gl.blendFunc(Gl.SRC_ALPHA, Gl.ONE_MINUS_SRC_ALPHA)
         }
-        if (!low) { ribbon(false); blob() }
+        // Seen as on a map, a tunnel is a way over the dimmed land.
+        val map = low && flat
+        if (!map) { ribbon(false); blob() }
         gl.depthMask(true); gl.disable(Gl.BLEND)
 
         // Around the car on the screen, what stands in front of it is seen through.
         val c = project(0.0, 0.0, 1.0)
-        fun hole(p: Prog) { if (c == null || low) p.f("uHole", -9999f, -9999f, 1f, 0f) else p.f("uHole", (c[0] * .5f + .5f) * w, (c[1] * .5f + .5f) * h, h * .17f, c[2] - 3f) }
+        fun hole(p: Prog) { if (c == null || map) p.f("uHole", -9999f, -9999f, 1f, 0f) else p.f("uHole", (c[0] * .5f + .5f) * w, (c[1] * .5f + .5f) * h, h * .17f, c[2] - 3f) }
         gl.enable(Gl.CULL); gl.cullFace(Gl.BACK)
         val b = common(prog.solid); hole(b)
         for (t in near) { val s = t.solid ?: continue; tile(b, t); b.f("uRise", rise(t, now), houseReach); s.draw() }
@@ -741,10 +756,9 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
 
         gl.enable(Gl.BLEND); gl.blendFunc(Gl.SRC_ALPHA, Gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false)
         // Behind houses and hills the route shows faintly through.
-        if (!low) { gl.depthFunc(Gl.GREATER); ribbon(true); gl.depthFunc(Gl.LEQUAL) }
-        // In a tunnel the land over it is dimmed, and the way and the car lie on top of it.
-        if (deep > 0.01) { gl.disable(Gl.DEPTH_TEST); prog.veil.use().f("uCol", .015f, .02f, .035f, (deep * (if (look.dark) .42 else .50)).toFloat()); square.draw(); gl.enable(Gl.DEPTH_TEST) }
-        if (low) { gl.depthMask(true); gl.clear(Gl.DEPTH_BIT); gl.depthMask(false); if (below) tubes(); ribbon(false); blob() }
+        if (!map) { gl.depthFunc(Gl.GREATER); ribbon(true); gl.depthFunc(Gl.LEQUAL) }
+        if (flat && deep > 0.01) { gl.disable(Gl.DEPTH_TEST); prog.veil.use().f("uCol", .015f, .02f, .035f, (deep * (if (look.dark) .42 else .50)).toFloat()); square.draw(); gl.enable(Gl.DEPTH_TEST) }
+        if (map) { gl.depthMask(true); gl.clear(Gl.DEPTH_BIT); gl.depthMask(false); if (below) tubes(); ribbon(false); blob() }
         gl.depthMask(true); gl.disable(Gl.BLEND); car(); gl.enable(Gl.BLEND); gl.depthMask(false)
         arrow()
         gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA); beams()
@@ -819,10 +833,10 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
 
     private fun model(): FloatArray {
         // Never too small to be seen; tilted as the road is.
-        val k = max(1.12, if (flat) dist / 55.0 else dist / (25.0 + 20.0 * deep))
+        val k = max(1.12, if (flat) dist / 55.0 else if (inside) 1.0 else dist / 25.0)
         val a = road(sin(carHead) * 3, cos(carHead) * 3, carZ)?.get(0); val b = road(-sin(carHead) * 3, -cos(carHead) * 3, carZ)?.get(0)
         val m = Mat.place(0.0, 0.0, 0.06, carHead, k)
-        if (a != null && b != null && !low) { val s = ((a - b) / 6).coerceIn(-0.25, 0.25); m[6] = (s * k).toFloat() }
+        if (a != null && b != null && !(low && flat) && !inside) { val s = ((a - b) / 6).coerceIn(-0.25, 0.25); m[6] = (s * k).toFloat() }
         return m
     }
 
@@ -1030,6 +1044,107 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
     /** The car is in a tunnel. */
     val low: Boolean get() = under != null || below
 
+    /** The picture is from inside the tunnel now. */
+    private val inside get() = deep >= 0.5 && !flat
+    private var indoors = false
+
+    /** What is built of the tunnel around the car: where its metres are counted from, its middle ([hx], [hy], metres from there), and how far along each of them is. */
+    private var hall: Shape? = null; private var hallX = 0.0; private var hallY = 0.0; private var hx = DoubleArray(0); private var hy = DoubleArray(0); private var hs = DoubleArray(0)
+    private var hallFor: Line? = null; private var hallChanges = -1; private var dugAt = 0.0; private var hallEnd = NONE; private var hallHalf = 4.0; private var hallKind = 0
+
+    /** The middle of the built tunnel [s] metres along, in metres from the car, and which way right is there. */
+    private fun hallAt(s: Double): DoubleArray {
+        val i = hs.binarySearch(s).let { if (it >= 0) it else -it - 2 }.coerceIn(0, hs.size - 2); val vx = hx[i + 1] - hx[i]; val vy = hy[i + 1] - hy[i]; val l = hypot(vx, vy).coerceAtLeast(1e-6); val f = (s - hs[i]) / l
+        return doubleArrayOf(hx[i] + vx * f - (carX - hallX) * metres, hy[i] + vy * f + (carY - hallY) * metres, vy / l, -vx / l)
+    }
+
+    /** How far along the built tunnel the car is, and how far to the right of its middle. */
+    private fun inHall(): DoubleArray? {
+        val px = (carX - hallX) * metres; val py = -(carY - hallY) * metres; var best = 1e9; var at: DoubleArray? = null
+        for (i in 0 until hx.size - 1) {
+            val vx = hx[i + 1] - hx[i]; val vy = hy[i + 1] - hy[i]; val l2 = vx * vx + vy * vy; if (l2 < 1e-9) continue
+            val f = (((px - hx[i]) * vx + (py - hy[i]) * vy) / l2).coerceIn(0.0, 1.0); val ox = px - hx[i] - vx * f; val oy = py - hy[i] - vy * f; val d = hypot(ox, oy)
+            if (d < best) { best = d; at = doubleArrayOf(hs[i] + (hs[i + 1] - hs[i]) * f, (ox * vy - oy * vx) / sqrt(l2)) }
+        }
+        return at
+    }
+
+    /** Builds the tunnel from a little behind the car to some hundred metres ahead: along the route, or along the road the car is on. Level, as the map doesn't know how it goes up and down in there. */
+    private fun dig(now: Double) {
+        val r = route.takeIf { simAlong != null }; val at = inHall()
+        if (hall != null && r === hallFor && at != null && abs(at[1]) < hallHalf + 2 && at[0] - dugAt in -20.0..60.0 && (hallChanges == changes || now - hallTime < 1)) return
+        val road = if (r != null) here.roads(carX, carY, 14.0, true).filter { it.under && it.off(carHead) < 0.6 }.minByOrNull { it.d + it.off(carHead) * 9 } else bore ?: return
+        val back = ArrayList<DoubleArray>(); val on = ArrayList<DoubleArray>(); var end = NONE; val s0: Double
+        if (r != null) {
+            s0 = simAlong!!; val stop = (under?.second ?: r.end).let { if (it == Double.MAX_VALUE) r.end else it }
+            fun put(l: ArrayList<DoubleArray>, m: Double) { val q = r.soft(m); l += doubleArrayOf((q[0] - carX) * metres, -(q[1] - carY) * metres) }
+            var m = s0; while (m > max(0.0, s0 - 45)) { m -= 5; put(back, max(m, 0.0)) }
+            m = s0; while (true) { put(on, m); if (m >= stop) { end = stop; break }; if (m > s0 + REACH) break; m = min(stop, m + 5) }
+        } else {
+            s0 = if (hallFor == null && at != null) at[0] else 700.0
+            fun put(l: ArrayList<DoubleArray>, q: Road) { l += doubleArrayOf((q.x - carX) * metres, -(q.y - carY) * metres) }
+            val h0 = atan2(road!!.dx, road.dy).let { if (road.way(carHead) < 0) wrap(it + PI) else it }
+            var q: Road = road; var h = h0; var m = 0.0
+            while (m < 45) { val g = street.along(q, h, 5.0, metres, true); if (g.left > 0.01 || !g.road.under) break; q = g.road; h = g.head; m += 5; put(back, q) }
+            q = road; h = h0; m = 0.0; put(on, q)
+            while (m < REACH) { val g = street.along(q, h, 5.0, metres); if (g.left > 0.01) { if (g.open) end = s0 + m + 5 - g.left; break }; if (!g.road.under) { end = s0 + m + 5; break }; q = g.road; h = g.head; m += 5; put(on, q) }
+        }
+        // No further than it can be seen: a road that winds round and round would cross itself.
+        fun wind(l: ArrayList<DoubleArray>, most: Double): Boolean {
+            var sum = 0.0
+            for (i in 2 until l.size) { sum += wrap(atan2(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]) - atan2(l[i - 1][0] - l[i - 2][0], l[i - 1][1] - l[i - 2][1])); if (abs(sum) > most) { while (l.size > i + 1) l.removeAt(l.size - 1); return true } }
+            return false
+        }
+        if (wind(on, 2.4)) end = NONE
+        wind(back, 1.9)
+        if (on.size < 2 && back.isEmpty()) return
+        val p = ArrayList<DoubleArray>(); p += back.asReversed(); p += on
+        // Straight on at both ends, so neither the eye behind the car nor the car on its way out is in the open.
+        fun more(a: DoubleArray, b: DoubleArray, m: Double): DoubleArray { val l = hypot(a[0] - b[0], a[1] - b[1]).coerceAtLeast(1e-6); return doubleArrayOf(a[0] + (a[0] - b[0]) / l * m, a[1] + (a[1] - b[1]) / l * m) }
+        p.add(0, more(p[0], p[1], max(1.0, 30.0 - back.size * 5))); p += more(p[p.size - 1], p[p.size - 2], if (end == NONE) 1.0 else 16.0)
+        val n = p.size; hx = DoubleArray(n) { p[it][0] }; hy = DoubleArray(n) { p[it][1] }; hs = DoubleArray(n); hallX = carX; hallY = carY
+        // The metres along are the same as the last time, so the lamps stay where they are.
+        val mid = back.size + 1; hs[mid] = s0; for (i in mid + 1 until n) hs[i] = hs[i - 1] + hypot(hx[i] - hx[i - 1], hy[i] - hy[i - 1]); for (i in mid - 1 downTo 0) hs[i] = hs[i + 1] - hypot(hx[i + 1] - hx[i], hy[i + 1] - hy[i])
+        hallFor = r; dugAt = s0; hallChanges = changes; hallTime = now; hallEnd = if (end == NONE) NONE else hs[n - 2]
+        hallHalf = (road?.half ?: hallHalf).coerceIn(2.6, 9.0); hallKind = if (road == null) hallKind else if (road.one == 0) 1 else if (road.wide) 2 else 0
+        // Everything along the tunnel comes again after 8400 metres: counted from there, the numbers are small enough for the graphics chip.
+        hallBase = floor(s0 / 8400) * 8400
+        val wide = hallHalf + 1.1; val top = roof(); val v = Verts(n * 26 * 7); val ix = Idx(n * 120)
+        // Across: the road, then up the one wall, over and down the other.
+        val cross = ArrayList<DoubleArray>(); cross += doubleArrayOf(-wide, 0.0); cross += doubleArrayOf(wide, 0.0); cross += doubleArrayOf(wide, 0.0); cross += doubleArrayOf(wide, WALL)
+        for (k in 1..15) { val a = PI * k / 16; cross += doubleArrayOf(wide * cos(a), WALL + (top - WALL) * sin(a)) }
+        cross += doubleArrayOf(-wide, WALL); cross += doubleArrayOf(-wide, 0.0); val c = cross.size
+        for (i in 0 until n) {
+            val a = max(0, i - 1); val b = min(n - 1, i + 1); val l = hypot(hx[b] - hx[a], hy[b] - hy[a]).coerceAtLeast(1e-6); val rx = (hy[b] - hy[a]) / l; val ry = -(hx[b] - hx[a]) / l
+            for ((k, q) in cross.withIndex()) v.f(hx[i] + rx * q[0]).f(hy[i] + ry * q[0]).f(q[1]).f(q[0]).f(q[1]).f(hs[i] - hallBase).f(if (k < 2) 0f else 1f)
+            if (i > 0) for (k in 0 until c - 1) { if (k == 1) continue; val o = i * c + k; val u = o - c; ix.tri(u, u + 1, o); ix.tri(o, u + 1, o + 1) }
+        }
+        // The open end.
+        val e = (n - 1) * c; val f = v.n / 7
+        for (k in 0 until c) { val o = (e + k) * 7; for (j in 0..5) v.f(v.a[o + j].let { Float.fromBits(it) }); v.f(2f) }
+        for (k in 1 until c - 1) ix.tri(f, f + k, f + k + 1)
+        hall?.free(); hall = Shape(gl, v.buffer(), numbers(ix.a, ix.n), 28, listOf(Attr(0, 3, Gl.FLOAT, false, 0), Attr(1, 4, Gl.FLOAT, false, 12)), true)
+    }
+    private var hallTime = -1e9; private var hallBase = 0.0
+    private fun roof() = 5.4 + 0.22 * hallHalf
+
+    /** The picture from inside the tunnel: nothing but the tunnel itself, the way and the car. */
+    private fun hall() {
+        gl.clearColor(.03f, .03f, .03f, 1f); gl.clear(Gl.COLOR_BIT or Gl.DEPTH_BIT)
+        gl.activeTexture(Gl.TEXTURE0 + 1); gl.bindTexture(Gl.TEX2D, noise); gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEX2D, shadowMap()); gl.activeTexture(Gl.TEXTURE0)
+        gl.disable(Gl.CULL)
+        hall?.let { b ->
+            val p = common(prog.hall); p.f("uTile", ((hallX - carX) * metres).toFloat(), (-(hallY - carY) * metres).toFloat(), 0f)
+            p.f("uSize", hallHalf.toFloat(), (hallHalf + 1.1).toFloat(), WALL.toFloat(), roof().toFloat())
+            if (hallKind == 0) p.f("uCentre", 0f, 0f, 0f) else if (hallKind == 1 && look.yellow) p.f("uCentre", .78f, .52f, .06f) else p.f("uCentre", .72f, .72f, .72f)
+            p.f("uExit", if (hallEnd == NONE) 1e9f else (hallEnd - hallBase).toFloat()); if (look.dark) p.f("uDay", .035f, .045f, .075f) else p.f("uDay", 1.9f, 2.15f, 2.4f)
+            val s = simAlong; p.v3("uCol", col(look.accent, if (look.dark) 0.95 else 0.85)); p.f("uBand", if (s != null) 1f else 0f, side.toFloat(), ((s ?: 0.0) - hallBase).toFloat())
+            b.draw()
+        }
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.SRC_ALPHA, Gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); blob(); gl.depthMask(true); gl.disable(Gl.BLEND)
+        car()
+    }
+
     private var pipes: Shape? = null; private var pipesFor = -1; private var pipesX = 0.0; private var pipesY = 0.0
 
     /** The tunnels around the car, as grey roads over the dimmed land. */
@@ -1062,7 +1177,7 @@ class World(private val gl: Gl, source: Source, private val art: Art?, private v
         val s = simAlong; val was = under
         under = if (s == null) null else holes.firstOrNull { s > it.first && s < it.second } ?: was?.takeIf { it.second == Double.MAX_VALUE && holes.isEmpty() && s - ribbonFrom < 100 }
         below = s == null && bore?.short == false
-        deep = if (low) min(1.0, deep + dt / 0.7) else max(0.0, deep - dt / 0.7)
+        deep = if (low) min(1.0, deep + dt / 0.8) else max(0.0, deep - dt / 0.8)
     }
 
     /** The tunnels ahead on the route [first], as far as the land has been read: from and to, in metres along it ([Double.MAX_VALUE]: the end isn't known yet). */
