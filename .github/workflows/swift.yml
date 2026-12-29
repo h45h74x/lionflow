@@ -1,0 +1,18 @@
+name: Swift tests
+on:
+  push:
+    branches: [ "ci/**" ]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: iOS
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -e beta -e rc | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
+          set -o pipefail
+          swift test 2>&1 | tee test.log | grep -E "error:|failed|Executed|warning: unused|Compiling|Build complete" | tail -80
