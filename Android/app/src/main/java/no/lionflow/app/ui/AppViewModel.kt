@@ -294,7 +294,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         no.lionflow.app.model.ChargePower.setVin(v.vin)
         no.lionflow.app.widget.WidgetData.clear(getApplication())
         unreachableRetry?.cancel(); unreachableRetries = 0
-        _ui.update { it.copy(vehicle = v, status = null, carUnreachable = false, alerts = emptyList(), photoPath = settings.photoFor(v.vin)) }
+        _ui.update { it.copy(vehicle = v, status = null, carUnreachable = false, alerts = emptyList(), photoPath = settings.photoFor(v.vin), trips = emptyList(), tripsLoading = false, refreshing = false) }
+        tripsNone = false
         refresh()
     }
 
@@ -846,6 +847,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { s -> s.copy(status = s.status?.let { it.copy(lat = lat, lon = lon, heading = heading ?: it.heading, signalQuality = signal ?: it.signalQuality) }) }
     }
 
+    private var refreshRun = 0 // the newest refresh; an older one changes nothing
+
     fun refresh() {
         if (_ui.value.refreshing) return
         if (isDemo) {
@@ -854,6 +857,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         loadCustomerId()
+        val run = ++refreshRun
         viewModelScope.launch {
             _ui.update { it.copy(refreshing = true) }
             val profile = api.profile
@@ -866,7 +870,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!e.noData) throw e
                     // Peugeot sometimes loses track of a car for a while and answers "no car". For a car that has had
                     // live status, keep showing the last data and try again by itself.
-                    if (keepLastStatus(v, profile)) return@launch
+                    if (run != refreshRun || keepLastStatus(v, profile)) return@launch
                     missing = true
                     remote.addLog("status: the server has no live status for this car (${e.code})")
                     // No live status for this car: carry on with just what we know (trips, service) so the app is still usable.
@@ -875,7 +879,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val maint = try { api.maintenance(v) } catch (e: no.lionflow.app.api.ApiException) { if (missing) null else throw e }
                 // Reload cars can complete while the status request is in flight.
                 val selected = _ui.value.vehicle ?: v
-                if (profile != api.profile || selected.vin != v.vin) return@launch
+                if (run != refreshRun || profile != api.profile || selected.vin != v.vin) return@launch
                 val st = withTripFuel(applyHolds(no.lionflow.app.model.ChargePower.record(api.parseStatus(selected, raw, maint))), _ui.value.trips)
                 if (settings.value.smartMode.isNotEmpty() && !programsPending()) try { no.lionflow.app.work.SmartSchedule.syncFromCar(app(), st.programs) } catch (_: Exception) {}
                 val now = System.currentTimeMillis()
@@ -899,11 +903,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthExpiredException) {
-                if (profile != api.profile) return@launch
+                if (run != refreshRun || profile != api.profile) return@launch
                 _ui.update { it.copy(refreshing = false) }
                 sessionExpired(e)
             } catch (e: Exception) {
-                if (profile != api.profile) return@launch
+                if (run != refreshRun || profile != api.profile) return@launch
                 _ui.update { it.copy(refreshing = false) }
                 val msg = no.lionflow.app.api.Http.describe(e)
                 remote.addLog("refresh failed: $msg")
@@ -921,7 +925,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     toast(no.lionflow.app.ui.l10n.L10n.tr("Peugeot finds no car on this account that apps can reach. This usually means the car's connected services aren't active yet: check them in MyPeugeot. Once they are, the car shows up here by itself."))
                 } else toast("Couldn't update — $msg")
             } finally {
-                if (_ui.value.refreshing && api.profile == profile) _ui.update { it.copy(refreshing = false) }
+                if (run == refreshRun && _ui.value.refreshing && api.profile == profile) _ui.update { it.copy(refreshing = false) }
             }
         }
     }
@@ -1537,12 +1541,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** True when the brand's server said "no trips" on the first call: then the trips list explains it. */
     var tripsNone by androidx.compose.runtime.mutableStateOf(false)
 
+    private var tripsLoad = 0 // the newest load; an older one shows nothing
+
+    /** A load that a newer one replaced, or whose car is no longer selected: it shows nothing. */
+    private fun isOldLoad(load: Int, vin: String) = load != tripsLoad || _ui.value.vehicle?.vin != vin
+
+    /** However the newest load ends, nothing is loading any more. */
+    private fun endTripLoad(load: Int) { if (load == tripsLoad) _ui.update { it.copy(tripsLoading = false) } }
+
     fun loadTrips(daysAsked: Int = 30) {
         val days = maxOf(daysAsked, tripsDays).coerceAtMost(1100)
         tripsDays = days
         reloadRoutes()
         if (isDemo) { _ui.update { it.copy(trips = no.lionflow.app.demo.Demo.trips(), tripsLoading = false) }; return }
         val v = _ui.value.vehicle ?: return
+        val load = ++tripsLoad
         viewModelScope.launch {
             _ui.update { it.copy(tripsLoading = true) }
             try {
@@ -1550,6 +1563,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val vehicle = _ui.value.vehicle?.takeIf { it.vin == v.vin } ?: v
                 // With "Keep trip history" on, trips saved earlier are added to what the server still has.
                 val raw = if (settings.value.keepTrips) no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, res.trips) else res.trips
+                if (isOldLoad(load, v.vin)) return@launch
                 if (raw.size > res.trips.size) remote.addLog("trips: ${raw.size - res.trips.size} more from the history saved on this phone")
                 val parsed = api.parseTrips(vehicle, raw, settings.value.fuelUnitMl)
                 val fuel = fuelFigures(raw)
@@ -1574,10 +1588,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(trips = merged, tripsLoading = false, status = it.status?.let { st -> withTripFuel(st, merged) }) }
                 autoTagNow()
             } catch (e: Exception) {
+                if (isOldLoad(load, v.vin)) return@launch
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
                 val saved = if (settings.value.keepTrips) try { api.parseTrips(v, no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, emptyList()), settings.value.fuelUnitMl) } catch (_: Exception) { emptyList() } else emptyList()
                 _ui.update { it.copy(tripsLoading = false, trips = withCarTrips((saved + loadImportedTrips()).distinctBy { t -> t.id }).sortedByDescending { t -> t.startMillis ?: 0L }) }
                 toast("Couldn't load trips — ${no.lionflow.app.api.Http.describe(e)}")
+            } finally {
+                endTripLoad(load)
             }
         }
     }
