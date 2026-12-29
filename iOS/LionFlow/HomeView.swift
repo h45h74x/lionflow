@@ -431,7 +431,7 @@ private struct QuietCarCard: View {
                             T("The car hasn't sent new data").font(LfType.label).foregroundColor(c.text)
                             T("Last report \(minutesAgo(at, ui.now)). LionFlow shows what the car last sent to the carmaker's server. If the official app has no new data either, the car's connection is asleep or the carmaker's service has a problem, and no app can fix that from the phone.")
                                 .font(LfType.tiny).foregroundColor(c.muted)
-                            T("A short drive, or locking and unlocking with the key, usually wakes it up. If it lasts for days, ask your dealer to check the car's connected services.")
+                            T("A drive of at least 15 minutes without a break usually wakes it up. Several short drives may not be enough. Locking and unlocking with the key can help too. If it lasts for days, ask your dealer to check the car's connected services.")
                                 .font(LfType.tiny).foregroundColor(c.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

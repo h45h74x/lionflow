@@ -337,7 +337,7 @@ private fun QuietCarCard(vm: AppViewModel, ui: UiState) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("The car hasn't sent new data", style = Type.label, color = c.text)
                 Text("Last report ${minutesAgo(at, ui.now)}. LionFlow shows what the car last sent to the carmaker's server. If the official app has no new data either, the car's connection is asleep or the carmaker's service has a problem, and no app can fix that from the phone.", style = Type.tiny, color = c.muted)
-                Text("A short drive, or locking and unlocking with the key, usually wakes it up. If it lasts for days, ask your dealer to check the car's connected services.", style = Type.tiny, color = c.muted)
+                Text("A drive of at least 15 minutes without a break usually wakes it up. Several short drives may not be enough. Locking and unlocking with the key can help too. If it lasts for days, ask your dealer to check the car's connected services.", style = Type.tiny, color = c.muted)
             }
             Text("OK", style = Type.label, color = c.accentInk, modifier = Modifier.clickable { hidden = true }.padding(8.dp))
         }
