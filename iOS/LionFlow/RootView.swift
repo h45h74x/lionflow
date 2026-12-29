@@ -46,6 +46,7 @@ struct RootView: View {
         // Nothing is sent to a real car in demo mode, and the sample car has no security code to ask for.
         if model.isDemo { action(); return }
         model.prewakeForAction() // wake the car while the user confirms
+        let action = model.forShownCar(action) // the car can be switched while the question is open
         let s = model.prefs
         if !s.remoteConfirm {
             action()

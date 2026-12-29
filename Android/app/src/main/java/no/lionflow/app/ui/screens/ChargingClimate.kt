@@ -212,7 +212,7 @@ fun ClimateScreen(vm: AppViewModel, ui: UiState, s: AppSettings, wide: Boolean) 
             }
         }
 
-        if (vm.remoteReady && st?.energyType != "Fuel") CampModeCard(st?.batteryPct)
+        if (vm.remoteReady && st?.energyType != "Fuel") CampModeCard(vm, st?.batteryPct)
         if (vm.remoteReady) PreheatSchedules(vm, ui) else RemoteSetupHint(vm)
 
         // Weather where you are
@@ -346,7 +346,7 @@ private fun CampPick(label: String, value: String, options: List<Pair<String, ()
 
 /** Camp mode: LionFlow keeps starting pre-heating again so the cabin stays warm or cool for hours. */
 @Composable
-private fun CampModeCard(batteryPct: Double?) {
+private fun CampModeCard(vm: AppViewModel, batteryPct: Double?) {
     val c = LocalLf.current
     val confirm = LocalConfirm.current
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as no.lionflow.app.LionFlowApp
@@ -362,10 +362,12 @@ private fun CampModeCard(batteryPct: Double?) {
         ) { want ->
             if (want) confirm("Start camp mode") {
                 no.lionflow.app.work.CampMode.start(app); on = true
-            } else scope.launch {
-                on = false
-                no.lionflow.app.work.CampMode.stop(app, "turned off", stopClimate = true)
-            }
+            } else vm.forShownCar {     // no question, but the same check: stop() acts on the stored car
+                scope.launch {
+                    on = false
+                    no.lionflow.app.work.CampMode.stop(app, "turned off", stopClimate = true)
+                }
+            }()
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // A drop-down menu, like the ones in Settings.

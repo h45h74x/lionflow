@@ -6,6 +6,7 @@ import XCTest
 final class AppModelTests: XCTestCase {
     private var suite = ""
     private var realSession: URLSession?
+    private var services: AppServices?
     private var dir = URL(fileURLWithPath: NSTemporaryDirectory())
 
     override func setUp() {
@@ -108,7 +109,10 @@ final class AppModelTests: XCTestCase {
         s.secure.put(StellantisApi.kExpires, String(nowMillis() + 3_600_000))
         s.secure.put(StellantisApi.kVehicles, JSONArray([carA, carB].map { $0.toJson() }).toString())
         s.secure.put(RemoteControl.kPin, "1234")
+        s.secure.put(RemoteControl.kOtp, "{}") // remote control is set up; the tests answer for the car
+        services = s
         let m = makeModel(s)
+        m.refreshSoonMillis = []
         m.refresh()
         let kept = dir.appendingPathComponent("files/last_status_\(carA.vin).json").path
         await until("car A") {
@@ -260,6 +264,118 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.ui.trips.map { $0.id }, ["trip-new"])
     }
 
+    // MARK: "Just locked" and "just pre-heated" belong to one car
+
+    /// A report from before any command: unlocked, not pre-heating. `km` tells the cars apart.
+    private func answerReport(_ path: String, km: Int) {
+        FakeServer.answer(path, "{\"updatedAt\": \"2020-01-01T00:00:00Z\", \"odometer\": {\"mileage\": \(km)}, \"doorsState\": {\"lockedStates\": [\"Unlocked\"]}, \"preconditioning\": {\"airConditioning\": {\"status\": \"Disabled\"}}, \"energies\": [{\"type\": \"Electric\", \"level\": 50}], \"lastPosition\": {\"geometry\": {\"coordinates\": [1, 2]}}}")
+    }
+
+    @MainActor private func onParkedCarA() async -> AppModel {
+        let m = await onCarA()
+        answerReport(statusA, km: 111)
+        answerReport(statusB, km: 222)
+        await readAgain(m)
+        return m
+    }
+
+    @MainActor private func readAgain(_ m: AppModel) async {
+        m.refresh()
+        await until("read again") { !m.ui.refreshing }
+    }
+
+    @MainActor private func send(_ m: AppModel) async {
+        m.sendLock = { _, _ in .success }
+        m.lockCar(true)
+        await until("lock answered") { m.ui.commandInProgress == nil }
+    }
+
+    /// "Already running" shows pre-heating as on, without the minutes of checking that follow a success.
+    @MainActor private func heatAlreadyRunning(_ m: AppModel) async {
+        m.sendPreconditioning = { _, _, _ in .failed("Pre-heating is already running") }
+        m.preconditioning(true)
+        await until("pre-heating answered") { m.ui.commandInProgress == nil }
+    }
+
+    @MainActor private func switchToB(_ m: AppModel) async {
+        m.selectVehicle(carB)
+        await until("car B") { m.ui.status?.odometerKm == 222 && !m.ui.refreshing }
+    }
+
+    @MainActor func testALockedCarStaysShownAsLockedWhileItsReportLags() async {
+        let m = await onParkedCarA()
+        await send(m)
+        await readAgain(m)
+        XCTAssertEqual(m.ui.status?.locked, true)
+    }
+
+    @MainActor func testTheOtherCarIsNotShownAsLockedOrPreheating() async {
+        let m = await onParkedCarA()
+        await send(m)
+        await heatAlreadyRunning(m)
+        await switchToB(m)
+        XCTAssertEqual(m.ui.status?.locked, false)
+        XCTAssertEqual(m.ui.status?.preconditioningOn, false)
+    }
+
+    /// A second signed-in account with one unlocked car.
+    private func addSecondAccount() -> Vehicle {
+        let s = services!
+        let carC = Vehicle(id: "id-c", vin: "VR3TESTCAR000000C", motorization: "Electric", brand: "Peugeot", pictureUrl: nil, maintenanceHref: nil)
+        s.settings.saveAccounts([SettingsStore.Account(id: "", brand: "peugeot", country: "NO"), SettingsStore.Account(id: "a2", brand: "peugeot", country: "NO")])
+        s.secure.put(StellantisApi.kRefresh, "refresh-token", "a2")
+        s.secure.put(StellantisApi.kAccess, "access-token", "a2")
+        s.secure.put(StellantisApi.kExpires, String(nowMillis() + 3_600_000), "a2")
+        s.secure.put(StellantisApi.kVehicles, JSONArray([carC.toJson()]).toString(), "a2")
+        answerReport("/vehicles/id-c/status", km: 333)
+        return carC
+    }
+
+    @MainActor func testTheOtherAccountsCarIsNotShownAsLockedOrPreheating() async {
+        let m = await onParkedCarA()
+        let carC = addSecondAccount()
+        await send(m)
+        await heatAlreadyRunning(m)
+        m.switchTo("a2", carC.vin)
+        m.refresh()
+        await until("car C") { m.ui.status?.odometerKm == 333 && !m.ui.refreshing }
+        XCTAssertEqual(m.ui.status?.locked, false)
+        XCTAssertEqual(m.ui.status?.preconditioningOn, false)
+    }
+
+    @MainActor func testReloadingTheCarsKeepsTheLockOfTheCarThatStays() async {
+        let m = await onParkedCarA()
+        await send(m)
+        let cars = [carA, carB].map { "{\"id\": \"\($0.id)\", \"vin\": \"\($0.vin)\", \"motorization\": \"Thermal\", \"brand\": \"Opel\"}" }
+        FakeServer.answer("/user/vehicles?", "{\"_embedded\": {\"vehicles\": [\(cars.joined(separator: ", "))]}}")
+        m.reloadVehicles()
+        await until("cars reloaded") { !m.ui.reloadingVehicles }
+        await readAgain(m)
+        XCTAssertEqual(m.ui.status?.odometerKm, 111)
+        XCTAssertEqual(m.ui.status?.locked, true)
+    }
+
+    @MainActor func testTheNextAccountsCarIsNotShownAsLockedAfterSigningOut() async {
+        let m = await onParkedCarA()
+        _ = addSecondAccount()
+        await send(m)
+        m.signOut()
+        m.refresh()
+        await until("car C") { m.ui.status?.odometerKm == 333 && !m.ui.refreshing }
+        XCTAssertEqual(m.ui.status?.locked, false)
+    }
+
+    @MainActor func testACarThatReloadingTheCarsDropsDoesNotLeaveItsLockBehind() async {
+        let m = await onParkedCarA()
+        await send(m)
+        FakeServer.answer("/user/vehicles?", "{\"_embedded\": {\"vehicles\": [{\"id\": \"id-b\", \"vin\": \"\(carB.vin)\", \"motorization\": \"Thermal\", \"brand\": \"Opel\"}]}}")
+        m.reloadVehicles()
+        await until("car B") { m.ui.vehicle?.vin == carB.vin }
+        await readAgain(m)
+        XCTAssertEqual(m.ui.status?.odometerKm, 222)
+        XCTAssertEqual(m.ui.status?.locked, false)
+    }
+
     @MainActor func testStartsSignedOutAndDemoComesAndGoes() async {
         let m = makeModel()
         XCTAssertEqual(m.ui.phase, .signedOut)
@@ -298,6 +414,35 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(m.ui.status)
         XCTAssertTrue(m.ui.trips.isEmpty)
         XCTAssertTrue(ChargeLog.sessions.isEmpty)
+    }
+
+    /// Face ID or the security code can still be asked for one car when the watch has switched to the next one.
+    @MainActor func testAConfirmedActionOnlyRunsForTheCarItWasAskedFor() {
+        let services = makeServices()
+        let cars = ["VIN-A", "VIN-B"].map { Vehicle(id: $0, vin: $0, motorization: "Electric", brand: "Peugeot", pictureUrl: nil, maintenanceHref: nil).toJson() }
+        services.secure.put(StellantisApi.kRefresh, "refresh-token")
+        services.secure.put(RemoteControl.kPin, "1234")     // locked: nothing is fetched
+        let model = AppModel(services)
+        var ran = 0
+
+        // Asked before a car was read: that is no switch.
+        let early = model.forShownCar { ran += 1 }
+        services.secure.put(StellantisApi.kVehicles, JSONArray(cars).toString())
+        model.switchToNextCar()
+        XCTAssertNotNil(model.ui.vehicle)
+        early()
+        XCTAssertEqual(ran, 1)
+
+        model.forShownCar { ran += 1 }()
+        XCTAssertEqual(ran, 2)
+
+        let confirmed = model.forShownCar { ran += 1 }
+        let asked = model.ui.vehicle?.vin
+        model.switchToNextCar()
+        XCTAssertNotEqual(model.ui.vehicle?.vin, asked)
+        confirmed()
+        XCTAssertEqual(ran, 2)
+        XCTAssertEqual(model.ui.message, "The car was switched. Tap again.")
     }
 
     @MainActor func testDemoCommandsChangeTheSampleCar() async {
