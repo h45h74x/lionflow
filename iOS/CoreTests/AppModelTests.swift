@@ -112,6 +112,35 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(ChargeLog.sessions.isEmpty)
     }
 
+    /// Face ID or the security code can still be asked for one car when the watch has switched to the next one.
+    @MainActor func testAConfirmedActionOnlyRunsForTheCarItWasAskedFor() {
+        let services = makeServices()
+        let cars = ["VIN-A", "VIN-B"].map { Vehicle(id: $0, vin: $0, motorization: "Electric", brand: "Peugeot", pictureUrl: nil, maintenanceHref: nil).toJson() }
+        services.secure.put(StellantisApi.kRefresh, "refresh-token")
+        services.secure.put(RemoteControl.kPin, "1234")     // locked: nothing is fetched
+        let model = AppModel(services)
+        var ran = 0
+
+        // Asked before a car was read: that is no switch.
+        let early = model.forShownCar { ran += 1 }
+        services.secure.put(StellantisApi.kVehicles, JSONArray(cars).toString())
+        model.switchToNextCar()
+        XCTAssertNotNil(model.ui.vehicle)
+        early()
+        XCTAssertEqual(ran, 1)
+
+        model.forShownCar { ran += 1 }()
+        XCTAssertEqual(ran, 2)
+
+        let confirmed = model.forShownCar { ran += 1 }
+        let asked = model.ui.vehicle?.vin
+        model.switchToNextCar()
+        XCTAssertNotEqual(model.ui.vehicle?.vin, asked)
+        confirmed()
+        XCTAssertEqual(ran, 2)
+        XCTAssertEqual(model.ui.message, "The car was switched. Tap again.")
+    }
+
     @MainActor func testDemoCommandsChangeTheSampleCar() async {
         let m = makeModel()
         m.startDemo()

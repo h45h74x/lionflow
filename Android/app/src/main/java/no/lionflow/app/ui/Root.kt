@@ -94,8 +94,9 @@ fun LionFlowRoot(vm: AppViewModel, activity: Platform) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var pinFor by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
-    val confirm: (String, () -> Unit) -> Unit = { label, action ->
+    val confirm: (String, () -> Unit) -> Unit = { label, asked ->
         vm.prewakeForAction() // wake the car while the user confirms
+        val action = vm.forShownCar(asked)     // the car can be switched while the question is open
         when {
             !settings.remoteConfirm -> action()
             settings.remoteBioOnly && platform.biometricAvailable -> platform.authenticate(

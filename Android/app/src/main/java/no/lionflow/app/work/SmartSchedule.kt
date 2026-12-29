@@ -120,6 +120,7 @@ object SmartSchedule {
         val due = desired.mapNotNull { p -> nextOccurrence(p, now)?.takeIf { it - now <= 65 * 60_000L && (s.smartPlugged || evaluated.optLong(p.slot.toString()) != it) }?.let { p to it } }
         if (due.isEmpty()) return null
         val vehicle = app.api.cachedVehicle() ?: return null
+        val car = app.remote.target()   // the programs sent below are this car's
         val st = app.api.readStatus(vehicle)
         val lat = st.lat ?: return null; val lon = st.lon ?: return null
         val weather = WeatherApi.forecast(lat, lon)
@@ -141,7 +142,7 @@ object SmartSchedule {
         app.settings.setRaw(K_OFF, off.joinToString(","))
         val send = effective(app, desired)
         app.remote.warmUp()
-        val r = app.remote.preconditioning(st.preconditioningOn, VehicleStatus.programsJsonOf(send))
+        val r = app.remote.preconditioning(st.preconditioningOn, VehicleStatus.programsJsonOf(send), car = car)
         if (r is no.lionflow.app.api.CommandResult.Failed) { app.settings.setRaw(K_EVAL, ""); return null }
         ChargePower.setPendingPrograms(send)
         return text

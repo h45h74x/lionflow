@@ -201,4 +201,79 @@ final class RemoteTests: XCTestCase {
         remote.disconnect()
         car.disconnect()
     }
+
+    /// Signed in with two cars and a second account, and a remote-control token that is still good.
+    private func twoCars(_ cid: String) -> (SecureStore, StellantisApi) {
+        let secure = SecureStore(MemorySecrets())
+        let name = "lionflow-target-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        let api = StellantisApi(secure, SettingsStore(defaults))
+        let cars = ["VIN-A", "VIN-B"].map { Vehicle(id: $0, vin: $0, motorization: "Electric", brand: "Peugeot", pictureUrl: nil, maintenanceHref: nil).toJson() }
+        secure.put(StellantisApi.kCustomer, cid)
+        secure.put(StellantisApi.kVehicles, JSONArray(cars).toString())
+        secure.put(StellantisApi.kSelected, "VIN-A")
+        secure.put(RemoteControl.kMqttAccess, "token-1")
+        secure.put(RemoteControl.kMqttExp, String(nowMillis() + 3_600_000))
+        secure.put(RemoteControl.kOtp, "{}")
+        return (secure, api)
+    }
+
+    func testThePreheatingChecksEndQuietlyForAnotherCar() async {
+        let (secure, api) = twoCars("cid")
+        let remote = RemoteControl(api, secure)
+        remote.pause = { _ in }
+        let car = remote.target()
+        secure.put(StellantisApi.kSelected, "VIN-B")
+        let stopped = await remote.confirmPreconditioningStopped(car, sentAt: 0) { JSONObject() }
+        XCTAssertTrue(stopped)
+        let started = await remote.confirmPreconditioningStarted(car, sentAt: 0)
+        XCTAssertNil(started)
+        XCTAssertFalse(remote.log.contains { $0.contains("sent") })
+    }
+
+    /// Needs the local MQTT server, like the test above.
+    func testACommandKeepsItsCarAndAccount() async throws {
+        let car = try await connected()
+        let cid = "target\(ProcessInfo.processInfo.processIdentifier)"
+        let (secure, api) = twoCars(cid)
+        let lock = NSLock()
+        var vins: [String] = []
+        var switchAccount = false
+        car.onMessage = { topic, payload in
+            guard let j = try? JSONObject(String(decoding: payload, as: UTF8.self)) else { return }
+            lock.lock()
+            vins.append(j.optString("vin"))
+            let first = vins.count == 1
+            let account = switchAccount
+            lock.unlock()
+            // The first try gets "the car didn't answer", after another car or account is picked: it is sent again.
+            if first { if account { secure.profile = "other" } else { secure.put(StellantisApi.kSelected, "VIN-B") } }
+            let answer = JSONObject().put("return_code", first ? "300" : "0").put("correlation_id", j.optString("correlation_id"))
+            Task { try? await car.publish("psa/RemoteServices/to/cid/\(cid)/Doors", Array(answer.toString().utf8)) }
+        }
+        try await car.subscribe("psa/RemoteServices/from/cid/\(cid)/#")
+        let saved = RemoteControl.broker
+        RemoteControl.broker = ("127.0.0.1", Self.port, false)
+        defer { RemoteControl.broker = saved }
+        let remote = RemoteControl(api, secure)
+
+        let kept = await remote.lock(true)
+        XCTAssertEqual(kept, .success)
+        lock.lock()
+        XCTAssertEqual(vins, ["VIN-A", "VIN-A"])
+        vins = []
+        switchAccount = true
+        lock.unlock()
+
+        secure.put(StellantisApi.kSelected, "VIN-A")
+        let refused = await remote.lock(true)
+        guard case .failed = refused else { return XCTFail("sent for another account: \(refused)") }
+        lock.lock()
+        XCTAssertEqual(vins, ["VIN-A"])
+        lock.unlock()
+
+        remote.disconnect()
+        car.disconnect()
+    }
 }
