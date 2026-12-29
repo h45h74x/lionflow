@@ -5,7 +5,7 @@ import no.lionflow.app.data.SecureStore
 
 /** Encrypted storage in its own prefs file, so signing out (which clears "lf_secure") never touches it. */
 class SecureBtStorage(ctx: Context, file: String = FILE) : BtStorage {
-    private val store = SecureStore(ctx, file)
+    private val store = SecureStore(ctx, file, large = true)
 
     @Synchronized override fun get(key: String): String? {
         val stored = store.stored(key) != null

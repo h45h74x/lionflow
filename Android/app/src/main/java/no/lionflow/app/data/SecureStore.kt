@@ -6,24 +6,31 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.io.IOException
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Small encrypted key/value store. Values are encrypted with AES-256-GCM using a key
  * that lives in the Android Keystore (hardware-backed where the phone supports it),
  * so tokens, the OTP state and the security code never sit on disk in plain text.
+ *
+ * With [large], each value has an AES key of its own and only that key goes through the Keystore: Android 9 encrypts
+ * values above about 114-228 kB without an error and can't read them back.
  */
-class SecureStore internal constructor(context: Context, file: String, private val keys: Keys, private val pause: () -> Unit = { Thread.sleep(250) }) {
-    constructor(context: Context, file: String = MAIN_FILE) : this(context, file, AndroidKeys)
+class SecureStore internal constructor(context: Context, file: String, private val keys: Keys, private val large: Boolean = false, private val pause: () -> Unit = { Thread.sleep(250) }) {
+    constructor(context: Context, file: String = MAIN_FILE, large: Boolean = false) : this(context, file, AndroidKeys, large)
 
     companion object {
         const val MAIN_FILE = "lf_secure"
         const val DOOR_FILE = "lf_door_secure"
         const val BT_FILE = "lf_bluetooth"
         const val BT_BACKUP_FILE = "lf_bluetooth_trip_backup"
+        /** Starts a value stored with [large]; ':' is not in Base64, so no value of the other form starts like this. */
+        private const val V1 = "v1:"
         /** Every file whose values are encrypted with the one key: a new key makes all of them unreadable. */
         val FILES = listOf(MAIN_FILE, DOOR_FILE, BT_FILE, BT_BACKUP_FILE)
         private val KEY_LOCK = Any()
@@ -43,6 +50,16 @@ class SecureStore internal constructor(context: Context, file: String, private v
         cipher.init(Cipher.ENCRYPT_MODE, key)
         return cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
     }
+
+    private fun open(key: SecretKey, sealed: String): String {
+        val bytes = decode(sealed)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))
+        return String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
+    }
+
+    private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    private fun decode(text: String) = Base64.decode(text, Base64.NO_WRAP)
 
     /**
      * Encrypts [value], making the key first if there is none. A missing key with stored values may well be a passing
@@ -96,8 +113,12 @@ class SecureStore internal constructor(context: Context, file: String, private v
         vital: Boolean = false, strict: Boolean = false, signIn: Boolean = false, onlyIf: () -> Boolean = { true },
     ): Boolean {
         // Encrypted before the lock: a write that waits for the key store must not hold up reads.
-        val sealed = value?.let { encrypt(it, vital, signIn) }
-        val out = sealed?.let { Base64.encodeToString(it.first, Base64.NO_WRAP) }
+        val own = if (large && value != null) ByteArray(32).also { SecureRandom().nextBytes(it) } else null
+        val sealed = value?.let { encrypt(own?.let(::encode) ?: it, vital, signIn) }
+        val out = sealed?.let {
+            if (own == null) encode(it.first)
+            else V1 + encode(it.first) + ":" + encode(seal(SecretKeySpec(own, "AES"), value!!))
+        }
         val write = {
             synchronized(this) {
                 if (!onlyIf()) false else {
@@ -151,12 +172,10 @@ class SecureStore internal constructor(context: Context, file: String, private v
     fun get(name: String, prof: String = profile): String? {
         val raw = prefs.getString(k(name, prof), null) ?: return null
         return try {
-            val bytes = Base64.decode(raw, Base64.NO_WRAP)
-            val iv = bytes.copyOfRange(0, 12)
-            val body = bytes.copyOfRange(12, bytes.size)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, keys.find() ?: return null, GCMParameterSpec(128, iv))
-            String(cipher.doFinal(body), Charsets.UTF_8)
+            val key = keys.find() ?: return null
+            if (!raw.startsWith(V1)) return open(key, raw)
+            val (own, body) = raw.removePrefix(V1).split(':')
+            open(SecretKeySpec(decode(open(key, own)), "AES"), body)
         } catch (e: Exception) {
             null
         }

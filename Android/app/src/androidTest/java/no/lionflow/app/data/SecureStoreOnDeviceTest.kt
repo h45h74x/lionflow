@@ -73,6 +73,12 @@ class SecureStoreOnDeviceTest {
         assertEquals("secret æøå", SecureStore(context).get("a"))
     }
 
+    @Test fun aValueOfOneMegabyteIsReadBack() {
+        val big = "trip øæå €😀 ".repeat(80_000)
+        SecureStore(context, SecureStore.BT_FILE, large = true).put("trips", big, strict = true)
+        assertEquals(big, SecureStore(context, SecureStore.BT_FILE, large = true).get("trips"))
+    }
+
     @Test fun onlySignInReplacesUnusableKey() {
         val store = SecureStore(context)
         store.put("old", "before")

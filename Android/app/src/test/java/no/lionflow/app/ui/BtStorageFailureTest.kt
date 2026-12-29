@@ -80,6 +80,11 @@ class BtStorageFailureTest {
         assertEquals(before, prefs.all)
     }
 
+    @Test fun theBluetoothStorageKeepsLargeValuesOutOfTheKeyStore() {
+        store.merge(vin, trip(1), null, 1)
+        assertTrue(prefs.all.isNotEmpty() && prefs.all.values.all { it.toString().startsWith("v1:") })
+    }
+
     @Test fun anUnreadableHistoryIsNotOverwritten() {
         store.merge(vin, trip(1), null, 1)
         val restore = garble("snap:$vin")
