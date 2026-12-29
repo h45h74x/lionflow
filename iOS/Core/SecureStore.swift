@@ -6,7 +6,8 @@ import Security
 /** Where secrets are kept. The app uses the Keychain; tests use memory. */
 protocol SecretBackend: AnyObject {
     func read(_ key: String) -> String?
-    func write(_ key: String, _ value: String?)
+    /** False when the value could not be stored (or removed); what was there before then stays. */
+    @discardableResult func write(_ key: String, _ value: String?) -> Bool
     func keys() -> [String]
     /** True when the item is there but can't be read right now (e.g. the Keychain before the first unlock). */
     func unreadable(_ key: String) -> Bool
@@ -20,7 +21,7 @@ final class MemorySecrets: SecretBackend {
     private var map: [String: String] = [:]
     private let lock = NSLock()
     func read(_ key: String) -> String? { lock.lock(); defer { lock.unlock() }; return map[key] }
-    func write(_ key: String, _ value: String?) { lock.lock(); map[key] = value; lock.unlock() }
+    @discardableResult func write(_ key: String, _ value: String?) -> Bool { lock.lock(); map[key] = value; lock.unlock(); return true }
     func keys() -> [String] { lock.lock(); defer { lock.unlock() }; return Array(map.keys) }
 }
 
@@ -54,14 +55,19 @@ final class KeychainSecrets: SecretBackend {
 
     func unreadable(_ key: String) -> Bool {
         var q = base(key)
+        q[kSecReturnData as String] = true   // as in `read`: the item can be listed while its value is still locked
         q[kSecMatchLimit as String] = kSecMatchLimitOne
-        let status = SecItemCopyMatching(q as CFDictionary, nil)
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
         return status != errSecSuccess && status != errSecItemNotFound
     }
 
-    func write(_ key: String, _ value: String?) {
+    @discardableResult func write(_ key: String, _ value: String?) -> Bool {
         let q = base(key)
-        guard let value = value else { SecItemDelete(q as CFDictionary); return }
+        guard let value = value else {
+            let status = SecItemDelete(q as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
         let data = Data(value.utf8)
         let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
@@ -70,8 +76,10 @@ final class KeychainSecrets: SecretBackend {
             // Readable while the phone is locked (the watch can ask about the car then), and never part of a backup
             // or moved to another phone: on a new phone you sign in again.
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
+            return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
         }
+        // A failed update leaves the old value in place.
+        return status == errSecSuccess
     }
 
     func keys() -> [String] {
@@ -91,6 +99,8 @@ final class SecureStore {
     private let backend: SecretBackend
     private let lock = NSRecursiveLock()
     private var current = ""
+    /** The wait between two tries of `save`. Tests shorten it. */
+    var retryNanos: UInt64 = 100_000_000
 
     init(_ backend: SecretBackend) { self.backend = backend }
 
@@ -111,6 +121,29 @@ final class SecureStore {
     func get(_ name: String, _ prof: String? = nil) -> String? {
         lock.lock(); defer { lock.unlock() }
         return backend.read(k(name, prof ?? current))
+    }
+
+    /** Like `get`, but a value that is there and can't be read just now is an error to try again later, not a missing one. */
+    func getOrThrow(_ name: String, _ prof: String? = nil) throws -> String? {
+        if let v = get(name, prof) { return v }
+        if unreadable(name, prof) { throw ApiException(0, "The stored sign-in couldn't be read just now") }
+        return get(name, prof)   // it may have become readable in between
+    }
+
+    /// For what the sign-in depends on: tried again for about a second, then an error. Nothing is locked during the
+    /// waits. `onlyIf` is checked together with each write; false means it said no and nothing was written.
+    func save(_ name: String, _ value: String, _ prof: String, onlyIf: () -> Bool) async throws -> Bool {
+        for attempt in 1...10 {
+            guard let saved = write(k(name, prof), value, onlyIf) else { return false }
+            if saved { return true }
+            if attempt < 10 { try await Task.sleep(nanoseconds: retryNanos) }
+        }
+        throw ApiException(0, "The sign-in couldn't be saved just now")
+    }
+
+    private func write(_ key: String, _ value: String, _ onlyIf: () -> Bool) -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        return onlyIf() ? backend.write(key, value) : nil
     }
 
     func unreadable(_ name: String, _ prof: String? = nil) -> Bool {
