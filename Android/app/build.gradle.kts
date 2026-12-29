@@ -88,11 +88,11 @@ android {
 // The Android Auto tests (the screens drawn to pictures, and taps and screens followed through) need Android's own
 // graphics from the network, so they only run when asked for: gradle :app:testDebugUnitTest -PcarPreviews
 tasks.withType<Test>().configureEach {
+    // Android's jars for Robolectric, from the same copy of Maven Central as in settings.gradle.kts.
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+    systemProperty("robolectric.dependency.repo.id", "maven-central-google")
     if (project.hasProperty("carPreviews")) {
         systemProperty("carPreviewDir", layout.buildDirectory.dir("car-previews").get().asFile.absolutePath)
-        // Android's graphics for the tests, from the same copy of Maven Central as in settings.gradle.kts.
-        systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
-        systemProperty("robolectric.dependency.repo.id", "maven-central-google")
         maxHeapSize = "2g"
     } else {
         exclude("**/no/lionflow/app/car/**")
