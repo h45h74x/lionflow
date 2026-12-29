@@ -296,6 +296,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         unreachableRetry?.cancel(); unreachableRetries = 0
         _ui.update { it.copy(vehicle = v, status = null, carUnreachable = false, alerts = emptyList(), photoPath = settings.photoFor(v.vin), trips = emptyList(), tripsLoading = false, refreshing = false) }
         tripsNone = false
+        forgetHolds()
         refresh()
     }
 
@@ -340,6 +341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-read the active car from storage (after the widget, watch or car screen switched it). */
     private fun resyncFromStore() {
         ticker?.cancel()
+        forgetHolds()
         _ui.value = UiState(photoPath = curPhoto(), serviceHistory = loadHistory())
         decideStartPhase()
     }
@@ -379,7 +381,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = settings.accounts()
         val id = "a" + (list.mapNotNull { it.id.removePrefix("a").toIntOrNull() }.maxOrNull() ?: 1).plus(1)
         _ui.value.vehicle?.let { settings.setNameFor(it.vin, settings.value.carName) }
-        remote.disconnect(); ticker?.cancel()
+        remote.disconnect(); ticker?.cancel(); forgetHolds()
         settings.saveAccounts(list.map { if (it.id == settings.activeAccount) it.copy(brand = settings.value.brand, country = settings.value.country) else it } + no.lionflow.app.data.SettingsStore.Account(id, settings.value.brand, settings.value.country))
         api.switchProfile(id)
         settings.activeAccount = id
@@ -456,6 +458,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun applyVehicleMetadata(all: List<Vehicle>, vehicle: Vehicle?) {
         val previous = _ui.value.vehicle
         _ui.update { it.copy(vehicles = all, vehicle = vehicle) }
+        if (previous?.vin != vehicle?.vin) forgetHolds()
         if (vehicle != null && previous?.vin == vehicle.vin && vehicleKind(vehicle) != vehicleKind(previous)) {
             updateMildHybridStatus()
         }
@@ -613,6 +616,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.demoPrevBrand = ""
         settings.update { it.copy(brand = brand, carName = settings.demoPrevName.ifBlank { "My " + no.lionflow.app.model.Brand.of(brand).display }) }
         ticker?.cancel()
+        forgetHolds()
         _ui.value = UiState(photoPath = curPhoto(), serviceHistory = loadHistory())
         decideStartPhase()
     }
@@ -629,6 +633,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         remote.disconnect()
         ticker?.cancel()
         api.forgetSignIn()
+        forgetHolds()
         _ui.value = UiState(phase = Phase.SignedOut, photoPath = curPhoto(), serviceHistory = loadHistory())
     }
 
@@ -638,6 +643,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         api.cachedVehicles().forEach { lastStatusFile(it.vin).delete() }
         api.signOut()
         settings.clearPersonal()
+        forgetHolds()
         no.lionflow.app.widget.WidgetData.clear(getApplication<Application>())
         ticker?.cancel()
         // Other accounts stay signed in: go to one of them, if there is one.
@@ -1004,6 +1010,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // What the user just asked for, kept until the car's status catches up (Peugeot's server lags behind).
     private var holdPrecond: Pair<Boolean, Long>? = null
     private var holdLock: no.lionflow.app.model.LockHold? = null
+
+    /** The holds belong to the car a command went to: gone when another car or account is shown. */
+    private fun forgetHolds() { holdPrecond = null; holdLock = null }
 
     /** When the car last answered "pre-heating is already running" to a start. */
     private var precondAlreadyOnAt = 0L

@@ -162,6 +162,12 @@ final class AppModel: ObservableObject {
     // What the user just asked for, kept until the car's status catches up (the carmaker's server lags behind).
     private var holdPrecond: (want: Bool, until: Int64)?
     private var holdLock: LockHold?
+
+    /// The holds belong to the car a command went to: gone when another car or account is shown.
+    private func forgetHolds() {
+        holdPrecond = nil
+        holdLock = nil
+    }
     private var parkedKey = ""
     private var addressCache: [String: String] = [:]
 
@@ -378,6 +384,7 @@ final class AppModel: ObservableObject {
         ui.tripsLoading = false
         ui.refreshing = false
         tripsNone = false
+        forgetHolds()
         refresh()
     }
 
@@ -474,6 +481,7 @@ final class AppModel: ObservableObject {
     /** Re-read the active car from storage (after the widget or watch switched it). */
     private func resyncFromStore() {
         stopTicker()
+        forgetHolds()
         var fresh = UiState()
         fresh.photoPath = curPhoto()
         fresh.serviceHistory = loadHistory()
@@ -516,6 +524,7 @@ final class AppModel: ObservableObject {
         if let v = ui.vehicle { settings.setNameFor(v.vin, settings.value.carName) }
         remote.disconnect()
         stopTicker()
+        forgetHolds()
         let s = settings.value
         let active = settings.activeAccount
         var saved = list.map { $0.id == active ? SettingsStore.Account(id: $0.id, brand: s.brand, country: s.country) : $0 }
@@ -613,6 +622,7 @@ final class AppModel: ObservableObject {
         let previous = ui.vehicle
         ui.vehicles = all
         ui.vehicle = vehicle
+        if previous?.vin != vehicle?.vin { forgetHolds() }
         if let v = vehicle, let p = previous, p.vin == v.vin, vehicleKind(v) != vehicleKind(p) { updateMildHybridStatus() }
     }
 
@@ -835,6 +845,7 @@ final class AppModel: ObservableObject {
         let remote = self.remote
         Task.detached { remote.disconnect() }
         api.forgetSignIn()
+        forgetHolds()
         var fresh = UiState()
         fresh.phase = .signedOut
         fresh.photoPath = curPhoto()
@@ -848,6 +859,7 @@ final class AppModel: ObservableObject {
         for v in api.cachedVehicles() { try? FileManager.default.removeItem(at: lastStatusFile(v.vin)) }
         api.signOut()
         settings.clearPersonal()
+        forgetHolds()
         services.statusChanged(nil)
         stopTicker()
         // Other accounts stay signed in: go to one of them, if there is one.
@@ -1397,13 +1409,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Set by tests only, to answer for the car.
+    var sendLock: (@MainActor (Bool, Tracker) async -> CommandResult)?
+    var sendPreconditioning: (@MainActor (Bool, JSONObject, Tracker) async -> CommandResult)?
+
     func lockCar(_ lock: Bool) {
         runCommand(lock ? "Lock" : "Unlock", optimistic: { st in
             self.holdLock = LockHold(want: lock, since: nowMillis())
             var s = st
             s.locked = lock
             return s
-        }) { p in await self.remote.lock(lock, p) }
+        }) { p in
+            if let send = self.sendLock { return await send(lock, p) }
+            return await self.remote.lock(lock, p)
+        }
     }
 
     func horn() { runCommand("Horn") { p in await self.remote.horn(p) } }
@@ -1423,7 +1442,8 @@ final class AppModel: ObservableObject {
             guard let st = self.ui.status else { return .failed("No status yet") }
             let sentAt = nowMillis()
             let car = self.remote.target()
-            let r = await self.remote.preconditioning(on, st.programsJson(), p, to: car)
+            let r: CommandResult
+            if let send = self.sendPreconditioning { r = await send(on, st.programsJson(), p) } else { r = await self.remote.preconditioning(on, st.programsJson(), p, to: car) }
             // Make sure it really stopped; sent once more if the car keeps going.
             var failed = false
             if case .failed = r { failed = true }

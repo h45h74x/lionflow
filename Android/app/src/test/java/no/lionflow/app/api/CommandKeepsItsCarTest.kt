@@ -92,7 +92,7 @@ class CommandKeepsItsCarTest {
     }
 
     /** Stands in for Peugeot's server: keeps what is published and lets a test answer it. */
-    private class Server : MqttClient("tcp://localhost:1", "test", MemoryPersistence()) {
+    internal class Server : MqttClient("tcp://localhost:1", "test", MemoryPersistence()) {
         val published = mutableListOf<Pair<String, JSONObject>>()
         var onConnect: () -> Unit = {}
         /** The return code for the request number (from 1). */
