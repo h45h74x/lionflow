@@ -25,6 +25,14 @@ class Label(val text: String, val x: Float, val y: Float, val z: Float, val rank
 /** A way under the ground, in the tile's metres. */
 class Way(val x: FloatArray, val y: FloatArray)
 
+/**
+ * A tunnel for cars inside the tile: its middle with the land over it, half its width, and where it comes out into the
+ * open ([mouths]: x, y after each other). [short]: no more than a passage under something.
+ */
+class Tube(val x: FloatArray, val y: FloatArray, val z: FloatArray, val half: Double, val mouths: DoubleArray, val short: Boolean) {
+    fun mouth(px: Double, py: Double): Double { var d = Road.FAR; for (i in mouths.indices step 2) d = min(d, hypot(px - mouths[i], py - mouths[i + 1])); return d }
+}
+
 /** The roads of a tile as they lie, to find how high the one under the car is. In squares, so only the nearest are looked at. */
 class RoadNet(size: Double) {
     /** For each piece: from and to (x, y), the height at both ends, how much it leans to the left there (per metre), and half the width. */
@@ -179,6 +187,8 @@ class TileData(val z: Int, val x: Int, val y: Int, val size: Double, val cells: 
     companion object { const val PLOTS = 6 }
     var labels: List<Label> = emptyList()
     val net = RoadNet(size); val tunnels = ArrayList<Way>()
+    /** The tunnels as one drives in them; road number so and so in [below] is the tube with that number. Null when there are none. */
+    val tubes = ArrayList<Tube>(); var below: RoadNet? = null
 
     /** The height of the ground as it is drawn: on the very triangles of the mesh. */
     fun land(px: Double, py: Double): Double {
@@ -436,6 +446,7 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
         for (u in under) {
             val p = u.p; val n = p.size / 2; val ux = DoubleArray(n) { p[2 * it] * s }; val uy = DoubleArray(n) { -p[2 * it + 1] * s }
             t.tunnels += Way(FloatArray(n) { ux[it].toFloat() }, FloatArray(n) { uy[it].toFloat() })
+            inside(u, edge, s, { _, _ -> false }) { l -> tube(t, l, (dark[key(p[0], p[1])] ?: 0) == 1, (dark[key(p[2 * n - 2], p[2 * n - 1])] ?: 0) == 1) }
             for (i in listOf(0, n - 1)) {
                 if (p[2 * i] !in 0 until edge || p[2 * i + 1] !in 0 until edge || (dark[key(p[2 * i], p[2 * i + 1])] ?: 0) > 1) continue
                 val o = if (i == 0) 1 else n - 2
@@ -443,6 +454,28 @@ class TileBuild(private val src: Source, private val dem: Dem, private val satel
                 if (q > 0.1) mouths += Mouth(ux[i], uy[i], dx / q, dy / q, u.k.wide / 2 + 0.9)
             }
         }
+    }
+
+    /** [openA], [openB]: the way comes out into the open where it starts and ends. */
+    private fun tube(t: TileData, l: Line, openA: Boolean, openB: Boolean) {
+        val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); var len = 0.0
+        for (i in l.x.indices) {
+            if (i > 0) {
+                val dx = l.x[i] - l.x[i - 1]; val dy = l.y[i] - l.y[i - 1]; val d = hypot(dx, dy); if (d < 0.05) continue
+                val parts = (d / 10).toInt() + 1; for (j in 1 until parts) { xs += l.x[i - 1] + dx * j / parts; ys += l.y[i - 1] + dy * j / parts }; len += d
+            }
+            xs += l.x[i]; ys += l.y[i]
+        }
+        val n = xs.size; if (n < 2) return
+        for (pass in 0..1) { var px = xs[0]; var py = ys[0]; for (i in 1 until n - 1) { val ox = xs[i]; val oy = ys[i]; xs[i] = (px + 2 * ox + xs[i + 1]) / 4; ys[i] = (py + 2 * oy + ys[i + 1]) / 4; px = ox; py = oy } }
+        val mouths = ArrayList<Double>()
+        if (openA && !l.cutA) { mouths += xs[0]; mouths += ys[0] }
+        if (openB && !l.cutB) { mouths += xs[n - 1]; mouths += ys[n - 1] }
+        val z = FloatArray(n) { t.land(xs[it], ys[it]).toFloat() }
+        t.tubes += Tube(FloatArray(n) { xs[it].toFloat() }, FloatArray(n) { ys[it].toFloat() }, z, l.k.wide / 2, mouths.toDoubleArray(), len <= 25 && !l.cutA && !l.cutB)
+        val net = t.below ?: RoadNet(t.size).also { t.below = it }
+        net.road(l.k.one, l.k.lane, l.k.rank == 3, l.k.one != 0 && l.k.marks == 3)
+        for (i in 0 until n - 1) net.add(xs[i], ys[i], xs[i + 1], ys[i + 1], z[i].toDouble(), z[i + 1].toDouble(), 0.0, 0.0, l.k.wide / 2)
     }
 
     private fun corner(t: TileData, x: Double, y: Double, z: Double, ox: Double, oy: Double, side: Double, along: Double, half: Double, mark: Double, k: Kind, bridge: Boolean): Int {

@@ -145,6 +145,59 @@ class WorldTest {
         return ((w.place()[1] - y0) * span).also { w.close() }
     }
 
+    // ---------------- tunnels, without a route ----------------
+
+    /** The main road goes through a tunnel in the middle of every tile (from 0.25 to 0.75 of it), with a street over it a few metres to the side. */
+    private val hill = Out().bytes(3, layer("transportation", listOf(
+        Triple(2, listOf(-64 to 2000, 1024 to 2000), mapOf("class" to "primary")), Triple(2, listOf(3072 to 2000, 4160 to 2000), mapOf("class" to "primary")),
+        Triple(2, listOf(1024 to 2000, 3072 to 2000), mapOf("class" to "primary", "brunnel" to "tunnel")),
+        Triple(2, listOf(1300 to 1980, 2000 to 1980), mapOf("class" to "minor")), Triple(2, listOf(2000 to 1980, 2800 to 1980), mapOf("class" to "minor")), Triple(2, listOf(2000 to 1500, 2000 to 2500), mapOf("class" to "minor"))))).done()
+
+    /** Drives east at [v] m/s from [from] (0–1 in the tile), [north] metres beside the main road. [fix]: what the phone says at a second and a true place in metres from the start, or null for nothing. [seen]: every picture. */
+    private fun under(from: Double, sec: Int, v: Double, north: Double, fix: (Int, Double) -> World.Pose?, car: Double? = null, at: (Double, Double) -> World.Pose, seen: (Double, Double, Double, Boolean) -> Unit) {
+        val y0 = (ty + 2000.0 / 4096) / 16_384; val x0 = (tx + from) / 16_384; val span = Merc.span(y0)
+        val w = World(nothing, object : Source by source { override fun map(z: Int, x: Int, y: Int) = hill }, null, { }, hasten = true); w.level = 1; w.size(1280, 720, 0f, 0f, 1280f, 720f); w.clock = 1_750_000_000_000L
+        var p = at(0.0, 0.0); w.moved(p)
+        for (i in 0 until 400) { w.frame(0.001 * (i + 1)); if (w.ready && !w.waiting) break; Thread.sleep(15) }
+        for (i in 1..sec * 30) {
+            val t = i / 30.0; if (i % 30 == 0) fix(i / 30, v * t)?.let { p = it }
+            w.moved(World.Pose(p.lat, p.lon, p.heading, p.speed, null, p.at, p.wrong, car)); w.frame(t)
+            val q = w.place(); seen(t, (q[0] - x0) * span - v * t, (y0 - q[1]) * span, w.low)
+        }
+        w.close()
+    }
+    private fun spot(from: Double, m: Double, north: Double, t: Double, v: Double, wrong: Double = 5.0): World.Pose { val y0 = (ty + 2000.0 / 4096) / 16_384; val span = Merc.span(y0); return World.Pose(Merc.lat(y0 - north / span), Merc.lon((tx + from) / 16_384 + m / span), 90.0, v, null, t, wrong) }
+    private val side get() = Merc.span((ty + 0.5) / 16_384) / 16_384
+
+    @Test fun goesOnThroughATunnelWithoutARoute() {
+        // 100 m before the tunnel; the last position is 20 m before it, and the next one 30 m after it.
+        val from = 0.25 - 100 / side; val a = 100.0; val b = 100 + side / 2; val v = 20.0; val sec = ((b + 200) / v).toInt()
+        for (kind in 0..2) {
+            val off = ArrayList<Double>(); var x = -1e9; var worst = 0.0; val wrongly = ArrayList<Double>()
+            under(from, sec, v, 0.0, { s, m ->
+                if (m < a - 15 || m > b + 30) spot(from, m, 3.0, s.toDouble(), v)
+                // Nothing at all; the last place over and over; or guesses far off to the side.
+                else when (kind) { 0 -> null; 1 -> spot(from, a - 20, 3.0, s.toDouble(), 0.0, 40.0); else -> spot(from, m - 80, 120.0, s.toDouble(), 0.0, 50.0) }
+            }, if (kind == 2) v * 1.05 else null, { m, t -> spot(from, m, 3.0, t, v) }) { t, behind, north, low ->
+                val m = v * t; if (m > a + 25 && m < b - 25) { off += abs(behind); worst = maxOf(worst, abs(north)); if (!low) wrongly += m } else if ((m < a - 25 || m > b + 90) && low) wrongly += m
+                val now = m + behind; if (x > -1e8 && m > 60) assertTrue("never backwards or a leap ($kind, at $m m): ${now - x}", now - x in -0.05..2.0); x = now
+            }
+            assertTrue("in the tunnel just when it is ($kind): ${wrongly.take(5)}", wrongly.isEmpty())
+            assertTrue("where the car is, give or take ($kind): ${off.max()} m", off.max() < 25); assertTrue("on the road there: $worst m", worst < 5)
+        }
+    }
+
+    @Test fun aStreetOverATunnelIsNotTheTunnel() {
+        val from = 1350.0 / 4096; val north = 20.0 / 4096 * side; val r = java.util.Random(5); var n = 0; var all = 0
+        under(from, 26, 12.0, north, { s, m -> spot(from, m, north + r.nextGaussian() * 3 - 2, s.toDouble(), 12.0) }, null, { m, t -> spot(from, m, north, t, 12.0) }) { _, _, _, low -> all++; if (low) n++ }
+        assertEquals("of $all pictures", 0, n)
+        // It stands in for no satellites only where there is a tunnel: on an ordinary road the car just waits.
+        var far = 0.0; val y = (ty + 2000.0 / 4096) / 16_384; val span = Merc.span(y); val w = World(nothing, source, null, { }, hasten = true); w.level = 1; w.size(1280, 720, 0f, 0f, 1280f, 720f)
+        w.moved(spot(0.1, 0.0, 0.0, 0.0, 20.0)); for (i in 0 until 400) { w.frame(0.001 * (i + 1)); if (w.ready && !w.waiting) break; Thread.sleep(15) }
+        for (i in 1..300) { w.frame(i / 30.0); far = (w.place()[0] - (tx + 0.1) / 16_384) * span }
+        w.close(); assertTrue("$far m", far in 30.0..50.0)
+    }
+
     /** The position is some metres wrong; the car still drives on the road, on the side one drives on there. */
     @Test fun keepsToTheRightSideOfTheRoad() {
         for (onRoute in listOf(false, true)) for (wrong in listOf(-9.0, 0.0, 9.0)) {

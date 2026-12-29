@@ -2,6 +2,7 @@ package no.lionflow.app.world
 
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
@@ -14,17 +15,28 @@ import kotlin.math.sin
  */
 class Road(val id: Long, val x: Double, val y: Double, val dx: Double, val dy: Double, /** Metres to it from the place asked about. */ val d: Double,
     /** 1 when it is only driven that way, −1 only the other way, 0 both ways. */ val one: Int, /** From the middle to where one drives, in metres. */ val lane: Double, /** Two lanes or more the same way. */ val wide: Boolean,
-    /** A drive or a car park, where there most likely is a real road too. */ val small: Boolean, /** Metres past the end of it. */ val past: Double) {
+    /** A drive or a car park, where there most likely is a real road too. */ val small: Boolean, /** Metres past the end of it. */ val past: Double,
+    /** In a tunnel: metres to where it comes out into the open ([FAR]: not known). */ val mouth: Double = FAR, /** In a tunnel that is no more than a passage under something. */ val short: Boolean = false) {
+    /** It is a tunnel. */
+    val under: Boolean get() = under(id)
     /** How far the way [head] is from the way one may drive here (0 to π). */
     fun off(head: Double): Double { var a = sin(head) * dx + cos(head) * dy; if (one != 0) a *= one else a = abs(a); return acos(a.coerceIn(-1.0, 1.0)) }
     /** Which way along it [head] goes: 1 or −1. */
     fun way(head: Double) = if (one != 0) one else if (sin(head) * dx + cos(head) * dy >= 0) 1 else -1
+
+    companion object {
+        const val FAR = 1e9
+        /** Set in the number of a road that is a tunnel. */
+        const val UNDER = 1L shl 19
+        fun under(id: Long) = id != Street.NONE && id and UNDER != 0L
+    }
 }
 
 /**
  * Which road the car is on, when there is no route to tell. The phone's position is easily ten metres wrong, so the
  * nearest road is often not the right one: every road close by is weighed by how far off it is, whether it runs the way
- * the car drives, and whether the car could have come there from the road it was on.
+ * the car drives, and whether the car could have come there from the road it was on. Into a tunnel and out of it one only
+ * comes through its mouth, so a street over a tunnel is not taken for the tunnel, nor the other way round.
  */
 class Street(private val near: (x: Double, y: Double, r: Double) -> List<Road>, private val on: (id: Long, x: Double, y: Double, head: Double?) -> Road?) {
     private class Guess(val id: Long, val x: Double, val y: Double, var cost: Double)
@@ -36,7 +48,7 @@ class Street(private val near: (x: Double, y: Double, r: Double) -> List<Road>, 
 
     /** A new position: [head] is the way the car drives when that is known, [wrong] how many metres wrong the position may be, [metres] the width of the map. */
     fun fix(x: Double, y: Double, head: Double?, speed: Double, wrong: Double, now: Double, metres: Double) {
-        if (now - at > 6 || now < at) all = emptyList()
+        if (now - at > 6 || now < at - 3) all = emptyList()
         at = now
         val s = (wrong * 0.8).coerceIn(5.0, 14.0); val turn = Math.toRadians(if (speed > 8) 20.0 else if (speed > 3) 28.0 else 45.0)
         val got = ArrayList<Guess>()
@@ -44,10 +56,14 @@ class Street(private val near: (x: Double, y: Double, r: Double) -> List<Road>, 
         for (r in near(x, y, 40.0)) {
             var e = r.d * r.d / (2 * s * s) + (if (r.small) 0.8 else 0.0)
             if (head != null) { val a = r.off(head); e += min(a * a / (2 * turn * turn), if (r.one != 0) 14.0 else 9.0) }
-            got += Guess(r.id, r.x, r.y, e + from { g -> if (g.id == r.id) 0.0 else if (g.id == NONE) 1.5 else 1.0 + 0.35 * min(20.0, on(r.id, g.x, g.y, null)?.d ?: 20.0) })
+            if (all.isEmpty() && r.under) e += 3.0
+            got += Guess(r.id, r.x, r.y, e + from { g ->
+                val wall = if (r.under && !Road.under(g.id)) !gate(r.id, g.x, g.y) else if (!r.under && Road.under(g.id)) !gate(g.id, g.x, g.y) && !gate(g.id, x, y) else false
+                (if (g.id == r.id) 0.0 else if (g.id == NONE) 1.5 else 1.0 + 0.35 * min(20.0, on(r.id, g.x, g.y, null)?.d ?: 20.0)) + (if (wall) WALL else 0.0)
+            })
         }
         // Or on none of them: a car park or a yard that isn't on the map.
-        got += Guess(NONE, x, y, (if (speed > 3) 5.0 else 3.2) + from { g -> if (g.id == NONE) 0.0 else 1.5 })
+        got += Guess(NONE, x, y, (if (speed > 3) 5.0 else 3.2) + from { g -> if (g.id == NONE) 0.0 else if (Road.under(g.id) && !gate(g.id, g.x, g.y) && !gate(g.id, x, y)) 1.5 + WALL else 1.5 })
         val least = got.minOf { it.cost }; got.forEach { it.cost -= least }
         all = got.sortedBy { it.cost }.take(12)
         if ((all.firstOrNull { it.id == id }?.cost ?: 9.0) > 0.4) id = all[0].id
@@ -59,11 +75,51 @@ class Street(private val near: (x: Double, y: Double, r: Double) -> List<Road>, 
         val r = on(id, x, y, head) ?: return null
         if (r.past < 1.0 || head == null) return r
         // Past the end of this piece of road: on along the one that goes on from it.
-        val next = near(x, y, 16.0).filter { it.id != id && it.past < 1.0 && it.off(head) < 0.6 }.minByOrNull { it.d + it.off(head) * 9 } ?: return r
-        return next
+        return next(r, x, y, head) ?: r
     }
 
-    companion object { const val NONE = -1L }
+    /** Close enough to where the tunnel [id] comes out to go in or out there. */
+    private fun gate(id: Long, x: Double, y: Double) = (on(id, x, y, null)?.mouth ?: Road.FAR) < 60
+
+    /** The road that goes on where [r] ends. */
+    private fun next(r: Road, x: Double, y: Double, head: Double) =
+        near(x, y, 16.0).filter { it.id != r.id && it.past < 1.0 && it.off(head) < 0.6 && (it.under == r.under || (if (it.under) it.mouth else r.mouth) < 25) }.minByOrNull { it.d + it.off(head) * 9 }
+
+    // ---------------- without satellites ----------------
+
+    /** Where one comes to, the way one drives there, and the metres that were left when there was no more road ([open]: as it came out of the tunnel, and not only because the map isn't there yet). */
+    class Gone(val road: Road, val head: Double, val left: Double, val open: Boolean)
+
+    /** [m] metres on along the road from [from]. Out of a tunnel only when there is another one soon after. [metres]: the width of the map. */
+    fun along(from: Road, head: Double, m: Double, metres: Double): Gone {
+        var r = from; var h = head; var left = m
+        while (left > 1e-3) {
+            val d = min(left, 6.0); val s = r.way(h); val x = r.x + r.dx * s * d / metres; val y = r.y - r.dy * s * d / metres
+            var q = on(r.id, x, y, h) ?: return Gone(r, h, left, false)
+            if (q.past > 0.3) {
+                val n = next(q, x, y, h)
+                if (n == null) return Gone(r, h, left, !r.under || q.mouth < 25)
+                if (r.under && !n.under && !leads(n, h, 250.0, metres)) return Gone(r, h, left, true)
+                q = n
+            }
+            r = q; val w = r.way(h); h = atan2(r.dx * w, r.dy * w); left -= d
+        }
+        return Gone(r, h, 0.0, false)
+    }
+
+    /** Whether the road from [from] goes into a tunnel within [m] metres. */
+    fun leads(from: Road, head: Double, m: Double, metres: Double): Boolean {
+        var r = from; var h = head; var gone = 0.0
+        while (gone < m) { if (r.under) return true; val g = along(r, h, 6.0, metres); if (g.left > 0) return false; r = g.road; h = g.head; gone += 6 }
+        return r.under
+    }
+
+    /** The car is most likely at [r] now, as worked out without satellites. */
+    fun guessed(r: Road, now: Double) { id = r.id; all = listOf(Guess(r.id, r.x, r.y, 0.0)); at = now }
+
+    companion object { const val NONE = -1L
+        /** How unlikely it is to go through the wall of a tunnel. */
+        private const val WALL = 9.0 }
 }
 
 /**

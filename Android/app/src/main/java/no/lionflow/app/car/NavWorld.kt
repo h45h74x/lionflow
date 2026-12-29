@@ -83,10 +83,14 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
     private var fed = 0; private var yellow = false; private var left = false
     private var shownLook = ""
 
+    private var last: Navigator.Pos? = null
+
     /** Tells the world where the car is and what lies ahead. Cheap: called with every picture. */
     fun feed(s: Navigator.State?, here: Navigator.Pos?, pal: Palette, satellite: Boolean, flat: Boolean, closer: Int, w: Int, h: Int, free: RectF) {
         val st = stage ?: return
-        here ?: return
+        // In a long tunnel there is no position at all after a while: then the last one, and the car's speed.
+        val here = here ?: last ?: return
+        last = here
         // Yellow lines between the directions, as the roads have there. (The country may not be known at first.)
         if (fed++ % 100 == 0) (Where.country(ctx) ?: java.util.Locale.getDefault().country).let { yellow = it in setOf("NO", "US", "CA"); left = leftHand(here.lat, here.lon, it) }
         val set = app.settings.value
@@ -101,7 +105,7 @@ internal class NavWorld(private val ctx: Context, private val log: (String, Thro
         if (r != null) st.tunnels?.let { (l, list) -> if (l === shownLine) Navigator.tunnels(r, list) }
         val p = s?.progress
         val on = r != null && p != null && p.offM < 40.0
-        val pose = World.Pose(here.lat, here.lon, here.bearing, if (here.waits) 0.0 else here.speed ?: 0.0, if (on) p!!.along else null, here.at / 1000.0, here.accuracy)
+        val pose = World.Pose(here.lat, here.lon, here.bearing, if (here.waits) 0.0 else here.speed ?: 0.0, if (on) p!!.along else null, here.at / 1000.0, here.accuracy, no.lionflow.app.car.CarHub.carSpeed())
         val stops = if (r == null) emptyList() else s.points.mapIndexed { i, q -> World.Stop(q.lat, q.lon, if (i == s.points.size - 1) World.GOAL else if (q.charging) World.CHARGER else World.WAY) }
         val turn = s?.step?.takeIf { on && !it.turn.arrives }?.m
         st.set(Now(pose, stops, turn, closer, flat, w, h, RectF(free)))
