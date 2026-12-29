@@ -1,0 +1,72 @@
+name: PR check
+on: { push: { branches: [ "ci/pr-check" ] } }
+permissions: { contents: read }
+jobs:
+  android:
+    if: ${{ '["-"]' != '["-"]' }}
+    strategy: { fail-fast: false, matrix: { ref: ["-"] } }
+    name: android ${{ matrix.ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      # Robolectric's own download fails often; pr/01 fixes that, so every branch is tested with it.
+      - run: git fetch -q --depth 1 origin pr/01-tests-without-download && git checkout FETCH_HEAD -- Android/app/build.gradle.kts
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - working-directory: Android
+        run: |
+          rc=0; gradle :app:testDebugUnitTest --no-daemon --continue --console=plain || rc=$?
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as E
+          t = f = 0
+          for p in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              r = E.parse(p).getroot(); t += int(r.get("tests")); f += int(r.get("failures")) + int(r.get("errors"))
+              for c in r.iter("testcase"):
+                  if c.find("failure") is not None or c.find("error") is not None: print("FAILED", c.get("classname"), c.get("name"))
+          print(f"RESULT tests={t} failed={f}"); sys.exit(t == 0)
+          PY
+          exit $rc
+  swift:
+    if: ${{ '["pr/17-command-keeps-its-car","test/all-prs"]' != '["-"]' }}
+    strategy: { fail-fast: false, matrix: { ref: ["pr/17-command-keeps-its-car","test/all-prs"] } }
+    name: swift ${{ matrix.ref }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - working-directory: iOS
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -e beta -e rc | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
+          brew install mosquitto > /dev/null 2>&1 || brew install mosquitto
+          "$(brew --prefix mosquitto)/sbin/mosquitto" -p 18830 -d
+          set -o pipefail
+          LIONFLOW_MQTT_TEST=1 swift test 2>&1 | tee test.log | grep -E "error:|failed|skipped|Executed|Build complete" | tail -60
+  oracle:
+    if: ${{ '["-"]' != '["-"]' }}
+    strategy: { fail-fast: false, matrix: { ref: ["-"] } }
+    name: oracle ${{ matrix.ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}" }
+      - run: (cd iOS/CoreTests/Fixtures && rm random_expected.json demo_expected.json vehicles_expected.json configs_expected.json misc_expected.json otp_expected.json import_expected.json) && bash iOS/oracle/build.sh && git diff --stat -- iOS/CoreTests/Fixtures
+  app:
+    if: ${{ contains(' swift app ', ' app ') && contains(' pr/17-command-keeps-its-car test/all-prs ', ' test/all-prs ') }}
+    name: iphone app test/all-prs
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: test/all-prs }
+      - working-directory: iOS
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -e beta -e rc | sort -V | tail -1); sudo xcode-select -s "$X/Contents/Developer"
+          which xcodegen || brew install xcodegen; xcodegen
+          set -o pipefail
+          xcodebuild -project LionFlow.xcodeproj -scheme LionFlow -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | tail -40
