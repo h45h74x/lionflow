@@ -216,7 +216,11 @@ fun GarageSetup(vm: AppViewModel, s: AppSettings, door: DoorSlot = GarageDoor, o
         },
         confirmButton = {
             TextButton(enabled = doors != null && picked != null, onClick = {
-                door.save(config(), secrets())
+                // Not stored: the dialog stays open with what was typed.
+                if (runCatching { door.save(config(), secrets()) }.isFailure) {
+                    vm.toastText("Try again")
+                    return@TextButton
+                }
                 vm.settings.update {
                     it.copy(homeHidden = HomeLayout.toggle(it.homeHidden, "garage", homeCard), carButtonHidden = HomeLayout.toggle(it.carButtonHidden, "garage", carButton))
                 }

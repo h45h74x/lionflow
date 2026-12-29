@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -15,50 +16,85 @@ import javax.crypto.spec.GCMParameterSpec
  * that lives in the Android Keystore (hardware-backed where the phone supports it),
  * so tokens, the OTP state and the security code never sit on disk in plain text.
  */
-class SecureStore(context: Context, file: String = "lf_secure") {
+class SecureStore internal constructor(context: Context, file: String, private val keys: Keys, private val pause: () -> Unit = { Thread.sleep(250) }) {
+    constructor(context: Context, file: String = MAIN_FILE) : this(context, file, AndroidKeys)
+
+    companion object {
+        const val MAIN_FILE = "lf_secure"
+        const val DOOR_FILE = "lf_door_secure"
+        /** Every file whose values are encrypted with the one key: a new key makes all of them unreadable. */
+        private val FILES = listOf(MAIN_FILE, DOOR_FILE)
+        private val KEY_LOCK = Any()
+    }
+
+    private val app = context.applicationContext
     private val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
-    private val alias = "lionflow_master_key"
 
     /** Which account's keys are used. "" is the first account (keys kept as before); others are stored as "<id>@<name>". */
     @Volatile var profile: String = ""
     private fun k(name: String, prof: String = profile) = if (prof.isEmpty()) name else "$prof@$name"
 
-    private fun key(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = ks.getEntry(alias, null) as? KeyStore.SecretKeyEntry
-        if (existing != null) return existing.secretKey
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        )
-        return gen.generateKey()
+    private fun seal(key: SecretKey, value: String): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        return cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+    }
+
+    /**
+     * Encrypts [value], making the key first if there is none. A missing key with stored values may well be a passing
+     * fault (Android 11 and older can't tell the two apart), so only a [vital] value is worth giving those up for,
+     * and only when the fault hasn't passed after about a second.
+     */
+    private fun encrypt(value: String, vital: Boolean, signIn: Boolean): ByteArray {
+        if (vital) repeat(4) {
+            try { return encryptOnce(value, vital = false, signIn = false) } catch (e: Exception) { pause() }
+        }
+        return encryptOnce(value, vital, signIn)
+    }
+
+    private fun encryptOnce(value: String, vital: Boolean, signIn: Boolean): ByteArray = synchronized(KEY_LOCK) {
+        try {
+            val key = keys.find() ?: run {
+                check(vital || FILES.all { app.getSharedPreferences(it, Context.MODE_PRIVATE).all.isEmpty() }) {
+                    "The key for the stored values is missing"
+                }
+                keys.create()
+            }
+            seal(key, value)
+        } catch (e: Exception) {
+            if (!signIn) throw e
+            // The key is broken for good, or signing in could never work again. The new one takes its place under the
+            // same name, so the old one stays if it can't be made.
+            seal(keys.create(), value)
+        }
     }
 
     /**
      * [now] writes to disk before returning. For values that can't be had again if the app is killed a moment later:
      * the carmaker hands out a new refresh token at every renewal and the old one dies at once.
+     * Such a value is tried again for a moment (not for the main thread), may make a missing key, and at [signIn]
+     * replace one that fails. Throws when the value can't be encrypted.
+     * Returns false, storing nothing, when [onlyIf] no longer holds by the time of writing.
      */
-    @Synchronized
-    fun put(name: String, value: String?, prof: String = profile, now: Boolean = false) {
-        val e = prefs.edit()
-        if (value == null) {
-            e.remove(k(name, prof))
-        } else {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            val iv = cipher.iv
-            val enc = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-            val out = ByteArray(iv.size + enc.size)
-            System.arraycopy(iv, 0, out, 0, iv.size)
-            System.arraycopy(enc, 0, out, iv.size, enc.size)
-            e.putString(k(name, prof), Base64.encodeToString(out, Base64.NO_WRAP))
+    fun put(name: String, value: String?, prof: String = profile, now: Boolean = false, signIn: Boolean = false, onlyIf: () -> Boolean = { true }): Boolean {
+        // Encrypted before the lock: a write that waits for the key store must not hold up reads.
+        val out = value?.let { Base64.encodeToString(encrypt(it, vital = now, signIn = signIn), Base64.NO_WRAP) }
+        synchronized(this) {
+            if (!onlyIf()) return false
+            val e = prefs.edit()
+            if (out == null) e.remove(k(name, prof)) else e.putString(k(name, prof), out)
+            if (now) e.commit() else e.apply()
+            return true
         }
-        if (now) e.commit() else e.apply()
     }
+
+    /** The value as it is on disk (encrypted): tells whether it was changed or removed meanwhile. */
+    fun stored(name: String, prof: String = profile): String? = prefs.getString(k(name, prof), null)
+
+    /** Like [get], but a value that is stored and can't be read just now is an error to try again later, not a null. */
+    @Synchronized
+    fun getOrThrow(name: String, prof: String = profile): String? = get(name, prof)
+        ?: if (stored(name, prof) == null) null else throw IOException("The stored sign-in couldn't be read just now")
 
     @Synchronized
     fun get(name: String, prof: String = profile): String? {
@@ -68,16 +104,12 @@ class SecureStore(context: Context, file: String = "lf_secure") {
             val iv = bytes.copyOfRange(0, 12)
             val body = bytes.copyOfRange(12, bytes.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, keys.find() ?: return null, GCMParameterSpec(128, iv))
             String(cipher.doFinal(body), Charsets.UTF_8)
         } catch (e: Exception) {
             null
         }
     }
-
-    /** True when [name] is stored but can't be decrypted right now (the key store failed), as opposed to not stored. */
-    @Synchronized
-    fun unreadable(name: String, prof: String = profile): Boolean = prefs.contains(k(name, prof)) && get(name, prof) == null
 
     @Synchronized
     fun clear() {
@@ -88,5 +120,33 @@ class SecureStore(context: Context, file: String = "lf_secure") {
             if (mine) e.remove(key)
         }
         e.apply()
+    }
+}
+
+/** The two things [SecureStore] does with its key; tests stand in for the Android Keystore here. */
+internal interface Keys {
+    /** Null when there is no key; throws when the Keystore fails. */
+    fun find(): SecretKey?
+    /** Replaces a key that is there already. */
+    fun create(): SecretKey
+}
+
+private object AndroidKeys : Keys {
+    private const val ALIAS = "lionflow_master_key"
+    private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    // getKey, not getEntry: since Android 12 getEntry also answers null when the Keystore merely fails.
+    override fun find(): SecretKey? = store().getKey(ALIAS, null) as SecretKey?
+
+    override fun create(): SecretKey {
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
     }
 }

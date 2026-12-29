@@ -110,7 +110,7 @@ open class DoorSlot internal constructor(val number: Int) {
         this.log = log
         val p = ctx.getSharedPreferences("lf_door", Context.MODE_PRIVATE)
         prefs = p
-        secure = SecureStore(ctx, "lf_door_secure")
+        secure = SecureStore(ctx, SecureStore.DOOR_FILE)
         val kind = p.getString(k("kind"), null)
         _config.value = kind?.let {
             GarageDoor.Config(it, p.getString(k("host"), "").orEmpty(), p.getString(k("user"), "").orEmpty(), p.getString(k("door"), "1").orEmpty(),
@@ -133,11 +133,12 @@ open class DoorSlot internal constructor(val number: Int) {
 
     fun save(c: GarageDoor.Config, s: GarageDoor.Secrets) {
         val clean = c.copy(host = c.host.trim(), user = c.user.trim(), name = c.name.trim())
-        prefs?.edit()?.putString(k("kind"), clean.kind)?.putString(k("host"), clean.host)?.putString(k("user"), clean.user)
-            ?.putString(k("door"), clean.door)?.putString(k("doorName"), clean.doorName)?.putString(k("name"), clean.name)?.apply()
+        // The login first: if it can't be stored this throws before the setup is changed (values already stored stay).
         secure?.put(k("secret"), s.secret.takeIf { it.isNotEmpty() })
         secure?.put(k("open"), s.openUrl.trim().takeIf { it.isNotEmpty() })
         secure?.put(k("close"), s.closeUrl.trim().takeIf { it.isNotEmpty() })
+        prefs?.edit()?.putString(k("kind"), clean.kind)?.putString(k("host"), clean.host)?.putString(k("user"), clean.user)
+            ?.putString(k("door"), clean.door)?.putString(k("doorName"), clean.doorName)?.putString(k("name"), clean.name)?.apply()
         service = null; target = null; lastRead = 0L
         _state.value = DoorState.UNKNOWN
         _config.value = clean

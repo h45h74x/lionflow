@@ -172,8 +172,10 @@ class WearService : WearableListenerService() {
                     "lock" -> app.remote.lock(true, t)
                     "lights" -> app.remote.lights(t)
                     else -> {
-                        val st = try { app.api.currentVehicle()?.let { app.api.readStatus(it) } } catch (_: Exception) { null }
-                        app.remote.preconditioning(true, st?.programsJson() ?: JSONObject(), t)
+                        val v = try { app.api.currentVehicle() } catch (_: Exception) { null }
+                        val car = app.remote.target()   // the programs read below are this car's
+                        val st = try { v?.let { app.api.readStatus(it) } } catch (_: Exception) { null }
+                        app.remote.preconditioning(true, st?.programsJson() ?: JSONObject(), t, car)
                     }
                 }
             } catch (ex: Exception) { CommandResult.Failed(Http.describe(ex)) }

@@ -41,6 +41,24 @@ class Tracker(val onProgress: (String) -> Unit = {}, val onFinal: (CommandResult
  */
 class RemoteControl(private val api: StellantisApi, private val secure: SecureStore) {
 
+    // Tests put their own in these.
+    internal var newClient = { MqttClient("ssl://mwa.mpsa.com:8885", "", MemoryPersistence()) }
+    internal var pause: suspend (Long) -> Unit = { delay(it) }
+    internal var carStatus: suspend (Vehicle) -> no.lionflow.app.model.VehicleStatus = { api.readStatus(it) }
+
+    /** The car and account a command is for: the ones selected when it was asked for, however long it then takes. */
+    class Target internal constructor(val vin: String?, val customer: String?, val profile: String)
+
+    /** The selected car, to keep for a command and what follows it. */
+    fun target() = Target(api.cachedVehicle()?.vin, api.customerId, api.profile)
+
+    /** The car of [car], while it is still the selected one. */
+    fun selected(car: Target) = api.cachedVehicle()?.takeIf { it.vin == car.vin }
+
+    private fun requireAccount(car: Target) {
+        if (api.profile != car.profile || api.customerId != car.customer) throw ApiException(0, "Stopped: you switched to another account")
+    }
+
     private val lock = Mutex()
     private var client: MqttClient? = null
     private val pending = ConcurrentHashMap<String, CompletableDeferred<String>>()
@@ -54,6 +72,8 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     private val reasons = ConcurrentHashMap<String, String>()
     private val peugeotReasons = ConcurrentHashMap<String, String>()
     private val wakeIds = ConcurrentHashMap.newKeySet<String>()
+    /** The car each request went to, by correlation id. Never emptied: one short entry per command sent. */
+    private val cars = ConcurrentHashMap<String, String>()
     @Volatile private var wakeDone: CompletableDeferred<Unit>? = null
 
     /**
@@ -154,7 +174,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         client?.let { if (it.isConnected) return@withContext it }
         try { client?.close() } catch (_: Exception) {}
         // Peugeot's broker only accepts an empty client id (the server assigns one), like the MyPeugeot app.
-        val c = MqttClient("ssl://mwa.mpsa.com:8885", "", MemoryPersistence())
+        val c = newClient()
         val opts = MqttConnectOptions().apply {
             userName = "IMA_OAUTH_ACCESS_TOKEN"
             password = (secure.get(K_MQTT_ACCESS) ?: "").toCharArray()
@@ -186,7 +206,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                         wakeIds.remove(id)
                         val answer = if (code == "400" && data.optString("reason").contains("no.matching.service.key")) "not_compatible" else code
                         // Petrol cars (and some subscriptions) don't take the wake-up: stop sending it to this car.
-                        if (answer == "not_compatible") markUnsupported(WAKE)
+                        if (answer == "not_compatible") markUnsupported(WAKE, cars[id])
                         wakeWaiters.remove(id)?.invoke(answer)
                     }
                     return
@@ -203,7 +223,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 }
                 val reason = data.optString("reason")
                 var finalCode = if (code == "400" && reason.contains("no.matching.service.key")) "not_compatible" else code
-                if (finalCode == "not_compatible") services[id]?.let { markUnsupported(it) }
+                if (finalCode == "not_compatible") services[id]?.let { markUnsupported(it, cars[id]) }
                 if (finalCode != "0" && finalCode != "1") {
                     describeRespData(services[id], data.optJSONObject("resp_data"))?.let { reasons[id] = it }
                     reason.trim('[', ']').ifBlank { null }?.let { peugeotReasons[id] = it }
@@ -244,13 +264,14 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
         if (service.startsWith(WAKE)) WAKE else if (service.startsWith(LIMIT)) LIMIT
         else "/" + service.trimStart('/').substringBefore('/').substringBefore(' ')
 
-    private fun markUnsupported(service: String) {
-        val vin = api.cachedVehicle()?.vin ?: return
+    private fun markUnsupported(service: String, vin: String?) {
+        if (vin == null) return
         val entry = "$vin|${serviceKey(service)}"
         if (entry in unsupported.value) return
         val next = unsupported.value + entry
         unsupported.value = next
-        secure.put(K_UNSUPPORTED, next.joinToString(","))
+        // Called on the MQTT thread: an exception there would cost the car's answer.
+        runCatching { secure.put(K_UNSUPPORTED, next.joinToString(",")) }
         addLog(if (serviceKey(service) == WAKE) "wake-up: the car or its subscription doesn't take it; LionFlow no longer wakes this car"
             else "${serviceKey(service)}: the car or its subscription doesn't take this command; its button is hidden")
     }
@@ -331,8 +352,10 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     /** Requests that stop pre-heating, by correlation id. */
     private val stopping: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
-    private suspend fun send(service: String, params: JSONObject, tracker: Tracker, retried: Boolean = false): CommandResult = lock.withLock {
+    // [car] is taken when the command is asked for, before any waiting.
+    private suspend fun send(service: String, params: JSONObject, tracker: Tracker, car: Target = target(), retried: Boolean = false): CommandResult = lock.withLock {
         try {
+            requireAccount(car)     // before a token is renewed for the wrong one
             if (client?.isConnected != true || retried) tracker.onProgress("Connecting…")
             ensureToken(force = retried)
             if (retried) disconnectQuietly()
@@ -350,7 +373,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 attempt++
                 val waiter = CompletableDeferred<String>()
                 val early = CompletableDeferred<String>()
-                val correlation = publish(c, service, params) { id ->
+                val correlation = publish(c, service, params, car) { id ->
                     pending[id] = waiter
                     if (attempt == 1) quick[id] = early
                     progress[id] = tracker.onProgress
@@ -431,7 +454,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
             // The server drops the connection again as soon as the charge limit is sent: the car doesn't take it
             // (cars without a daily/trip limit). Hide it instead of failing every time.
             if (retried && e is org.eclipse.paho.client.mqttv3.MqttException && e.reasonCode == 32109 && service.startsWith(LIMIT)) {
-                markUnsupported(service)
+                markUnsupported(service, car.vin)
                 return@withLock CommandResult.Failed("Peugeot's server closed the connection each time LionFlow sent this, which means your car doesn't take the charge limit from an app. Change it in the car instead.")
             }
             val msg = if (e is org.eclipse.paho.client.mqttv3.MqttException) when (e.reasonCode) {
@@ -443,23 +466,25 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
             addLog("error: $msg")
             CommandResult.Failed(msg)
         }
-    }.let { r -> r ?: send(service, params, tracker, retried = true) }
+    }.let { r -> r ?: send(service, params, tracker, car, retried = true) }
 
     /** Builds and publishes one request; [beforeSend] registers listeners before the message goes out. */
-    private suspend fun publish(c: MqttClient, service: String, params: JSONObject, beforeSend: (String) -> Unit): String {
-        val customer = api.customerId ?: throw ApiException(0, "Missing customer id")
-        val vin = api.cachedVehicle()?.vin ?: throw ApiException(0, "No vehicle")
+    private suspend fun publish(c: MqttClient, service: String, params: JSONObject, car: Target, beforeSend: (String) -> Unit): String {
+        val customer = car.customer ?: throw ApiException(0, "Missing customer id")
+        requireAccount(car)
+        val vin = car.vin ?: throw ApiException(0, "No vehicle")
         val now = Date()
         val stamp = SimpleDateFormat("yyyyMMddHHmmssSSS", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(now)
         val reqDate = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(now)
         val correlation = UUID.randomUUID().toString().replace("-", "") + stamp
         val payload = JSONObject()
-            .put("access_token", secure.get(K_MQTT_ACCESS))
+            .put("access_token", secure.get(K_MQTT_ACCESS, car.profile))
             .put("customer_id", customer)
             .put("correlation_id", correlation)
             .put("req_date", reqDate)
             .put("vin", vin)
             .put("req_parameters", params)
+        cars[correlation] = vin
         beforeSend(correlation)
         addLog("$service ← sent ${params}")
         withContext(Dispatchers.IO) {
@@ -495,7 +520,7 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
                 ensureToken(force = false)
                 val c = connect()
                 wakeDone = CompletableDeferred()
-                publish(c, "/VehCharge/state", JSONObject().put("action", "state")) { id ->
+                publish(c, "/VehCharge/state", JSONObject().put("action", "state"), target()) { id ->
                     wakeIds.add(id)
                     wakeWaiters[id] = { code ->
                         when (code) {
@@ -578,24 +603,27 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     suspend fun lights(t: Tracker = Tracker()) = send("/Lights", JSONObject().put("duration", "10").put("action", "activate"), t)
     suspend fun wakeUp(t: Tracker = Tracker()) = send("/VehCharge/state", JSONObject().put("action", "state"), t)
 
-    suspend fun preconditioning(on: Boolean, programs: JSONObject, t: Tracker = Tracker()) =
-        send("/ThermalPrecond", JSONObject().put("asap", if (on) "activate" else "deactivate").put("programs", programs), t)
+    suspend fun preconditioning(on: Boolean, programs: JSONObject, t: Tracker = Tracker(), car: Target = target()) =
+        send("/ThermalPrecond", JSONObject().put("asap", if (on) "activate" else "deactivate").put("programs", programs), t, car)
 
     /**
      * After "stop pre-heating": checks that the car has stopped. Some cars (seen on an E-5008) now and then take the
      * stop but keep pre-heating; then it is sent once more. False when the car still reports pre-heating after that.
+     * Once another car than [car] is selected, it ends quietly (true).
      */
-    suspend fun confirmPreconditioningStopped(sentAt: Long, programs: () -> JSONObject): Boolean {
+    suspend fun confirmPreconditioningStopped(car: Target, sentAt: Long, programs: () -> JSONObject): Boolean {
         for (round in 0..1) {
-            delay(80_000)
-            val v = try { api.currentVehicle() } catch (_: Exception) { null } ?: return true
-            val st = try { api.readStatus(v) } catch (_: Exception) { return true }
-            if (!st.preconditioningOn) return true
+            pause(80_000)
+            val v = selected(car) ?: return true
+            val st = try { carStatus(v) } catch (_: Exception) { return true }
+            if (!st.preconditioningOn || selected(car) == null) return true
             val fresh = (st.updatedAtMillis ?: 0L) > sentAt + 15_000L
             if (round == 0) {
                 addLog("stop pre-heating: the car still reports pre-heating (${if (fresh) "new" else "older"} report), sending stop again")
-                val r = preconditioning(false, programs())
-                if (r is CommandResult.Failed) { addLog("stop pre-heating again failed: ${r.reason}"); return false }
+                val p = programs()
+                if (selected(car) == null) return true     // they may be the other car's by now
+                val r = preconditioning(false, p, car = car)
+                if (r is CommandResult.Failed) { addLog("stop pre-heating again failed: ${r.reason}"); return selected(car) == null }
             } else {
                 addLog("stop pre-heating: still on after a second stop (${if (fresh) "new" else "older"} report)")
                 return !fresh
@@ -606,13 +634,15 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
 
     /**
      * After "start pre-heating": checks that the car really started. The car takes the command (903) even when it
-     * won't run it, e.g. some cars while they are unlocked or a door is open. Null when the car could not be asked.
+     * won't run it, e.g. some cars while they are unlocked or a door is open. Null when the car could not be asked,
+     * or another car than [car] is selected by then.
      */
-    suspend fun confirmPreconditioningStarted(sentAt: Long): Boolean? {
+    suspend fun confirmPreconditioningStarted(car: Target, sentAt: Long): Boolean? {
         for (wait in listOf(60_000L, 60_000L)) {
-            delay(wait)
-            val v = try { api.currentVehicle() } catch (_: Exception) { null } ?: return null
-            val st = try { api.readStatus(v) } catch (_: Exception) { return null }
+            pause(wait)
+            val v = selected(car) ?: return null
+            val st = try { carStatus(v) } catch (_: Exception) { return null }
+            if (selected(car) == null) return null
             if (st.preconditioningOn) return true
             if ((st.updatedAtMillis ?: 0L) > sentAt + 15_000L) {
                 addLog("pre-heating: the car took the command but reports it is not pre-heating")
@@ -623,15 +653,15 @@ class RemoteControl(private val api: StellantisApi, private val secure: SecureSt
     }
 
     /** The car's own charge limit: daily = stop at the limit set in the car, trip = charge to 100 %. */
-    suspend fun chargeLimit(daily: Boolean, t: Tracker = Tracker()) =
-        send(LIMIT, JSONObject().put("action", if (daily) "daily" else "trip"), t)
+    suspend fun chargeLimit(daily: Boolean, t: Tracker = Tracker(), car: Target = target()) =
+        send(LIMIT, JSONObject().put("action", if (daily) "daily" else "trip"), t, car)
 
     /** immediate = start now; delayed = wait for the scheduled start time (i.e. stop now). */
-    suspend fun charging(startNow: Boolean, hour: Int, minute: Int, t: Tracker = Tracker()) =
+    suspend fun charging(startNow: Boolean, hour: Int, minute: Int, t: Tracker = Tracker(), car: Target = target()) =
         send("/VehCharge", JSONObject()
             .put("program", JSONObject().put("hour", hour).put("minute", minute))
-            .put("type", if (startNow) "immediate" else "delayed"), t)
-            .also { if (it !is CommandResult.Failed) no.lionflow.app.model.ChargePower.rememberStartMode(startNow) }
+            .put("type", if (startNow) "immediate" else "delayed"), t, car)
+            .also { if (it !is CommandResult.Failed && selected(car) != null) no.lionflow.app.model.ChargePower.rememberStartMode(startNow) }
 
     fun forget() {
         disconnectQuietly()
