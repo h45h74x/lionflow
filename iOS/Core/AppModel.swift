@@ -1823,7 +1823,7 @@ final class AppModel: ObservableObject {
                 let newest = all.map { $0.startMillis ?? 0 }.max() ?? 0
                 if newest > 0 { self.remote.addLog("trips: newest from Peugeot " + AppModel.stamp(newest)) }
                 self.remote.addLog("trips: \(all.count) from the last \(days) days")
-                let merged = AppModel.newestFirst(self.withCarTrips(AppModel.distinct(all + self.loadImportedTrips())))
+                let merged = AppModel.newestFirst(self.withCarTrips(self.oneCopyPerDrive(all + self.loadImportedTrips(), v.vin)))
                 self.ui.trips = merged
                 self.ui.tripsLoading = false
                 if let st = self.ui.status { self.ui.status = self.withTripFuel(st, merged) }
@@ -1832,15 +1832,14 @@ final class AppModel: ObservableObject {
                 self.ui.tripsLoading = false
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
                 let saved = self.prefs.keepTrips ? self.api.parseTrips(v, TripHistory.merge(self.services.filesDir, v.vin, []), fuelUnitMl: self.prefs.fuelUnitMl) : []
-                self.ui.trips = AppModel.newestFirst(self.withCarTrips(AppModel.distinct(saved + self.loadImportedTrips())))
+                self.ui.trips = AppModel.newestFirst(self.withCarTrips(self.oneCopyPerDrive(saved + self.loadImportedTrips(), v.vin)))
                 self.toast("Couldn't load trips — \(Http.describe(error))")
             }
         }
     }
 
-    private static func distinct(_ list: [Trip]) -> [Trip] {
-        var seen = Set<String>()
-        return list.filter { seen.insert($0.id).inserted }
+    private func oneCopyPerDrive(_ list: [Trip], _ vin: String?) -> [Trip] {
+        TripImport.oneCopyPerDrive(list, vin ?? "", TripEdits(settings.tripEditsJson), tags.data)
     }
 
     private static func newestFirst(_ list: [Trip]) -> [Trip] {
@@ -1880,39 +1879,63 @@ final class AppModel: ObservableObject {
     }
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
-    func importTripsCsv(_ text: String) {
-        // The official app's export also lists "trips" where the car was started but not driven: left out.
-        let rows = ((try? TripImport.parse(text)) ?? []).filter { r in
-            let id = r.json.optString("id")
-            return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
+    @discardableResult
+    func importTripsCsv(_ read: @escaping @Sendable () -> String?) -> Task<Void, Never> {
+        toast("Loading…")
+        return Task {
+            // Reading and parsing a large file takes seconds: off the main actor. The stored list is changed back on it,
+            // in one step, so two imports can't lose each other's rows.
+            let parsed = await Task.detached(priority: .userInitiated) { () -> (rows: [TripImport.Row], notDriven: Int, noTrips: Bool)? in
+                guard let text = read() else { return nil }
+                // The official app's export also lists "trips" where the car was started but not driven: left out.
+                let all = (try? TripImport.parse(text)) ?? []
+                let rows = all.filter { r in
+                    let id = r.json.optString("id")
+                    return !((id.hasPrefix("myp-") || id.hasPrefix("csv-")) && r.json.optDouble("km", 0) < 0.05)
+                }
+                // Distinct ids, as for "already there": the numbers add up to the trips in the file.
+                func ids(_ l: [TripImport.Row]) -> Int { Set(l.map { $0.json.optString("id") }).count }
+                return (rows, ids(all) - ids(rows), all.isEmpty && TripImport.holdsNoTrips(text))
+            }.value
+            guard let parsed else { toast("Couldn't read that file"); return }
+            storeImport(parsed.rows, notDriven: parsed.notDriven, noTrips: parsed.noTrips)
         }
-        if rows.isEmpty {
-            if TripImport.holdsNoTrips(text) { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
+    }
+
+    private func storeImport(_ rows: [TripImport.Row], notDriven: Int, noTrips: Bool) {
+        if rows.isEmpty && notDriven == 0 {
+            if noTrips { toast(tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
         }
         let arr = (try? JSONArray(settings.importedTripsJson)) ?? JSONArray()
-        var have = Set(arr.objects().map { $0.optString("id") })
+        var have = Dictionary(arr.objects().map { ($0.optString("id"), $0) }, uniquingKeysWith: { _, last in last })
         var count = 0
         var tagged: [String: String] = [:]
         for r in rows {
             let id = r.json.optString("id")
-            if have.contains(id) { continue }
-            have.insert(id)
+            // A trip already stored keeps its values; only missing litres are added.
+            if let stored = have[id] { TripImport.fillFuel(stored, r.json); continue }
+            have[id] = r.json
             arr.put(r.json)
             count += 1
             if let tag = r.tag { tagged[id] = tag }
         }
         settings.importedTripsJson = arr.toString()
         if !tagged.isEmpty {
-            for t in loadImportedTrips() {
-                guard let name = tagged[t.id] else { continue }
-                let tag = tags.byName(name) ?? tags.create(name, tags.data.tags.count % TripTags.colors)
-                tags.set(t, tag.id)
-            }
+            tags.setByName(loadImportedTrips().compactMap { t in tagged[t.id].map { (t, $0) } })
         }
-        toast("Imported \(count) trips")
-        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(AppModel.distinct(ui.trips + loadImportedTrips())))
+        let already = Set(rows.map { $0.json.optString("id") }).count - count
+        if count == 0 {
+            toast("No new trips. Already there: \(already). Left out, car not driven: \(notDriven).")
+        } else if already == 0 && notDriven == 0 {
+            toast("Imported \(count) trips")
+        } else {
+            toast("Imported trips: \(count). Already there: \(already). Left out, car not driven: \(notDriven).")
+        }
+        // The .myp trips are read again from storage, so that litres just filled in show.
+        let others = ui.trips.filter { !$0.id.hasPrefix("myp-") }
+        ui.trips = AppModel.newestFirst(TripEdits(settings.tripEditsJson).apply(oneCopyPerDrive(others + loadImportedTrips(), ui.vehicle?.vin)))
     }
 
     /// Deletes a trip from the history. Trips from Peugeot's server stay hidden, also when the server sends them again.

@@ -11,6 +11,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import no.lionflow.app.LionFlowApp
 import no.lionflow.app.api.AuthExpiredException
 import no.lionflow.app.api.Charger
@@ -1556,13 +1558,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 remote.addLog("trips: ${all.size} from the last $days days")
                 res.report.forEach { remote.addLog(it) }
                 val imported = loadImportedTrips()
-                val merged = withCarTrips((all + imported).distinctBy { it.id }).sortedByDescending { it.startMillis ?: 0L }
+                val merged = withCarTrips(oneCopyPerDrive(all + imported, v.vin)).sortedByDescending { it.startMillis ?: 0L }
                 _ui.update { it.copy(trips = merged, tripsLoading = false, status = it.status?.let { st -> withTripFuel(st, merged) }) }
                 autoTagNow()
             } catch (e: Exception) {
                 // Offline or a server error: the history saved on this phone (if kept) still shows.
                 val saved = if (settings.value.keepTrips) try { api.parseTrips(v, no.lionflow.app.data.TripHistory.merge(getApplication(), v.vin, emptyList()), settings.value.fuelUnitMl) } catch (_: Exception) { emptyList() } else emptyList()
-                _ui.update { it.copy(tripsLoading = false, trips = withCarTrips((saved + loadImportedTrips()).distinctBy { t -> t.id }).sortedByDescending { t -> t.startMillis ?: 0L }) }
+                _ui.update { it.copy(tripsLoading = false, trips = withCarTrips(oneCopyPerDrive(saved + loadImportedTrips(), v.vin)).sortedByDescending { t -> t.startMillis ?: 0L }) }
                 toast("Couldn't load trips — ${no.lionflow.app.api.Http.describe(e)}")
             }
         }
@@ -1591,32 +1593,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Imports trips from a CSV or .myp file (LionFlow's own, or the official app's export). */
-    fun importTripsCsv(text: String) {
-        // The official app's export also lists "trips" where the car was started but not driven: left out.
-        val rows = (try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() })
-            .filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
-        if (rows.isEmpty()) {
-            if (no.lionflow.app.model.TripImport.holdsNoTrips(text)) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return }
+    fun importTripsCsv(read: () -> String?): Job = viewModelScope.launch {
+        toast("Loading…")
+        // Reading and parsing a large file takes seconds: off the main thread. The stored list is changed back on it, in
+        // one step, so two imports can't lose each other's rows.
+        val parsed = withContext(Dispatchers.Default) {
+            val text = try { read() } catch (_: Exception) { null } ?: return@withContext null
+            // The official app's export also lists "trips" where the car was started but not driven: left out.
+            val all = try { no.lionflow.app.model.TripImport.parse(text) } catch (e: Exception) { emptyList() }
+            val rows = all.filterNot { r -> r.json.optString("id").let { it.startsWith("myp-") || it.startsWith("csv-") } && r.json.optDouble("km", 0.0) < 0.05 }
+            // Distinct ids, as for "already there": the numbers add up to the trips in the file.
+            fun ids(l: List<no.lionflow.app.model.TripImport.Row>) = l.mapTo(HashSet()) { it.json.optString("id") }.size
+            Triple(rows, ids(all) - ids(rows), all.isEmpty() && no.lionflow.app.model.TripImport.holdsNoTrips(text))
+        }
+        if (parsed == null) toast("Couldn't read that file") else storeImport(parsed.first, parsed.second, parsed.third)
+    }
+
+    private suspend fun storeImport(rows: List<no.lionflow.app.model.TripImport.Row>, notDriven: Int, noTrips: Boolean) {
+        if (rows.isEmpty() && notDriven == 0) {
+            if (noTrips) { toast(no.lionflow.app.ui.l10n.L10n.tr("That file holds no trips: the official app exported an empty list.")); return }
             toast(no.lionflow.app.ui.l10n.L10n.tr("Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it."))
             return
         }
         val arr = JSONArray(settings.importedTripsJson)
-        val have = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("id") }.toHashSet()
+        val have = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.associateByTo(HashMap()) { it.optString("id") }
         var count = 0
         val tagged = HashMap<String, String>()
         for (r in rows) {
             val id = r.json.optString("id")
-            if (id in have) continue
-            have += id; arr.put(r.json); count++
+            // A trip already stored keeps its values; only missing litres are added.
+            val stored = have[id]
+            if (stored != null) { no.lionflow.app.model.TripImport.fillFuel(stored, r.json); continue }
+            have[id] = r.json; arr.put(r.json); count++
             r.tag?.let { tagged[id] = it }
         }
         settings.importedTripsJson = arr.toString()
-        if (tagged.isNotEmpty()) loadImportedTrips().forEach { t ->
-            tagged[t.id]?.let { name -> tags.set(t, (tags.byName(name) ?: tags.create(name, tags.data.tags.size % no.lionflow.app.model.TripTags.COLORS)).id) }
-        }
-        toast("Imported $count trips")
-        _ui.update { s -> s.copy(trips = tripEdits().apply((s.trips + loadImportedTrips()).distinctBy { it.id }).sortedByDescending { it.startMillis ?: 0L }) }
+        if (tagged.isNotEmpty()) tags.setByName(loadImportedTrips().mapNotNull { t -> tagged[t.id]?.let { t to it } })
+        val already = rows.mapTo(HashSet()) { it.json.optString("id") }.size - count
+        // The .myp trips are read again from storage, so that litres just filled in show.
+        _ui.update { s -> s.copy(trips = tripEdits().apply(oneCopyPerDrive(s.trips.filterNot { it.id.startsWith("myp-") } + loadImportedTrips(), s.vehicle?.vin)).sortedByDescending { it.startMillis ?: 0L }) }
+        // Success is said only when it is on disk.
+        if (!withContext(Dispatchers.IO) { settings.flush() }) return toast("Couldn't save on this phone")
+        toast(when {
+            count == 0 -> "No new trips. Already there: $already. Left out, car not driven: $notDriven."
+            already == 0 && notDriven == 0 -> "Imported $count trips"
+            else -> "Imported trips: $count. Already there: $already. Left out, car not driven: $notDriven."
+        })
     }
+
+    private fun oneCopyPerDrive(list: List<Trip>, vin: String?) =
+        no.lionflow.app.model.TripImport.oneCopyPerDrive(list, vin.orEmpty(), tripEdits(), tags.data)
 
     /** Adds the trips LionFlow logged from the car's own reports, where Peugeot's list or an import has none at that time. */
     private fun withCarTrips(list: List<Trip>): List<Trip> = tripEdits().apply(withCarTripsOnly(list))
@@ -1660,15 +1686,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadImportedTrips(): List<Trip> = try {
         JSONArray(settings.importedTripsJson).objects().map { o ->
+            val km = o.optDouble("km", 0.0)
+            val liters = o.optDouble("liters", 0.0).takeIf { it > 0 }
             Trip(
                 id = o.optString("id"),
                 startMillis = o.optLong("start").takeIf { it > 0 },
                 endMillis = o.optLong("end").takeIf { it > 0 },
-                distanceKm = o.optDouble("km", 0.0),
+                distanceKm = km,
                 durationSec = o.optDouble("min", 0.0) * 60,
                 kwh = o.optDouble("kwh", 0.0).takeIf { it > 0 },
                 avgKwhPer100 = o.optDouble("avg", 0.0).takeIf { it > 0 },
                 avgSpeedKmh = o.optDouble("speed", 0.0).takeIf { it > 0 },
+                liters = liters,
+                avgLPer100 = liters?.takeIf { km > 0 }?.let { it / km * 100 },
             )
         }
     } catch (_: Exception) { emptyList() }

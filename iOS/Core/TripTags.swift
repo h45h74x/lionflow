@@ -74,8 +74,11 @@ final class TripTags {
     }
     func isAuto(_ tripId: String) -> Bool { data.marks[tripId]?.auto == true }
     func byName(_ name: String) -> TripTag? {
+        TripTags.named(data.tags, name)
+    }
+    private static func named(_ tags: [TripTag], _ name: String) -> TripTag? {
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return data.tags.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }
+        return tags.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }
     }
 
     private static func clean(_ name: String) -> String { String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxName)) }
@@ -84,11 +87,15 @@ final class TripTags {
     @discardableResult
     func create(_ name: String, _ color: Int) -> TripTag {
         if let existing = byName(name) { return existing }
-        let t = TripTag(id: "t" + String(clock(), radix: 36) + String(data.tags.count), name: TripTags.clean(name), color: TripTags.color(color))
+        let t = newTag(name, color, data.tags.count)
         var d = data
         d.tags.append(t)
         put(d)
         return t
+    }
+
+    private func newTag(_ name: String, _ color: Int, _ count: Int) -> TripTag {
+        TripTag(id: "t" + String(clock(), radix: 36) + String(count), name: TripTags.clean(name), color: TripTags.color(color))
     }
 
     func edit(_ id: String, _ name: String, _ color: Int, _ from: TagPlace?, _ to: TagPlace?) {
@@ -104,11 +111,32 @@ final class TripTags {
 
     /** The user's own choice for a trip; nil takes the tag off. */
     func set(_ trip: Trip, _ tagId: String?, _ ends: TripEnds? = nil) {
-        let mark = TagMark(tag: tagId ?? "", auto: false, km: trip.distanceKm, speed: TripTags.speedOf(trip), at: trip.startMillis ?? clock(), ends: ends)
+        let mark = byHand(trip, tagId, ends)
         var d = data
         // A trip that never had a tag just goes back to having none.
         if tagId == nil && data.marks[trip.id]?.auto != true { d.marks[trip.id] = nil } else { d.marks[trip.id] = mark }
         put(d)
+    }
+
+    /** Like `set` for many trips, by tag name (missing tags are created), with one write: saving per trip blocks for long. */
+    func setByName(_ picks: [(Trip, String)]) {
+        if picks.isEmpty { return }
+        var d = data
+        for (trip, name) in picks {
+            let tag: TripTag
+            if let existing = TripTags.named(d.tags, name) {
+                tag = existing
+            } else {
+                tag = newTag(name, d.tags.count % TripTags.colors, d.tags.count)
+                d.tags.append(tag)
+            }
+            d.marks[trip.id] = byHand(trip, tag.id, nil)
+        }
+        put(d)
+    }
+
+    private func byHand(_ trip: Trip, _ tagId: String?, _ ends: TripEnds?) -> TagMark {
+        TagMark(tag: tagId ?? "", auto: false, km: trip.distanceKm, speed: TripTags.speedOf(trip), at: trip.startMillis ?? clock(), ends: ends)
     }
 
     /// Tags trips that look like a trip the user tagged before: about the same distance and average speed.

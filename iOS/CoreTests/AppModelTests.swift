@@ -297,7 +297,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(lines[1].components(separatedBy: ",").count, 9)
 
         // The same file read back: the trips are already there, so nothing new is added.
-        m.importTripsCsv(text)
+        await m.importTripsCsv { text }.value
         XCTAssertEqual(m.ui.message, "Imported \(shown.count) trips")
         XCTAssertEqual(m.ui.trips.count, shown.count)
 
@@ -305,7 +305,7 @@ final class AppModelTests: XCTestCase {
         let other = "id,start,end,distance_km,duration_min,energy_kwh,avg_kwh_per_100km,avg_speed_kmh,tag\n"
             + "x1,2031-01-02 08:00,2031-01-02 08:30,25.0,30,4.50,18.0,50,Holiday\n"
             + "x2,2019-05-06 10:00,2019-05-06 10:20,10.0,20,,,30,\n"
-        m.importTripsCsv(other)
+        await m.importTripsCsv { other }.value
         XCTAssertEqual(m.ui.message, "Imported 2 trips")
         XCTAssertEqual(m.ui.trips.count, shown.count + 2)
         XCTAssertEqual(m.ui.trips.first?.id, "x1")
@@ -315,8 +315,53 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(m.tags.tagOf("x1")?.name, "Holiday")
         XCTAssertNil(m.tags.tagOf("x2"))
 
-        m.importTripsCsv("nothing to see here")
+        // Nothing new, a mix, and only trips where the car was not driven.
+        await m.importTripsCsv { other }.value
+        XCTAssertEqual(m.ui.message, "No new trips. Already there: 2. Left out, car not driven: 0.")
+        let header = "id,start,end,distance_km,duration_min,energy_kwh,avg_kwh_per_100km,avg_speed_kmh,tag\n"
+        let still = "csv-still,2031-01-05 08:00,2031-01-05 08:01,0.0,1,,,,\n"
+        let mix = other + "x3,2031-01-03 08:00,2031-01-03 08:30,5.0,30,,,10,\n" + still
+        await m.importTripsCsv { mix }.value
+        XCTAssertEqual(m.ui.message, "Imported trips: 1. Already there: 2. Left out, car not driven: 1.")
+        await m.importTripsCsv { header + still }.value
+        XCTAssertEqual(m.ui.message, "No new trips. Already there: 0. Left out, car not driven: 1.")
+
+        // A trip twice in one file counts once, driven or not.
+        let x4 = "x4,2031-01-04 08:00,2031-01-04 08:30,5.0,30,,,10,\n"
+        await m.importTripsCsv { header + x4 + x4 + still + still }.value
+        XCTAssertEqual(m.ui.message, "Imported trips: 1. Already there: 0. Left out, car not driven: 1.")
+
+        // A second import that only adds litres stores them.
+        let trip = #"{"id":1,"startDateTime":1925020800,"endDateTime":1925022600,"distance":25.0"#
+        let dry = #"[{"vin":"VF3TEST0000000001","trips":["# + trip + "}]}]"
+        let wet = #"[{"vin":"VF3TEST0000000001","trips":["# + trip + #","fuelConsumption":500000}]}]"#
+        await m.importTripsCsv { dry }.value
+        XCTAssertFalse(m.settings.importedTripsJson.contains("liters"))
+        await m.importTripsCsv { wet }.value
+        XCTAssertEqual(m.ui.message, "No new trips. Already there: 1. Left out, car not driven: 0.")
+        XCTAssertTrue(m.settings.importedTripsJson.contains("liters"))
+
+        await m.importTripsCsv { "nothing to see here" }.value
         XCTAssertEqual(m.ui.message, "Couldn't read any trips from that file. Send it to me on GitHub and I'll add support for it.")
+    }
+
+    @MainActor func testImportsRunOffTheMainThreadAndKeepEachOthersRows() async {
+        let m = makeModel()
+        m.startDemo()
+        let csv = { (id: String) in "id,start,end,distance_km,duration_min,energy_kwh,avg_kwh_per_100km,avg_speed_kmh,tag\n"
+            + "\(id),2031-01-02 08:00,2031-01-02 08:30,25.0,30,4.50,18.0,50,\n" }
+        let a = csv("a1"), b = csv("b1")
+        let first = m.importTripsCsv { XCTAssertFalse(Thread.isMainThread); return a }
+        XCTAssertEqual(m.ui.message, "Loading…")
+        let second = m.importTripsCsv { b }
+        await first.value
+        await second.value
+        XCTAssertTrue(Set(m.ui.trips.map { $0.id }).isSuperset(of: ["a1", "b1"]))
+
+        await m.importTripsCsv { "[]" }.value
+        XCTAssertEqual(m.ui.message, "That file holds no trips: the official app exported an empty list.")
+        await m.importTripsCsv { nil }.value
+        XCTAssertEqual(m.ui.message, "Couldn't read that file")
     }
 
     @MainActor func testBugReportDetailsCarryNothingPersonal() async {
